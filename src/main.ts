@@ -105,7 +105,7 @@ async function boot() {
   bootStep.textContent = 'Reaching the ledger…';
   live.start();
   // the ledger's current numbers over the shipped catalogue (an upgrade can retune them), now and twice an hour
-  const retune = () => { void refreshCatalogue().catch(() => { /* the shipped numbers stand until the next try */ }); };
+  const retune = () => { void refreshCatalogue().then((n) => { if (n) pow.discover(); }, () => { /* the shipped numbers stand until the next try */ }); };
   retune(); setInterval(retune, 30 * 60_000);
   followGrass();
   watchOmens();

@@ -180,7 +180,11 @@ class PowEngine {
       if (p.account >= 0 && !wallet.byPlayer(p.playerId)) continue;
       for (const t of tasksFor(p, p.account < 0 ? this.helping.get(p.playerId) : this.settings.signers?.[p.playerId])) {
         seen.add(t.id);
-        if (!this.tasks.has(t.id)) this.tasks.set(t.id, t);
+        // the anchor (blockStart) is in the id, so a known task keeps its age; its bar follows the
+        // ledger's current numbers (a retuned catalogue, a raised ward)
+        const had = this.tasks.get(t.id);
+        if (!had) this.tasks.set(t.id, t);
+        else if (had.range !== t.range) had.range = t.range;
       }
     }
     // a raid's isle owner is followed while the raid lasts: the chant waits on their Elder Wyrm

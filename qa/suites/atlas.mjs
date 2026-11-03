@@ -230,6 +230,24 @@ export default async function (t, ctx) {
     }
   });
 
+  await t.test('a chant keeps its ledger anchor but its bar follows a retuned catalogue', 'S1', async () => {
+    const st = sky.w.structTypes.find((x) => String(x.id) === '7');
+    const was = st.buildDifficulty;
+    const chant = `(async () => { const { pow } = await import('/src/pow/pow.ts'); const kind = (await import('/src/data/catalogue.ts')).typeOf(7).type; const t = [...pow.tasks.values()].find((x) => x.kind === 'build' && x.label.includes(kind)); return t && { id: t.id, range: t.range, blockStart: t.blockStart }; })()`;
+    try {
+      const before = await page.waitFor(chant, { what: 'the summoning chant of the beast being drawn', timeout: 20000 });
+      st.buildDifficulty = String(Number(was) * 2);
+      await page.eval(`(async () => { const n = await (await import('/src/data/catalogue.ts')).refreshCatalogue(); if (n) (await import('/src/pow/pow.ts')).pow.discover(); return n; })()`);
+      const after = await page.eval(chant);
+      expect.eq(after.id, before.id, 'the same chant (its anchor is the ledger’s, never restarted)');
+      expect.eq(after.blockStart, before.blockStart, 'the same anchor');
+      expect.eq(after.range, Number(was) * 2, 'its bar follows the ledger’s new difficulty');
+    } finally {
+      st.buildDifficulty = was;
+      await page.eval(`(async () => { if (await (await import('/src/data/catalogue.ts')).refreshCatalogue()) (await import('/src/pow/pow.ts')).pow.discover(); return true; })()`);
+    }
+  });
+
   await t.test('the Grimoire has its sections, a jump nav that lands, the beast table with 22 rows, and no engine words', 'S1', async (c) => {
     await openGame(page, ctx.app.url, '#/grimoire');
     await sleep(1500);
