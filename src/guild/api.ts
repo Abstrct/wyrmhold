@@ -12,6 +12,10 @@
  *    guild. A stranger reads the node.
  *  - The indexer follows the chain, usually within a block. Each read checks its lag first and
  *    declines when it is behind, so a caller never paints older news than the node would give.
+ *  - Since the ledger's v0.22.0, each answer carries its own readiness (`meta`: the chain, the
+ *    indexed height, `data_ready`). An answer for another chain, or one its guild says is not ready,
+ *    is declined: unavailable is never read as empty. Nothing read here decides a spend; rites
+ *    are built from the node (chain/hoard.ts).
  * Every read here resolves to null when the API can't answer well; the caller then asks the node.
  * Numbers come as the ledger's own raw values (`*_p` and grid `val`), as strings, like the node's. */
 import { RELAY_BASE, relayFetch, relaySession } from './relay';
@@ -19,6 +23,7 @@ import { guildApiBase } from './directory';
 import { wallet } from '../wallet/wallet';
 import { lcd } from '../chain/lcd';
 import { live } from '../chain/live';
+import { chainId } from '../wallet/tx';
 
 const ENV = (import.meta as { env?: Record<string, string | undefined> }).env || {};
 /** VITE_GUILD_READS=off keeps every read on the ledger node. */
@@ -26,7 +31,9 @@ const ENABLED = ENV.VITE_GUILD_READS !== 'off';
 /** The indexer may trail the ledger by this many blocks and still be read. */
 const MAX_LAG = 3;
 
-interface Envelope<T> { success?: boolean; data?: T; errors?: unknown; meta?: { height?: number } }
+/** The readiness a v0.22 guild stamps on each answer (structs-pg `api_readiness`); older guilds send only a height. */
+interface Meta { height?: number | string | null; chain_id?: string; data_ready?: boolean; transaction_ready?: boolean; protocol?: string | null; indexed_height?: string }
+interface Envelope<T> { success?: boolean; data?: T; errors?: unknown; meta?: Meta | null }
 
 /** Who the session belongs to, and where. */
 let session: { key: string; guildId: string } | null = null;
@@ -37,7 +44,21 @@ const guildOf = new Map<string, string>();
 let indexer: { at: number; bell: number; height: number; ok: boolean } | null = null;
 let asking: Promise<boolean> | null = null;
 
-if (typeof window !== 'undefined') wallet.onForget(() => { session = null; guildOf.clear(); });
+// A forgotten soulstone signs out at its guild too (logout is POST only since v0.22). The session here
+// is let go whether or not the guild hears it.
+if (typeof window !== 'undefined') wallet.onForget(() => {
+  const was = session;
+  session = null; guildOf.clear();
+  if (was) void call(was.guildId, 'auth/logout', { method: 'POST' }).catch(() => { /* gone either way */ });
+});
+
+/** Whether an answer may be read: for this chain, and ready by its guild's own account. An older
+ * guild's answer (no readiness) is judged by the indexer check alone. */
+async function readable(meta: Meta | null | undefined): Promise<boolean> {
+  if (!meta) return true;
+  if (meta.chain_id && meta.chain_id !== await chainId().catch(() => meta.chain_id)) return false;
+  return meta.data_ready !== false;
+}
 
 function rest(ms: number) { restUntil = Date.now() + ms; }
 
@@ -113,8 +134,10 @@ function indexerFresh(guildId: string): Promise<boolean> {
 }
 
 async function askIndexer(guildId: string): Promise<boolean> {
-  const r = await call<{ height: number; lag_blocks: number; status: string }>(guildId, 'block').catch(() => null);
+  const r = await call<{ height: number; lag_blocks: number; status: string; chain_id?: string }>(guildId, 'block').catch(() => null);
   const d = r?.body?.data;
+  // an indexer of another chain is never fresh, however near its height
+  if (d?.chain_id && d.chain_id !== await chainId().catch(() => d.chain_id)) { indexer = { at: Date.now(), bell: live.height, height: Number(d.height) || 0, ok: false }; return false; }
   const height = Number(d?.height) || 0;
   // trust the node's clock over the indexer's own idea of the tip when we have one
   const lag = live.height ? live.height - height : Number(d?.lag_blocks ?? 99);
@@ -140,7 +163,7 @@ export async function guildRead<T>(path: string): Promise<T | null> {
       r = await call<T>(guildId, path);
     }
     if (r.status >= 500 && r.status !== 502) rest(30_000);
-    if (r.status !== 200 || !r.body?.success) return null;
+    if (r.status !== 200 || !r.body?.success || !(await readable(r.body.meta))) return null;
     return (r.body.data ?? null) as T | null;
   } catch {
     return null;

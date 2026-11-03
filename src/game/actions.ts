@@ -5,9 +5,15 @@ import { txq, type TxJob } from '../wallet/queue';
 import { wallet } from '../wallet/wallet';
 import { empire, type OwnedStruct, type PlayerState } from './empire';
 import { typeOf, type StructType, type WeaponSystem } from '../data/catalogue';
-import { beastName, sheaves } from '../lore';
+import { beastName, fmtAlpha, sheaves } from '../lore';
+import { headline, type Spend } from '../chain/hoard';
 
 const M = (name: string, value: Record<string, unknown>) => ({ typeUrl: `/structs.structs.${name}`, value });
+
+/** A rite that spends alpha: queued as intent and built from the ledger when it is sealed (chain/hoard.ts). */
+function spend(p: PlayerState, s: Spend, label: string, source = 'you'): TxJob {
+  return txq.enqueue(headline(p.playerId, p.address, s), { account: p.account, playerId: p.playerId, label, source, spend: s });
+}
 
 export interface Verb { id: string; label: string; cost: number; hint: string; danger?: boolean; run: () => TxJob }
 
@@ -36,18 +42,22 @@ export const act = {
     const cost = weapon === 'primaryWeapon' ? t.primaryWeaponCharge : t.secondaryWeaponCharge;
     return q(p, 'MsgStructAttack', { operatingStructId: s.id, targetStructId: targets, weaponSystem: weapon }, `Your ${name(s)} fires on ${targets.map(whoseOf).join(', ')}`, cost, source);
   },
-  infuseGenerator: (p: PlayerState, s: OwnedStruct, ualpha: bigint) => q(p, 'MsgStructGeneratorInfuse', { structId: s.id, infuseAmount: `${ualpha}ualpha` }, `Feed ${Number(ualpha) / 1e6} alpha to ${name(s)}`),
+  infuseGenerator: (p: PlayerState, s: OwnedStruct, ualpha: bigint) => spend(p, { kind: 'feed', structId: s.id, amount: ualpha.toString() }, `Feed ${fmtAlpha(ualpha)} alpha to ${name(s)}`),
+  /** Tithe to a wellspring (its validator), from the warden's vault. */
+  tithe: (p: PlayerState, validator: string, ualpha: bigint, label: string) => spend(p, { kind: 'tithe', validator, amount: ualpha.toString() }, label),
+  unbind: (p: PlayerState, validator: string, ualpha: bigint, label: string) => spend(p, { kind: 'unbind', validator, amount: ualpha.toString() }, label),
   trash: (p: PlayerState, s: OwnedStruct) => q(p, 'MsgStructTrash', { structId: s.id }, `Banish ${name(s)}`, s.type?.buildCharge ?? 8),
   fleetMove: (p: PlayerState, destination: string, source?: string) => q(p, 'MsgFleetMove', { fleetId: p.fleetId, destinationLocationId: destination }, destination === p.planetId ? 'Warband rides home' : `Warband rides for ${isleOf(destination)}`, undefined, source),
   explore: (p: PlayerState, source?: string) => q(p, 'MsgPlanetExplore', { playerId: p.playerId }, p.planetId ? 'Seek a new isle' : 'Find your first isle', undefined, source),
   renamePlanet: (p: PlayerState, nm: string) => q(p, 'MsgPlanetUpdateName', { planetId: p.planetId, name: nm }, `Name the isle “${nm}”`),
   renamePlayer: (p: PlayerState, nm: string) => q(p, 'MsgPlayerUpdateName', { playerId: p.playerId, name: nm }, `Rename to “${nm}”`),
   setPortrait: (p: PlayerState, attrs: Record<string, number>, source?: string) => q(p, 'MsgPlayerUpdatePfpClientRenderAttributes', { playerId: p.playerId, pfpClientRenderAttributes: JSON.stringify(attrs) }, 'New portrait', undefined, source),
-  send: (p: PlayerState, to: string, ualpha: bigint, source?: string) => q(p, 'MsgPlayerSend', { from_address: p.address, to_address: to, amount: [{ denom: 'ualpha', amount: ualpha.toString() }] }, `Send ${Number(ualpha) / 1e6} alpha`, undefined, source),
+  /** Send alpha to a warden (`1-…`, into their vault) or to an address. */
+  send: (p: PlayerState, to: string, ualpha: bigint, source?: string) => spend(p, { kind: 'send', to, amount: ualpha.toString() }, `Send ${fmtAlpha(ualpha)} alpha`, source),
 };
 
 /** Why the chain would refuse a build for this player right now (BuildInitiateReadiness and
- * MsgStructBuildInitiate in v0.21), or null when it would take it. */
+ * MsgStructBuildInitiate since v0.21; v0.22 counts only usable primary power, which `capacity` already is), or null when it would take it. */
 export function buildBlock(p: PlayerState, t?: StructType): string | null {
   if (!p.online) return 'Your beasts drink more mana than you pour: the sky refuses summonings until it fits';
   const f = p.fleet;

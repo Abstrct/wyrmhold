@@ -9,15 +9,22 @@
  *              and re-signs.
  *   hashes     computed before broadcast (sha256 of the tx bytes), so a reload mid-flight can
  *              find out whether the tx landed instead of sending it twice.
+ *   lifetime   every tx carries a timeout height (TX_LIFETIME blocks on). One that can't be found
+ *              is sealed again only once that height has passed with its sequence still unused:
+ *              then it provably never landed. A used sequence leaves its outcome unknown, never resent.
+ *   spends     a job with `spend` (alpha out of the warden's vault) is built from the ledger right
+ *              before each signing (chain/hoard.ts), so it collects exactly the shortfall it needs.
  *   gas        simulated, ×1.6; a simulation that fails for a reason that time fixes (charge,
  *              proof) waits and retries, anything else fails the job with the chain's reason.
  * Jobs persist in localStorage (messages only — never keys). */
 import { sha256 } from '@noble/hashes/sha2.js';
 import { wallet, WalletLockedError } from './wallet';
-import { account, broadcast, ChainTxError, stripCosmosTail, chainId, DEFAULT_GAS, FEE_DENOM, GAS_MULTIPLIER, getTx, humanError, signTx, simulate, type TxResult } from './tx';
+import { account, broadcast, ChainTxError, stripCosmosTail, chainId, DEFAULT_GAS, FEE_DENOM, GAS_MULTIPLIER, getTx, humanError, signTx, simulate, TX_LIFETIME, type TxResult } from './tx';
 import { msgName, validateMsg, type Msg } from './encode';
 import { toHex } from './keys';
 import { live } from '../chain/live';
+import { lcd } from '../chain/lcd';
+import { NotEnough, prepare, type Spend } from '../chain/hoard';
 import { safeEach } from '../core/util';
 import { leader } from '../core/leader';
 
@@ -53,6 +60,10 @@ export interface TxJob {
   signer?: string;
   /** The account sequence this job was last signed at, and when it went pending. */
   signedSeq?: string;
+  /** The last height its signed tx could be included at (0 or missing: an older record, without one). */
+  timeoutHeight?: number;
+  /** Alpha it spends, as intent: its messages are rebuilt from the ledger at each signing. */
+  spend?: Spend;
   pendingSince?: number;
   /** Events the chain emitted for this tx, once included (type + JSON payloads). */
   events?: { type: string; data: unknown }[];
@@ -60,7 +71,7 @@ export interface TxJob {
 
 export interface EnqueueOpts {
   account?: number; label?: string; lane?: Lane; chargeCost?: number; playerId?: string;
-  source?: string; memo?: string; maxAttempts?: number; front?: boolean;
+  source?: string; memo?: string; maxAttempts?: number; front?: boolean; spend?: Spend;
 }
 
 type Fn = (jobs: TxJob[]) => void;
@@ -161,6 +172,7 @@ class TxQueue {
       account: idx, label: o.label || list.map((m) => humanMsg(m.typeUrl)).join(' + '),
       msgs: list, memo: o.memo, lane: o.lane ?? 'immediate', chargeCost: o.chargeCost, playerId: o.playerId ?? acct?.playerId,
       source: o.source ?? 'you', status: 'queued', attempts: 0, maxAttempts: o.maxAttempts ?? 4, createdAt: now, updatedAt: now,
+      ...(o.spend ? { spend: o.spend } : {}),
     };
     job.signer = acct?.address;
     this.op({ op: 'add', job, front: !!o.front });
@@ -286,11 +298,25 @@ class TxQueue {
       const key = wallet.key(j.account);
       // only the key the rite was queued for may seal it; the ledger would refuse any other as a stranger's
       if (j.signer && key.address !== j.signer) { this.fail(j, 'Queued for a key that is no longer this account — not signing it'); return; }
+      if (j.spend) {
+        if (!j.playerId) throw new ChainTxError(-3, 'client', 'A spend needs its warden');
+        let msgs: Msg[];
+        try { msgs = await prepare(j.playerId, key.address, j.spend); } catch (e) {
+          if (e instanceof NotEnough) throw new ChainTxError(-3, 'client', e.message);
+          throw e;
+        }
+        const errs = msgs.flatMap(validateMsg);
+        if (errs.length) throw new ChainTxError(-3, 'client', errs[0]);
+        this.set(j, { msgs });
+      }
       const cid = await chainId();
+      // without a height there is no lifetime; the tx is then judged as older records are
+      const tip = await tipHeight();
+      const timeoutHeight = tip ? tip + TX_LIFETIME : 0;
       let s = this.seq.get(j.account);
       if (!s) {
         const a = await account(key.address);
-        if (!a.exists) throw new ChainTxError(-1, 'client', 'This soulstone has no alpha or history in the ledger yet, so it cannot seal a rite. Swear to a coven or receive alpha first.');
+        if (!a.exists) throw new ChainTxError(-1, 'client', 'This soulstone has no history in the ledger yet, so it cannot seal a rite. Swear to a coven first.');
         s = { accountNumber: a.accountNumber, sequence: a.sequence };
         this.seq.set(j.account, s);
       }
@@ -299,7 +325,7 @@ class TxQueue {
       // Proofs are judged at the inclusion height, but simulation runs a block behind and would
       // refuse a proof that is valid next block. Their gas is small and fixed; skip the dry run.
       if (!j.msgs.some((m) => PROOF_MSGS.has(msgName(m.typeUrl)))) try {
-        const used = await simulate(signTx(key, j.msgs, { chainId: cid, ...s }, fee0, j.memo));
+        const used = await simulate(signTx(key, j.msgs, { chainId: cid, ...s }, fee0, j.memo, timeoutHeight));
         gas = Math.max(200_000, Math.ceil(used * GAS_MULTIPLIER));
       } catch (e) {
         const msg = (e as Error).message || '';
@@ -308,9 +334,9 @@ class TxQueue {
         // The ante handler or the message itself refused: the same reason the real tx would fail with.
         throw new ChainTxError(-2, 'simulate', stripCosmosTail(msg.replace(/^.*?message index: \d+: /, '').replace(/: unknown request$/, '')));
       }
-      const bytes = signTx(key, j.msgs, { chainId: cid, ...s }, { ...fee0, gas }, j.memo);
+      const bytes = signTx(key, j.msgs, { chainId: cid, ...s }, { ...fee0, gas }, j.memo, timeoutHeight);
       const hash = toHex(sha256(bytes)).toUpperCase();
-      this.set(j, { hash, signedSeq: s.sequence.toString() });
+      this.set(j, { hash, signedSeq: s.sequence.toString(), timeoutHeight });
       const prev = this.sentAt.get(j.account);
       const same = prev && (live.height ? prev.height === live.height : Date.now() - prev.at < 7000);
       this.sentAt.set(j.account, { height: live.height, at: same ? prev!.at : Date.now(), n: same ? prev!.n + 1 : 1 });
@@ -359,17 +385,20 @@ class TxQueue {
         let r: TxResult | null = null;
         try { r = await getTx(j.hash!); } catch { continue; }
         if (!r) {
-          // Not found for 90 s. Re-sign only if its sequence is still unused — otherwise something
-          // signed at that number landed (perhaps this very move under another hash) and a re-send
-          // could do it twice.
-          if (Date.now() - (j.pendingSince ?? j.updatedAt) > 90_000) {
+          // Not found. Until its timeout height passes it may still land: wait. After that, re-sign
+          // only if its sequence is still unused; otherwise something signed at that number landed
+          // (perhaps this very move under another hash) and a re-send could do it twice. An older
+          // record with no timeout height keeps the old rule: 90 s, then the same sequence check.
+          const height = j.timeoutHeight ? await tipHeight() : 0;
+          const expired = j.timeoutHeight ? height > j.timeoutHeight : Date.now() - (j.pendingSince ?? j.updatedAt) > 90_000;
+          if (expired) {
             this.seq.delete(j.account);
             const addr = wallet.account(j.account)?.address;
             if (!addr || (j.signer && addr !== j.signer)) { this.fail(j, 'Its warden left this soulstone; what became of it is unknown'); continue; }
             const a = await account(addr).catch(() => null);
             if (!a) continue;
             if (j.signedSeq != null && a.sequence > BigInt(j.signedSeq)) this.fail(j, 'Not found, but its slot in the account sequence was used — it may have landed; not re-sending');
-            else if (j.attempts < j.maxAttempts) this.set(j, { status: 'queued', hash: undefined, signedSeq: undefined });
+            else if (j.attempts < j.maxAttempts) this.set(j, { status: 'queued', hash: undefined, signedSeq: undefined, timeoutHeight: undefined });
             else this.fail(j, 'Lost on the wind');
           }
           continue;
@@ -439,11 +468,18 @@ function applyOp(jobs: TxJob[], o: QueueOp) {
   if (i < 0) return;
   const j = jobs[i];
   if (o.op === 'cancel' && ['queued', 'waiting'].includes(j.status)) Object.assign(j, { status: 'cancelled', error: 'Cancelled', updatedAt: now });
-  if (o.op === 'retry' && ['failed', 'cancelled'].includes(j.status)) Object.assign(j, { status: 'queued', attempts: 0, error: undefined, code: undefined, hash: undefined, notBefore: undefined, signedSeq: undefined, updatedAt: now });
+  if (o.op === 'retry' && ['failed', 'cancelled'].includes(j.status)) Object.assign(j, { status: 'queued', attempts: 0, error: undefined, code: undefined, hash: undefined, notBefore: undefined, signedSeq: undefined, timeoutHeight: undefined, updatedAt: now });
   if (o.op === 'move') { const k = i + o.delta; if (k >= 0 && k < jobs.length) [jobs[i], jobs[k]] = [jobs[k], jobs[i]]; }
 }
 
 const PER_BLOCK = 4;
+
+/** The chain's height: the live feed's while its bells are recent, else the node's (0 when neither answers).
+ * A stalled feed would date a new rite's lifetime in the past, and the node would refuse it. */
+function tipHeight(): Promise<number> {
+  if (live.height && Date.now() - live.lastBlockAt < 30_000) return Promise.resolve(live.height);
+  return lcd.latestHeight().then((r) => r.height, () => live.height || 0);
+}
 
 /** Messages judged on proof-of-work (ante ProofMessages). */
 const PROOF_MSGS = new Set(['MsgStructBuildComplete', 'MsgStructOreMinerComplete', 'MsgStructOreRefineryComplete', 'MsgPlanetRaidComplete']);

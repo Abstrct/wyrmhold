@@ -84,7 +84,8 @@ export interface RawReactor { id: string; validator: string; guildId: string; de
 export interface RawSubstation { id: string; owner: string; creator: string; name: string; pfp: string }
 export interface RawAllocation { id: string; type: string; sourceObjectId: string; index: string; destinationId: string; controller: string }
 export interface RawProvider { id: string; substationId: string; rate: { denom: string; amount: string }; accessPolicy: string; capacityMinimum: string; capacityMaximum: string; durationMinimum: string; durationMaximum: string; owner: string }
-export interface RawInfusion { destinationType: string; destinationId: string; fuel: string; power: string; commission: string; playerId: string; address: string; ratio: string; defusing: string }
+/** `ownerId` (v0.22.0) names the asset owner; empty means the legacy `playerId` is. */
+export interface RawInfusion { destinationType: string; destinationId: string; fuel: string; power: string; commission: string; playerId: string; address: string; ratio: string; defusing: string; ownerId?: string; generatorDisabled?: boolean }
 
 export interface PlayerFull { Player: RawPlayer; gridAttributes?: Grid; playerInventory?: { rocks?: { denom: string; amount: string } } }
 export interface PlanetFull { Planet: RawPlanet; gridAttributes?: Grid; planetAttributes?: PlanetAttributes }
@@ -104,6 +105,21 @@ export const lcd = {
   entity: <T>(kind: string, id: string) => get<T>(`/structs/${encodeURIComponent(kind)}/${encodeURIComponent(id)}`),
   latestHeight: () => get<{ block: { header: { height: string; time: string } } }>(`/cosmos/base/tendermint/v1beta1/blocks/latest`)
     .then((r) => ({ height: Number(r.block.header.height), time: r.block.header.time })),
+  /** The vault a player's (or guild's) assets live in since v0.22.0. It says where, not how much. */
+  vault: (ownerId: string) => get<{ ownerId: string; address: string; provisioned: boolean }>(`/structs/vault/${encodeURIComponent(ownerId)}`),
+  /** Alpha an address can spend now (locked coins excluded), in ualpha. */
+  spendable: (address: string) => get<{ balance?: { denom: string; amount: string } }>(`/cosmos/bank/v1beta1/spendable_balances/${encodeURIComponent(address)}/by_denom?denom=ualpha`)
+    .then((r) => exact(r.balance?.denom === 'ualpha' ? r.balance.amount : undefined, 'spendable alpha')),
+  /** ualpha an address has staked with a validator; 0 when it has none there. */
+  delegation: (validator: string, address: string) => get<{ delegation_response?: { balance?: { denom: string; amount: string } } }>(`/cosmos/staking/v1beta1/validators/${encodeURIComponent(validator)}/delegations/${encodeURIComponent(address)}`)
+    .then((r) => exact(r.delegation_response?.balance?.amount, 'staked alpha'), (e) => absent(e, 0n)),
+  /** How many unbondings an address has running from a validator (each pair takes at most `max_entries`). */
+  unbondings: (validator: string, address: string) => get<{ unbond?: { entries?: unknown[] } }>(`/cosmos/staking/v1beta1/validators/${encodeURIComponent(validator)}/delegations/${encodeURIComponent(address)}/unbonding_delegation`)
+    .then((r) => r.unbond?.entries?.length ?? 0, (e) => absent(e, 0)),
+  /** An owner's primary power as the ledger judges it (v0.22.0): `usablePrimaryCapacity` is what readiness and
+   * every new load are measured against; it can fall below the stored `capacity` while backing is repaired. */
+  ownerPower: (ownerId: string) => get<{ storedCapacity?: string; usablePrimaryCapacity?: string; infusionInventoryComplete?: boolean }>(`/structs/owner/${encodeURIComponent(ownerId)}/reactor-diversity`),
+  stakingParams: () => get<{ params: { max_entries: number; bond_denom: string } }>('/cosmos/staking/v1beta1/params').then((r) => r.params),
 
   /** Page through a list endpoint; `onPage` sees each page as it lands. */
   async list<T>(entity: string, field: string, opts: { limit?: number; onPage?: (rows: T[]) => void; signal?: { cancelled: boolean } } = {}): Promise<T[]> {
@@ -125,6 +141,17 @@ export const lcd = {
 };
 
 /* ── Small conversions ──────────────────────────────────────────────────── */
+
+/** An amount the ledger must have stated exactly: a missing or malformed one is an error, never 0. */
+function exact(v: string | undefined, what: string): bigint {
+  if (typeof v !== 'string' || !/^\d+$/.test(v)) throw new LcdError(`The ledger-keeper did not say the ${what}`, 0);
+  return BigInt(v);
+}
+/** "Not found" (code 5) is an answer: nothing there. Anything else is still an error. */
+function absent<T>(e: unknown, none: T): T {
+  if ((e as LcdError)?.code === 5 || (e as LcdError)?.status === 404) return none;
+  throw e;
+}
 
 export const num = (v: string | number | undefined | null) => (v == null || v === '' ? 0 : Number(v));
 export const big = (v: string | undefined | null) => { try { return BigInt(String(v || '0').split('.')[0]); } catch { return 0n; } };

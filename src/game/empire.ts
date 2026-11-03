@@ -44,9 +44,18 @@ export interface PlayerState {
   substationId: string;
   planetId: string;
   fleetId: string;
-  alpha: bigint;          // ualpha in the player's wallet (playerInventory)
+  /** ualpha the warden can spend: their vault's, plus their soulstone address's own when the node said. */
+  alpha: bigint;
+  /** Spendable ualpha in the warden's vault (playerInventory.rocks since ledger v0.22.0). */
+  inVault?: bigint;
+  /** Spendable ualpha still at the soulstone's address (a spend collects from it); null when unknown, never 0 for unknown. */
+  retained?: bigint | null;
   ore: number;            // stored ore (raidable)
+  /** `capacity` is primary power the ledger will let the hold use: the stored figure less `unbacked`. */
   load: bigint; structsLoad: bigint; capacity: bigint; connectionCapacity: bigint;
+  /** Stored primary capacity the ledger did not count as usable at the last full read (v0.22.0: a jailed
+   * wellspring, backing still being repaired). Patches of the stored figure keep it subtracted. */
+  unbacked?: bigint;
   lastAction: number;
   online: boolean;
   planet: PlanetFull | null;
@@ -153,7 +162,8 @@ class Empire {
         if (r.objectId === p.playerId || r.objectId === p.substationId) {
           if (r.objectId === p.playerId && r.name === 'ore') set(p, 'ore', num(v));
           else if (r.objectId === p.playerId && r.name === 'lastAction') set(p, 'lastAction', num(v));
-          else if (r.objectId === p.playerId && (r.name === 'load' || r.name === 'structsLoad' || r.name === 'capacity')) set(p, r.name, big(v));
+          else if (r.objectId === p.playerId && (r.name === 'load' || r.name === 'structsLoad')) set(p, r.name, big(v));
+          else if (r.objectId === p.playerId && r.name === 'capacity') { const c = big(v) - (p.unbacked ?? 0n); set(p, 'capacity', c > 0n ? c : 0n); }
           // a hold's secondary capacity is its shrine's per-connection share
           else if (r.objectId === p.substationId && r.name === 'connectionCapacity') set(p, 'connectionCapacity', big(v));
           else touch();   // fuel, nonce, the player's own connection figures: nothing shown here
@@ -312,12 +322,19 @@ class Empire {
       const pf: PlayerFull = await lcd.player(playerId);
       const P = pf.Player;
       const g = pf.gridAttributes || {};
-      const [planet, fleet, sub] = await Promise.all([
+      const address = acct ? acct.address : P.primaryAddress;
+      const [planet, fleet, sub, retained, power] = await Promise.all([
         P.planetId ? lcd.planet(P.planetId).catch(() => null) : Promise.resolve(null),
         P.fleetId ? lcd.fleet(P.fleetId).catch(() => null) : Promise.resolve(null),
         // Secondary capacity is the substation's per-connection share, not a grid record of the player.
         P.substationId ? lcd.entity<{ gridAttributes?: { connectionCapacity?: string } }>('substation', P.substationId).catch(() => null) : Promise.resolve(null),
+        lcd.spendable(address).catch(() => null),
+        lcd.ownerPower(playerId).catch(() => null),
       ]);
+      // what the ledger will count of the stored capacity (a node before v0.22 has no such read: all of it)
+      const stored = big(g.capacity);
+      const usable = power?.usablePrimaryCapacity != null && /^\d+$/.test(power.usablePrimaryCapacity) ? BigInt(power.usablePrimaryCapacity) : stored;
+      const unbacked = stored > usable ? stored - usable : 0n;
       const share = big(sub?.gridAttributes?.connectionCapacity);
       const target = fleet && fleet.status === 'away' && fleet.locationType === 'planet' && fleet.locationId
         ? await lcd.planet(fleet.locationId).catch(() => null) : null;
@@ -333,13 +350,13 @@ class Empire {
       }
       const height = live.height || (await lcd.latestHeight().then((r) => r.height).catch(() => 0));
       const st: PlayerState = {
-        playerId, account: acct ? acct.index : -1, address: acct ? acct.address : P.primaryAddress,
+        playerId, account: acct ? acct.index : -1, address,
         name: P.name || playerId, pfp: P.pfpClientRenderAttributes, guildId: P.guildId, substationId: P.substationId,
         planetId: P.planetId, fleetId: P.fleetId,
-        alpha: big(pf.playerInventory?.rocks?.amount), ore: num(g.ore),
-        load: big(g.load), structsLoad: big(g.structsLoad), capacity: big(g.capacity), connectionCapacity: share,
+        alpha: big(pf.playerInventory?.rocks?.amount) + (retained ?? 0n), inVault: big(pf.playerInventory?.rocks?.amount), retained, ore: num(g.ore),
+        load: big(g.load), structsLoad: big(g.structsLoad), capacity: stored - unbacked, unbacked, connectionCapacity: share,
         lastAction: num(g.lastAction),
-        online: big(g.load) + big(g.structsLoad) <= big(g.capacity) + share,
+        online: big(g.load) + big(g.structsLoad) <= stored - unbacked + share,
         planet, fleet, target, structs, readAt: Date.now(), readHeight: height,
       };
       // unwatched (or its soulstone forgotten) while the read was in flight: do not keep a stale warden

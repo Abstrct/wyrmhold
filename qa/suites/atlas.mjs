@@ -2,6 +2,7 @@
  * true things, wells are named for their covens, the Grimoire's roads all lead somewhere. */
 import { expect } from '../lib/report.mjs';
 import { openGame, awake, ctl, stage, lookAtStage, visibleText, ALLOW, sleep } from '../lib/game.mjs';
+import { readTx, fieldsOf, vaultAddress } from '../lib/ledger.mjs';
 
 export default async function (t, ctx) {
   const page = await ctx.newPage();
@@ -109,6 +110,124 @@ export default async function (t, ctx) {
     expect.eq(ctx.ledger.broadcasts || 0, before, 'no rite for a negative tithe');
     await page.key('Escape'); await sleep(200);
     await page.eval(`document.querySelectorAll('.veil').forEach((v) => v.remove())`);
+  });
+
+  /* Ledger v0.22.0 keeps a warden's alpha in a vault of its own and tithes from it; the soulstone's
+   * address keeps only what stayed there. These read what was actually sealed. */
+  const pid = sky.me.pid, me = sky.w.players.get(pid), vault = vaultAddress(pid);
+  const hearthWell = sky.w.reactors.get(sky.guilds.hearth.reactorId).Reactor;
+  const empireSays = (expr) => `(async () => { const p = (await import('/src/game/empire.ts')).empire.commander; return !!p && (${expr}); })()`;
+  /** Run `act` and return the first tx broadcast while it runs, read. */
+  async function sealed(act) {
+    const L = ctx.ledger, sent = [], was = L.onBroadcast;
+    L.onBroadcast = (hash, raw) => { sent.push(raw); if (was) was(hash, raw); };
+    try {
+      await act();
+      const t0 = Date.now(); while (!sent.length && Date.now() - t0 < 40000) await sleep(250);
+      expect.ok(sent.length, 'a rite was broadcast');
+      return readTx(sent[0]);
+    } finally { L.onBroadcast = was; }
+  }
+  const types = (tx) => tx.msgs.map((m) => m.type.replace('/structs.structs.', ''));
+
+  await t.test('a tithe the vault cannot cover collects only the shortfall from the soulstone’s own alpha, in the same rite, with a lifetime', 'S0', async () => {
+    const addr = await page.eval(`(await import('/src/wallet/wallet.ts')).wallet.active.address`);
+    const had = me.playerInventory.rocks.amount;
+    me.playerInventory.rocks.amount = '1000000';
+    ctx.ledger.spendable.set(addr, '5000000');
+    try {
+      await page.eval(`(await import('/src/game/empire.ts')).empire.refresh(${JSON.stringify(pid)})`);
+      await page.waitFor(empireSays(`p.inVault === 1000000n && p.retained === 5000000n && p.alpha === 6000000n`), { what: 'the warden read with 1 α in the vault and 5 α at the soulstone', timeout: 20000 });
+      const tx = await sealed(async () => {
+        await page.clickSel('button[aria-label="Tithe to The First Hearth"]');
+        await page.waitFor(`document.querySelector('.veil #tithe-amt')`, { what: 'the Tithe dialog' });
+        const d = await page.eval(`document.querySelector('.veil [role=dialog]').innerText`);
+        expect.includes(d, 'You hold 6', 'the dialog counts both purses');
+        await page.eval(`const i = document.querySelector('.veil #tithe-amt'); i.value = '3'; i.dispatchEvent(new Event('input', { bubbles: true }));`);
+        await page.clickSel('.veil .btn.gold');
+      });
+      expect.same(types(tx), ['MsgPlayerSend', 'MsgReactorInfuse'], 'the collection and the tithe, one rite');
+      const send = fieldsOf(tx.msgs[0].value), inf = fieldsOf(tx.msgs[1].value);
+      expect.same([send[2], send[3], send[4]], [addr, vault, '2000000ualpha'], 'only the 2 α shortfall moves, from the soulstone into the vault');
+      expect.same([inf[5], inf[2] ?? '', inf[3], inf[4]], [pid, '', hearthWell.validator, '3000000ualpha'], 'the tithe names the warden as owner (their vault), no delegator');
+      const life = tx.timeoutHeight - sky.w.height;
+      expect.ok(life > 50 && life <= 61, 'it can land only in the next 60 bells', `timeout ${tx.timeoutHeight} at height ${sky.w.height}`);
+    } finally {
+      me.playerInventory.rocks.amount = had;
+      ctx.ledger.spendable.delete(addr);
+      await page.eval(`document.querySelectorAll('.veil').forEach((v) => v.remove())`);
+    }
+  });
+
+  await t.test('unbinding takes from the vault’s tithe first, then the one at the soulstone’s address, in one rite', 'S0', async () => {
+    const addr = await page.eval(`(await import('/src/wallet/wallet.ts')).wallet.active.address`);
+    const val = hearthWell.validator;
+    // the old tithe (made from the soulstone before the vaults came) and a new one at the vault
+    const extra = { destinationType: 'reactor', destinationId: hearthWell.id, fuel: '1000000', power: '1000000', commission: '0.1', playerId: pid, ownerId: pid, address: vault, ratio: '1', defusing: '0' };
+    sky.w.infusions.push(extra);
+    ctx.ledger.delegations.push({ validator: val, address: vault, amount: 1000000 }, { validator: val, address: addr, amount: 2000000 });
+    try {
+      await page.eval(`location.hash = '#/hold'`); await sleep(300); await page.eval(`location.hash = '#/leyweave'`);
+      await awake(page);
+      await page.waitFor(`/Your tithe: 3\\b/.test(document.body.innerText)`, { what: 'both tithes at the hearth, summed', timeout: 25000 });
+      const tx = await sealed(async () => {
+        await page.clickSel('button[aria-label="Unbind your tithe from The First Hearth"]');
+        await page.waitFor(`document.querySelector('.veil #tithe-amt')`, { what: 'the Unbind dialog' });
+        await page.eval(`const i = document.querySelector('.veil #tithe-amt'); i.value = '2.5'; i.dispatchEvent(new Event('input', { bubbles: true }));`);
+        await page.clickSel('.veil .btn.ember');
+        await page.waitFor(`document.querySelector('.veil [aria-label="Unbind this tithe?"]')`, { what: 'the unbind confirmation' });
+        await page.clickSel('.veil [aria-label="Unbind this tithe?"] .btn.ember');
+      });
+      expect.same(types(tx), ['MsgReactorDefuse', 'MsgReactorDefuse'], 'two legs, one rite');
+      const a = fieldsOf(tx.msgs[0].value), b = fieldsOf(tx.msgs[1].value);
+      expect.same([a[5], a[2] ?? '', a[4]], [pid, '', '1000000ualpha'], 'all of the vault’s tithe first, chosen by owner');
+      expect.same([b[2], b[5] ?? '', b[4]], [addr, '', '1500000ualpha'], 'then the rest from the soulstone’s own tithe, by its address');
+    } finally {
+      sky.w.infusions.splice(sky.w.infusions.indexOf(extra), 1);
+      ctx.ledger.delegations.length = 0;
+      await page.eval(`document.querySelectorAll('.veil').forEach((v) => v.remove())`);
+    }
+  });
+
+  await t.test('spends are built from the ledger at sealing: alpha to a warden goes vault to vault, a spend beyond both purses is refused unsent', 'S1', async () => {
+    const addr = await page.eval(`(await import('/src/wallet/wallet.ts')).wallet.active.address`);
+    const other = [...sky.w.players.keys()].find((x) => x !== pid);
+    const had = me.playerInventory.rocks.amount;
+    me.playerInventory.rocks.amount = '4000000';
+    try {
+      const r = await page.eval(`(async () => {
+        const { prepare } = await import('/src/chain/hoard.ts');
+        const brief = (ms) => ms.map((m) => [m.typeUrl.replace('/structs.structs.', ''), m.value]);
+        const out = {};
+        out.toWarden = brief(await prepare(${JSON.stringify(pid)}, ${JSON.stringify(addr)}, { kind: 'send', to: ${JSON.stringify(other)}, amount: '2000000' }));
+        out.toAddress = brief(await prepare(${JSON.stringify(pid)}, ${JSON.stringify(addr)}, { kind: 'send', to: 'structs1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq', amount: '2000000' }));
+        out.feed = brief(await prepare(${JSON.stringify(pid)}, ${JSON.stringify(addr)}, { kind: 'feed', structId: '5-1', amount: '1000000' }));
+        try { await prepare(${JSON.stringify(pid)}, ${JSON.stringify(addr)}, { kind: 'tithe', validator: ${JSON.stringify(hearthWell.validator)}, amount: '9000000' }); out.refused = null; } catch (e) { out.refused = e.message; }
+        return out;
+      })()`);
+      expect.same(r.toWarden.map((m) => m[0]), ['MsgVaultSend'], 'one vault send', r.toWarden);
+      expect.same([r.toWarden[0][1].ownerId, r.toWarden[0][1].recipientOwnerId, r.toWarden[0][1].amount[0].amount], [pid, other, '2000000'], 'from the warden’s vault to theirs');
+      expect.same([r.toAddress[0][0], r.toAddress[0][1].from_address], ['MsgPlayerSend', vault], 'to an address: from the vault', r.toAddress);
+      expect.same(r.feed.map((m) => m[0]), ['MsgStructGeneratorInfuse'], 'feeding within the vault needs no collection', r.feed);
+      expect.ok(/Not enough alpha/.test(r.refused || ''), 'beyond both purses: refused before anything is sealed', r.refused);
+    } finally { me.playerInventory.rocks.amount = had; }
+  });
+
+  await t.test('spare mana counts only the power the ledger will use: a stored figure it does not back is not spare', 'S1', async () => {
+    const g = me.gridAttributes, cap = BigInt(g.capacity), share = BigInt(sky.w.substations.get(me.Player.substationId)?.gridAttributes?.connectionCapacity || '0');
+    const load = BigInt(g.load) + BigInt(g.structsLoad);
+    // leave the hold 1 short of what its beasts drink
+    ctx.ledger.unbacked.set(pid, String(cap + share - load + 1n));
+    try {
+      await page.eval(`(await import('/src/game/empire.ts')).empire.refresh(${JSON.stringify(pid)})`);
+      await page.waitFor(empireSays(`!p.online && p.unbacked > 0n`), { what: 'the warden read as short of usable power', timeout: 20000 });
+      await page.eval(`location.hash = '#/hold'`); await sleep(300); await page.eval(`location.hash = '#/leyweave'`);
+      await page.waitFor(`/short/.test(document.querySelector('.ley-main').innerText)`, { what: 'the Leyweave saying the hold is short', timeout: 20000 });
+    } finally {
+      ctx.ledger.unbacked.delete(pid);
+      await page.eval(`(await import('/src/game/empire.ts')).empire.refresh(${JSON.stringify(pid)})`);
+      await page.waitFor(empireSays(`p.online && !p.unbacked`), { what: 'the warden whole again', timeout: 20000 });
+    }
   });
 
   await t.test('the Grimoire has its sections, a jump nav that lands, the beast table with 22 rows, and no engine words', 'S1', async (c) => {
