@@ -11,24 +11,24 @@ import { guildList } from '../guild/api';
 import { empire, type PlayerState } from '../game/empire';
 import { wallet } from '../wallet/wallet';
 import { txq } from '../wallet/queue';
+import { act } from '../game/actions';
 import { covenColor, covenName, fmtAlpha, fmtMana, speak } from '../lore';
 
 interface Well { r: RawReactor; grid: Grid; commission: number }
-
-const M = (name: string, value: Record<string, unknown>) => ({ typeUrl: `/structs.structs.${name}`, value });
 
 interface Weave { rs: RawReactor[]; grids: Grid[]; inf: RawInfusion[]; sub: Grid | null }
 type GridRow = { object_id: string; attribute_type: string; val: string };
 
 /** The whole weave from the coven's Guild API: every wellspring and its grid in four reads (the
  * ledger node needs one per wellspring), and only this warden's tithes (the node can only list
- * every tithe on the ledger). Null when the API can't answer. */
+ * every tithe on the ledger): those at their vault and any made from the soulstone's address
+ * before the vaults came. Null when the API can't answer. */
 async function weaveFromGuild(p: PlayerState | null): Promise<Weave | null> {
   const grid = (attr: keyof Grid) => guildList<GridRow>(`grid/attribute-type/${attr}/object-type/reactor`);
   const [rows, fuel, capacity, power, inf, sub] = await Promise.all([
     guildList<{ id: string; validator: string; guild_id: string; default_commission: string; owner: string }>('reactor/all'),
     grid('fuel'), grid('capacity'), grid('power'),
-    p ? guildList<{ destination_type: string; destination_id: string; fuel_p: string; power_p: string; commission: string; player_id: string; address: string; ratio_p: string; defusing_p: string }>(`infusion/list/address/${encodeURIComponent(p.address)}`) : Promise.resolve([]),
+    p ? guildList<{ destination_type: string; destination_id: string; fuel_p: string; power_p: string; commission: string; player_id: string; owner_id?: string; address: string; ratio_p: string; defusing_p: string }>(`infusion/list/player/${encodeURIComponent(p.playerId)}`) : Promise.resolve([]),
     p?.substationId ? guildList<GridRow>(`grid/object/${encodeURIComponent(p.substationId)}`) : Promise.resolve([]),
   ]);
   if (!rows || !fuel || !capacity || !power || !inf || !sub) return null;
@@ -42,7 +42,7 @@ async function weaveFromGuild(p: PlayerState | null): Promise<Weave | null> {
     rs: rows.map((r) => ({ id: r.id, validator: r.validator, guildId: r.guild_id, defaultCommission: String(r.default_commission ?? '0'), owner: r.owner })),
     grids: rows.map((r) => byReactor.get(r.id) ?? {}),
     inf: inf.map((i) => ({ destinationType: i.destination_type, destinationId: i.destination_id, fuel: String(i.fuel_p ?? '0'), power: String(i.power_p ?? '0'),
-      commission: String(i.commission ?? '0'), playerId: i.player_id, address: i.address, ratio: String(i.ratio_p ?? '0'), defusing: String(i.defusing_p ?? '0') })),
+      commission: String(i.commission ?? '0'), playerId: i.player_id, ownerId: i.owner_id ?? '', address: i.address, ratio: String(i.ratio_p ?? '0'), defusing: String(i.defusing_p ?? '0') })),
     sub: p?.substationId ? shrine : null,
   };
 }
@@ -56,6 +56,19 @@ async function weaveFromLedger(p: PlayerState | null): Promise<Weave> {
   ]);
   const grids = await Promise.all(rs.map((r) => lcd.entity<{ gridAttributes?: Grid }>('reactor', r.id).then((x) => x.gridAttributes || {}).catch(() => ({} as Grid))));
   return { rs, grids, inf, sub };
+}
+
+/** A warden's tithes, one per wellspring. Since ledger v0.22.0 a warden can have two at one
+ * wellspring: the one their vault holds, and one made from their soulstone's address before the
+ * vaults came. The owner is `ownerId`, or the legacy `playerId` when that is empty. */
+function yours(inf: RawInfusion[], playerId: string): RawInfusion[] {
+  const by = new Map<string, RawInfusion>();
+  for (const i of inf) {
+    if (i.destinationType !== 'reactor' || (i.ownerId || i.playerId) !== playerId) continue;
+    const had = by.get(i.destinationId);
+    by.set(i.destinationId, had ? { ...had, fuel: String(big(had.fuel) + big(i.fuel)), power: String(big(had.power) + big(i.power)) } : i);
+  }
+  return [...by.values()];
 }
 
 export function leyweave(ctx: Ctx): Screen {
@@ -101,7 +114,7 @@ export function leyweave(ctx: Ctx): Screen {
     if (left || g !== gen) return;
     covens = new Map(gs.map((c) => [c.id, c]));
     wells = rs.map((r, i) => ({ r, grid: grids[i], commission: Number(r.defaultCommission || 0) })).sort((a, b) => Number(big(b.grid.fuel) - big(a.grid.fuel)));
-    tithes = p ? inf.filter((i) => i.address === p.address && i.destinationType === 'reactor') : [];
+    tithes = p ? yours(inf, p.playerId) : [];
     shrine = sub;
     loaded = true;
     paint();
@@ -150,8 +163,8 @@ export function leyweave(ctx: Ctx): Screen {
           if (unbind && !(await confirmBox('Unbind this tithe?', `${fmtAlpha(u)} α leaves the wellspring over many days, and your mana flow falls now. If your beasts drink more than you keep, they will slumber.`, 'Unbind'))) return;
           veil.remove();
           try {
-            const job = txq.enqueue(M(unbind ? 'MsgReactorDefuse' : 'MsgReactorInfuse', { delegator_address: p.address, validator_address: w.r.validator, amount: { denom: 'ualpha', amount: u.toString() } }),
-              { account: p.account, playerId: p.playerId, label: `${unbind ? 'Unbind' : 'Tithe'} ${fmtAlpha(u)} alpha ${unbind ? 'from' : 'to'} the wellspring of ${name(w.r.guildId)}`, source: 'you' });
+            const label = `${unbind ? 'Unbind' : 'Tithe'} ${fmtAlpha(u)} alpha ${unbind ? 'from' : 'to'} the wellspring of ${name(w.r.guildId)}`;
+            const job = unbind ? act.unbind(p, w.r.validator, u, label) : act.tithe(p, w.r.validator, u, label);
             if (!unbind) scene.get()?.tithe();
             toast(unbind ? 'The unbinding begins.' : 'Your alpha sinks into the wellspring.', 'player');
             // the moment the tithe lands, read the wellsprings again so "Your tithes" says so

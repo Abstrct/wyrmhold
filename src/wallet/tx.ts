@@ -13,10 +13,15 @@ export const GAS_MULTIPLIER = 1.6;
 export interface SignerData { chainId: string; accountNumber: bigint; sequence: bigint }
 export interface Fee { amount: { denom: string; amount: string }[]; gas: number }
 
-export function txBody(msgs: Msg[], memo = ''): Uint8Array {
+/** Signed rites live this many blocks: after that the ledger will never include one, so a rite
+ * nobody can find and whose sequence is still unused was dropped, and may be sealed again. */
+export const TX_LIFETIME = 60;
+
+export function txBody(msgs: Msg[], memo = '', timeoutHeight = 0): Uint8Array {
   const w = new Writer();
   for (const m of msgs) w.msg(1, encodeAny(m), true);
   w.string(2, memo);
+  w.uint(3, timeoutHeight);
   return w.finish();
 }
 
@@ -41,8 +46,8 @@ export function txRaw(body: Uint8Array, auth: Uint8Array, sigs: Uint8Array[]): U
   return w.finish();
 }
 
-export function signTx(key: KeyPair, msgs: Msg[], signer: SignerData, fee: Fee, memo = ''): Uint8Array {
-  const body = txBody(msgs, memo);
+export function signTx(key: KeyPair, msgs: Msg[], signer: SignerData, fee: Fee, memo = '', timeoutHeight = 0): Uint8Array {
+  const body = txBody(msgs, memo, timeoutHeight);
   const auth = authInfo(key.pubKey, signer.sequence, fee);
   const sig = signBytes(key.privKey, signDoc(body, auth, signer.chainId, signer.accountNumber));
   return txRaw(body, auth, [sig]);

@@ -37,6 +37,16 @@ export class Ledger {
     /** How many blocks the guilds' indexer trails the ledger by, and what it says of itself. */
     this.indexerLag = 0;
     this.indexerStatus = 'current';
+    /** The readiness a v0.22 guild stamps on each API answer (null: an older guild's, height only). */
+    this.apiMeta = null;
+    /* Alpha as ledger v0.22.0 keeps it: each warden's vault (`vaultAddress(pid)`) holds what their
+     * playerInventory says; any other address holds what `spendable` sets (none by default). Stakes are
+     * `delegations` rows { validator, address, amount }; running unbondings, `unbondings` rows { validator, address, entries }. */
+    this.spendable = new Map();
+    this.delegations = [];
+    this.unbondings = [];
+    /** owner id → stored primary capacity the ledger won't count as usable (a jailed wellspring, say). */
+    this.unbacked = new Map();
   }
 
   async start({ lcdPort = 0, wsPort = 0, blockMs = 1000 } = {}) {
@@ -192,7 +202,14 @@ export class Ledger {
         case 'substation': { const s = w.substations.get(dec(id)); return s ? json(res, 200, s) : notFound(res, 'substation'); }
         case 'infusion': return page(w.infusions, 'Infusion');
         case 'address': { const a = dec(id); const pid = w.addresses.get(a) || w.anyAddressPlayer; return pid ? json(res, 200, { playerId: pid }) : notFound(res, 'address'); }
+        case 'vault': { const o = dec(id); return /^[01]-\d+$/.test(o) ? json(res, 200, { ownerId: o, address: vaultAddress(o), provisioned: w.players.has(o) }) : json(res, 400, { code: 3, message: 'invalid owner id', details: [] }); }
         case 'struct_type': return page(w.structTypes, 'StructType');
+        case 'owner': {
+          if (seg[3] !== 'reactor-diversity') return notFound(res, path);
+          const o = dec(id), stored = BigInt(w.players.get(o)?.gridAttributes?.capacity || '0'), less = BigInt(this.unbacked.get(o) || 0);
+          const usable = stored > less ? stored - less : 0n;
+          return json(res, 200, { stored: { ownerId: o, power: String(stored), squaredPower: String(stored * stored), appliedBonus: '0' }, liveBonus: '0', usableBonus: '0', livePortfolioComplete: true, maxBonusBps: '5000', targetExtraReactors: '9', initialized: true, storedCapacity: String(stored), usablePrimaryCapacity: String(usable), infusionInventoryComplete: true });
+        }
         case 'grid': {
           const key = q.get('pagination.key') ? Buffer.from(q.get('pagination.key'), 'base64').toString() : '';
           const recs = w.gridRecords.filter((g) => g.attributeId.startsWith(key)).map((g) => ({ attributeId: g.attributeId, value: String(g.value) }));
@@ -204,7 +221,16 @@ export class Ledger {
     if (path === '/cosmos/base/tendermint/v1beta1/blocks/latest') return json(res, 200, { block: { header: { height: String(w.height), time: new Date().toISOString(), chain_id: w.chainId } } });
     if (path === '/cosmos/base/tendermint/v1beta1/node_info') return json(res, 200, { default_node_info: { network: w.chainId } });
     if (seg[0] === 'cosmos' && seg[1] === 'auth') { const addr = dec(seg[4]); const n = this.sequences.get(addr) || 0; return json(res, 200, { account: { '@type': '/cosmos.auth.v1beta1.BaseAccount', address: addr, account_number: '7', sequence: String(n) } }); }
+    if (seg[0] === 'cosmos' && seg[1] === 'bank' && seg[3] === 'spendable_balances' && seg[5] === 'by_denom') return json(res, 200, { balance: { denom: q.get('denom'), amount: q.get('denom') === 'ualpha' ? this.spendableOf(dec(seg[4])) : '0' } });
     if (seg[0] === 'cosmos' && seg[1] === 'bank') return json(res, 200, { balances: [{ denom: 'ualpha', amount: '5000000' }] });
+    if (path === '/cosmos/staking/v1beta1/params') return json(res, 200, { params: { unbonding_time: '345600s', max_validators: 100, max_entries: 7, historical_entries: 10000, bond_denom: 'ualpha', min_commission_rate: '0.000000000000000000' } });
+    const sd = /^\/cosmos\/staking\/v1beta1\/validators\/([^/]+)\/delegations\/([^/]+)(\/unbonding_delegation)?$/.exec(path);
+    if (sd) {
+      const [, val, addr, unb] = sd.map((x) => x && dec(x));
+      if (unb) { const u = this.unbondings.find((x) => x.validator === val && x.address === addr); return u ? json(res, 200, { unbond: { delegator_address: addr, validator_address: val, entries: Array.from({ length: u.entries }, () => ({ balance: '1' })) } }) : json(res, 404, { code: 5, message: `unbonding delegation with delegator ${addr} not found for validator ${val}`, details: [] }); }
+      const d = this.delegations.find((x) => x.validator === val && x.address === addr);
+      return d ? json(res, 200, { delegation_response: { delegation: { delegator_address: addr, validator_address: val, shares: `${d.amount}.000000000000000000` }, balance: { denom: 'ualpha', amount: String(d.amount) } } }) : json(res, 404, { code: 5, message: `delegation with delegator ${addr} not found for validator ${val}`, details: [] });
+    }
     if (path === '/cosmos/tx/v1beta1/simulate') {
       if (w.refuse) return json(res, 400, { code: 3, message: w.refuse });
       { let raw = ''; try { raw = JSON.parse(body).tx_bytes || ''; } catch { /* ignore */ } const why = this.stranger(raw); if (why) return json(res, 400, { code: 8, message: why }); }
@@ -258,6 +284,13 @@ export class Ledger {
     return json(res, 200, { txs: [], tx_responses: rows, pagination: null, total: String(found.length) });
   }
 
+  /** Spendable ualpha at an address: a vault holds its warden's inventory; others what `spendable` says. */
+  spendableOf(addr) {
+    if (this.spendable.has(addr)) return String(this.spendable.get(addr));
+    for (const [pid, p] of this.world.players) if (vaultAddress(pid) === addr) return String(p.playerInventory?.rocks?.amount ?? '0');
+    return '0';
+  }
+
   /** The ante handler's first check: every message's creator must be the key that sealed the tx. The
    * refusal reads as the chain's does ("PubKey does not match signer address … invalid pubkey"). */
   stranger(raw) {
@@ -271,7 +304,7 @@ export class Ledger {
   /** The mock coven's scribe: enough of the Guild API for the oath. */
   guildApi(gid, rest, method, body, res) {
     const w = this.world;
-    const ok = (data) => json(res, 200, { success: true, status: 200, data, errors: {} });
+    const ok = (data) => json(res, 200, { success: true, status: 200, data, errors: {}, ...(this.apiMeta ? { meta: this.apiMeta } : {}) });
     if (rest === 'api/auth/signup' && method === 'POST') {
       let b = {}; try { b = JSON.parse(body); } catch { /* ignore */ }
       if (w.signupRefuse) return json(res, 400, { success: false, status: 400, data: null, errors: { username: w.signupRefuse } });
@@ -318,7 +351,7 @@ export class Ledger {
     let r;
     if (path === 'api/block') {
       const height = w.height - this.indexerLag;
-      return { height, tip_height: w.height, lag_blocks: this.indexerLag, status: this.indexerStatus, updated_at: new Date().toISOString() };
+      return { chain_id: w.chainId, height, tip_height: w.height, lag_blocks: this.indexerLag, status: this.indexerStatus, updated_at: new Date().toISOString() };
     }
     const paged = (list, page) => { const limit = Math.min(Number(q.get('limit') || 100), 10000); return list.slice((page - 1) * limit, page * limit); };
     const GRID = { 0: 'ore', 11: 'lastAction' };
@@ -343,6 +376,10 @@ export class Ledger {
       // the mock maps every address to the sworn warden, so their tithes are any address's
       const pid = w.addresses.get(addr) || w.anyAddressPlayer;
       return paged(w.infusions.filter((i) => i.address === addr || i.playerId === pid).map((i) => ({ destination_type: i.destinationType, destination_id: i.destinationId, fuel_p: i.fuel, power_p: i.power, commission: i.commission, player_id: i.playerId, address: addr, ratio_p: i.ratio, defusing_p: i.defusing })), Number(r[2]));
+    }
+    if ((r = m(/^api\/infusion\/list\/player\/([^/]+)\/page\/(\d+)$/))) {
+      const pid = decodeURIComponent(r[1]);
+      return paged(w.infusions.filter((i) => (i.ownerId || i.playerId) === pid).map((i) => ({ destination_type: i.destinationType, destination_id: i.destinationId, fuel_p: i.fuel, power_p: i.power, commission: i.commission, player_id: i.playerId, owner_id: i.ownerId || '', address: i.address, ratio_p: i.ratio, defusing_p: i.defusing })), Number(r[2]));
     }
     if ((r = m(/^api\/fleet\/list\/location\/([^/]+)\/page\/(\d+)$/))) {
       const at = decodeURIComponent(r[1]);
@@ -395,15 +432,37 @@ function bech32(hrp, bytes) {
   return hrp + '1' + [...words, ...Array.from({ length: 6 }, (_, k) => (c >> (5 * (5 - k))) & 31)].map((x) => B32[x]).join('');
 }
 
-/** Who sealed a signed tx (the address of its first signer's public key) and the creator each of its
- * messages names (field 1 of every structs message). Null when the bytes are not a tx. */
+/** Who sealed a signed tx (the address of its first signer's public key), the creator each of its
+ * messages names (field 1 of every structs message), each message's bytes (`fieldsOf(m.value)`), and
+ * the height after which it can never land (0: none). Null when the bytes are not a tx. */
 export function readTx(b64) {
   try {
     const raw = Buffer.from(b64, 'base64');
     const pk = one(one(one(one(one(raw, 2), 1), 1), 2), 1);
-    const msgs = (fields(one(raw, 1)).get(1) || []).map((a) => ({ type: Buffer.from(one(a, 1)).toString(), creator: Buffer.from(one(one(a, 2), 1) || []).toString() }));
-    return { signer: bech32('structs', createHash('ripemd160').update(createHash('sha256').update(pk).digest()).digest()), msgs };
+    const body = one(raw, 1);
+    const msgs = (fields(body).get(1) || []).map((a) => ({ type: Buffer.from(one(a, 1)).toString(), creator: Buffer.from(one(one(a, 2), 1) || []).toString(), value: one(a, 2) }));
+    return { signer: bech32('structs', createHash('ripemd160').update(createHash('sha256').update(pk).digest()).digest()), msgs, timeoutHeight: Number(one(body, 3) || 0n) };
   } catch { return null; }
+}
+
+/** A message's fields as text: field number → its first value (a string, a number, or for a Coin "<amount><denom>";
+ * a repeated Coin is the list of them). Enough for a check to read what was sealed. */
+export function fieldsOf(value) {
+  const out = {};
+  for (const [no, vals] of fields(value)) {
+    const text = vals.map((v) => {
+      if (typeof v === 'bigint') return Number(v);
+      try { const c = fields(v); const d = c.get(1)?.[0], a = c.get(2)?.[0]; if (d && a && /^\d+$/.test(Buffer.from(a).toString()) && /^[a-z]/.test(Buffer.from(d).toString())) return Buffer.from(a).toString() + Buffer.from(d).toString(); } catch { /* not a coin */ }
+      return Buffer.from(v).toString();
+    });
+    out[no] = vals.length > 1 ? text : text[0];
+  }
+  return out;
+}
+
+/** The address a warden's (or guild's) vault has in this mock: fixed per owner, like the ledger's. */
+export function vaultAddress(ownerId) {
+  return bech32('structs', createHash('sha256').update('vault:' + ownerId).digest().subarray(0, 20));
 }
 
 /* ── RFC 6455, the little we need ─────────────────────────────────── */

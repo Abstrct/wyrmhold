@@ -99,6 +99,13 @@ bell on its WebSocket every second, and can be told to misbehave: `faults.down`,
 and broadcasts for real), and a test can react on `onBroadcast` to play the chain's part. It also plays a
 coven's `guild.json` and the scribe's `/api/auth/signup`, so the oath runs end to end.
 
+It keeps alpha as ledger v0.22.0 does: each warden's vault (`/structs/vault/{id}`, at `vaultAddress(id)`)
+spends what their `playerInventory` says, any other address what `ledger.spendable` sets (none by default);
+tithes are `ledger.delegations` rows with `ledger.unbondings` beside them, and `ledger.unbacked` lowers a
+warden's usable power (`/structs/owner/{id}/reactor-diversity`). `ledger.apiMeta` is the readiness its Guild
+API stamps on each answer. `readTx(raw)` reads a sealed tx (signer, `timeoutHeight`, each message's bytes)
+and `fieldsOf(m.value)` a message's fields, so a check can say exactly what was sealed.
+
 **The fixture sky** (`lib/world.mjs`) is deterministic. `standardSky()` makes three covens with
 wellsprings and shrines, and these wardens:
 

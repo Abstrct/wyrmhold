@@ -8,6 +8,8 @@ export class Failure extends Error { constructor(message, details) { super(messa
 export const expect = {
   ok: (v, msg, details) => { if (!v) throw new Failure(msg, details); },
   eq: (a, b, msg, details) => { if (a !== b) throw new Failure(`${msg}: expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`, details); },
+  /** Equal as JSON: lists and records compared by what they hold. */
+  same: (a, b, msg, details) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Failure(`${msg}: expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`, details); },
   gte: (a, b, msg, details) => { if (!(a >= b)) throw new Failure(`${msg}: expected ≥ ${b}, got ${a}`, details); },
   lte: (a, b, msg, details) => { if (!(a <= b)) throw new Failure(`${msg}: expected ≤ ${b}, got ${a}`, details); },
   includes: (hay, needle, msg) => { if (!String(hay).includes(needle)) throw new Failure(`${msg}: ${JSON.stringify(needle)} not in ${JSON.stringify(String(hay).slice(0, 300))}`); },

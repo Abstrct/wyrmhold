@@ -53,7 +53,7 @@ export default async function (t, ctx) {
       await go(page, '#/leyweave');
       await page.waitFor(`/resting/.test(document.body.innerText) && /Your tithe/.test(document.body.innerText)`, { what: 'the wells and the warden’s tithe', timeout: 40000 });
       const s = since(at);
-      for (const re of [/reactor\/all/, /grid\/attribute-type\/fuel\/object-type\/reactor/, /infusion\/list\/address\//, /grid\/object\/4-/]) expect.ok(s.api.some((r) => re.test(r.rest)), `read ${re.source} from the API`, JSON.stringify(s.api.map((r) => r.rest)));
+      for (const re of [/reactor\/all/, /grid\/attribute-type\/fuel\/object-type\/reactor/, /infusion\/list\/player\//, /grid\/object\/4-/]) expect.ok(s.api.some((r) => re.test(r.rest)), `read ${re.source} from the API`, JSON.stringify(s.api.map((r) => r.rest)));
       expect.ok(!s.lcd.some((r) => /^\/structs\/(reactor|infusion)/.test(r.path)), 'no wellspring or tithe read from the ledger node', JSON.stringify(s.lcd.map((r) => r.path)));
       const text = await visibleText(page);
       expect.includes(text, 'Your tithe: 2', 'the warden’s 2 α tithe, from the API’s precise units');
@@ -70,6 +70,25 @@ export default async function (t, ctx) {
         expect.ok(s.lcd.some((r) => r.path === '/structs/grid'), 'the ledger node’s grid pages were read', JSON.stringify(s.lcd.map((r) => r.path)));
         expect.ok(!s.api.some((r) => /grid\//.test(r.rest)), 'no grid read from the lagging API', JSON.stringify(s.api.map((r) => r.rest)));
       } finally { L.indexerLag = 0; await sleep(3500); }
+    });
+
+    await t.test('an answer its guild marks not ready, or one for another chain, is passed over: the ledger node answers instead', 'S1', async () => {
+      for (const meta of [{ chain_id: w.chainId, data_ready: false, transaction_ready: false }, { chain_id: 'another-chain-1', data_ready: true, transaction_ready: true }]) {
+        L.apiMeta = { height: String(w.height), indexed_height: String(w.height), protocol: 'v0.22.0', ...meta };
+        try {
+          const at = Date.now();
+          await page.eval(`(await import('/src/realm.ts')).omenSight(true).then((m) => m.size)`);
+          const s = since(at);
+          expect.ok(s.lcd.some((r) => r.path === '/structs/grid'), `the ledger node’s grid pages were read (${JSON.stringify(meta)})`, JSON.stringify(s.lcd.map((r) => r.path)));
+        } finally { L.apiMeta = null; }
+      }
+      // and a ready answer for this chain is read as before
+      L.apiMeta = { chain_id: w.chainId, data_ready: true, transaction_ready: true, protocol: 'v0.22.0' };
+      try {
+        const at = Date.now();
+        await page.eval(`(await import('/src/realm.ts')).omenSight(true).then((m) => m.size)`);
+        expect.ok(!since(at).lcd.some((r) => r.path === '/structs/grid'), 'a ready answer needs no node read', JSON.stringify(since(at).lcd.map((r) => r.path)));
+      } finally { L.apiMeta = null; }
     });
 
     await t.test('raiders over an isle come from one API read, in the ledger’s own order', 'S1', async () => {
