@@ -184,7 +184,8 @@ export default async function (t, ctx) {
         expect.eq(early.charge, null, 'no charge is promised from the copy');
         await page.waitFor(`/how you left it/.test(document.body.innerText)`, { what: 'the Hold to say it is showing the last visit', timeout: 20000 });
         L.faults.failPaths = [];
-        await page.waitFor(`(await import('/src/game/empire.ts')).empire.commander?.restored === false`, { what: 'the ledger’s answer to replace the copy', timeout: 30000 });
+        // a warden read from the ledger carries no restored flag at all (undefined, not false)
+        await page.waitFor(`(async () => { const p = (await import('/src/game/empire.ts')).empire.commander; return !!p && !p.restored; })()`, { what: 'the ledger’s answer to replace the copy', timeout: 30000 });
         await page.waitFor(`!/how you left it/.test(document.body.innerText)`, { what: 'the notice to go', timeout: 10000 });
         await page.eval(`await (await import('/src/wallet/wallet.ts')).wallet.unlock('qa-data-passphrase'); return true`);
       } finally { L.faults.failPaths = []; }

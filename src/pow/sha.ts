@@ -1,6 +1,7 @@
 /* Proof-of-work hashing, as the ledger node checks it (x/structs/types/work.go):
  *   proof = hex(sha256(prefix + nonce)), valid when its first D hex characters are '0',
- *   D = CalculateDifficulty(age, range) = 64 − ⌊log10(age)/log10(range) × 63⌋ (≥1; 64 at age ≤1).
+ *   D = CalculateDifficulty(age, range) = 64 − e, e = max{ k ≤ 63 : range^k ≤ age^63 } (64 at age ≤ 1 or range ≤ 1).
+ *   (v0.22.0 computes it in exact integers; the float log10 form it replaced could be one zero off.)
  * The prefix is fixed per job ("5-12BUILD3007073NONCE", "9-4@2-7RAID3001000NONCE"), so the
  * whole 64-byte blocks of it are compressed once (the midstate) and only the tail block that
  * carries the nonce is hashed per try. The nonce is a fixed-width decimal counter edited in
@@ -119,9 +120,20 @@ export function tryNonce(job: HashJob, out: Int32Array = scratch): number {
   return leadingZeros(out);
 }
 
-/** the ledger node's CalculateDifficulty. */
+/** the ledger node's CalculateDifficulty, in the same exact integers (no logarithm, so no last-bit
+ * disagreement). Asked every bell per chant, so each (age, range) is worked out once. */
+const diffMemo = new Map<string, number>();
 export function difficultyAt(age: number, range: number): number {
-  if (age <= 1) return 64;
-  const d = 64 - Math.floor((Math.log10(age) / Math.log10(range)) * 63);
-  return d < 1 ? 1 : d;
+  if (age <= 1 || range <= 1) return 64;
+  const key = age + ':' + range;
+  let d = diffMemo.get(key);
+  if (d === undefined) {
+    const ageTo63 = BigInt(Math.floor(age)) ** 63n, r = BigInt(Math.floor(range));
+    let pow = 1n, e = 0;
+    for (let k = 1; k <= 63; k++) { pow *= r; if (pow > ageTo63) break; e = k; }
+    d = 64 - e;
+    if (diffMemo.size > 4096) diffMemo.clear();
+    diffMemo.set(key, d);
+  }
+  return d;
 }

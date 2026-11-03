@@ -16,6 +16,33 @@ export default async function (t, ctx) {
     for (const [id, name, cat, hp, amb] of r) { expect.ok(name && cat && hp > 0 && amb > 0, `type ${id} is complete`, r); }
     expect.eq(new Set(r.map((x) => x[1])).size, 22, 'names are unique');
   });
+  await t.test('exact values: uint64 survives encoding whole, imprecise numbers are refused, decimals scale once at the wire', 'S0', async () => {
+    const r = await page.eval(`(async () => {
+      const { encodeMsg } = await import('/src/wallet/encode.ts');
+      const { legacyDec, readFields } = await import('/src/wallet/proto.ts');
+      const max = '18446744073709551615';
+      const f = readFields(encodeMsg({ typeUrl: '/structs.structs.MsgGuildRankPurchase', value: { creator: 'structs1x', guildId: '0-1', targetRank: max, maxPrice: 9007199254740993n, expectedRank: '7' } }));
+      const out = { target: String(f.get(3)?.[0]), price: String(f.get(4)?.[0]), dec: legacyDec('0.1'), decWhole: legacyDec('1') };
+      try { encodeMsg({ typeUrl: '/structs.structs.MsgGuildRankPurchase', value: { creator: 'x', guildId: '0-1', maxPrice: 2 ** 53 + 2 } }); out.lossy = 'accepted'; } catch (e) { out.lossy = e.message; }
+      try { encodeMsg({ typeUrl: '/structs.structs.MsgGuildRankPurchase', value: { creator: 'x', guildId: '0-1', maxPrice: '18446744073709551616' } }); out.over = 'accepted'; } catch (e) { out.over = e.message; }
+      return out;
+    })()`);
+    expect.eq(r.target, '18446744073709551615', 'the largest uint64 is encoded whole');
+    expect.eq(r.price, '9007199254740993', 'a bigint past 2^53 keeps its last digit');
+    expect.eq(r.dec, '100000000000000000', 'LegacyDec: 0.1 becomes 10^17 on the wire');
+    expect.eq(r.decWhole, '1000000000000000000', 'LegacyDec: 1 becomes 10^18');
+    expect.ok(/exact whole number/.test(r.lossy), 'a JS number past 2^53 is refused, not rounded', r.lossy);
+    expect.ok(/too large/.test(r.over), 'past uint64 is refused', r.over);
+  });
+
+  await t.test('chant difficulty is the ledger’s exact integer curve (v0.22.0 work_difficulty_test.go vectors)', 'S0', async () => {
+    const V = [[0, 25, 64], [1, 25, 64], [5, 0, 64], [5, 1, 64], [2, 25, 51], [5, 25, 33], [12, 25, 16], [24, 25, 2], [25, 25, 1], [26, 25, 1], [100000, 25, 1],
+      [3, 27, 43], [5, 125, 43], [25, 125, 22], [3, 2187, 55], [243, 2187, 19], [25, 15625, 43], [625, 15625, 22], [5, 1953125, 57], [78125, 1953125, 15], [2, 1953125, 61], [1000000, 1953125, 4]];
+    const got = await page.eval(`(async () => { const { difficultyAt } = await import('/src/pow/sha.ts'); return ${JSON.stringify(V)}.map(([a, r]) => difficultyAt(a, r)); })()`);
+    const wrong = V.filter((v, i) => got[i] !== v[2]).map((v) => `age ${v[0]} range ${v[1]}: want ${v[2]}, got ${got[V.indexOf(v)]}`);
+    expect.same(wrong, [], 'every vector as the ledger computes it');
+  });
+
   await t.test('every type has lore (name, epithet, tale) and the lore names match the catalogue', 'S2', async () => {
     const r = await L(`cat.STRUCT_TYPES.map((x) => ({ id: x.id, cat: x.type, l: lore.lore(x.id) }))`);
     for (const x of r) { expect.ok(x.l.name && x.l.epithet && x.l.tale, `type ${x.id} has full lore`); expect.eq(x.l.name, x.cat, `lore name for ${x.id}`); }

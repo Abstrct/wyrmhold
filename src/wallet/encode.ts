@@ -19,8 +19,14 @@ export function enumValue(enumName: string, v: unknown): number {
   return hit[1];
 }
 
+/** A JS number past 2^53 has already lost digits: integers that large must come as strings or bigints. */
+function exactNumber(v: unknown, field: string) {
+  if (typeof v === 'number' && !Number.isSafeInteger(v)) throw new Error(`${field} must be an exact whole number (give large values as text), got ${v}`);
+}
+
 function asUint(v: unknown, field: string): bigint {
   if (v == null || v === '') return 0n;
+  exactNumber(v, field);
   const s = typeof v === 'bigint' ? v.toString() : String(v).trim();
   if (!/^\d+$/.test(s)) throw new Error(`${field} must be a whole number, got "${s}"`);
   const n = BigInt(s);
@@ -29,6 +35,7 @@ function asUint(v: unknown, field: string): bigint {
 }
 function asInt(v: unknown, field: string): bigint {
   if (v == null || v === '') return 0n;
+  exactNumber(v, field);
   const s = String(v).trim();
   if (!/^-?\d+$/.test(s)) throw new Error(`${field} must be an integer, got "${s}"`);
   return BigInt(s);

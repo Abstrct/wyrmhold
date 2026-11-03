@@ -388,7 +388,8 @@ class TxQueue {
           // Not found. Until its timeout height passes it may still land: wait. After that, re-sign
           // only if its sequence is still unused; otherwise something signed at that number landed
           // (perhaps this very move under another hash) and a re-send could do it twice. An older
-          // record with no timeout height keeps the old rule: 90 s, then the same sequence check.
+          // record with no timeout height can never be proven dropped: after 90 s its outcome is left
+          // unknown and it is not sent again on its own (Retry is the warden's call).
           const height = j.timeoutHeight ? await tipHeight() : 0;
           const expired = j.timeoutHeight ? height > j.timeoutHeight : Date.now() - (j.pendingSince ?? j.updatedAt) > 90_000;
           if (expired) {
@@ -398,6 +399,7 @@ class TxQueue {
             const a = await account(addr).catch(() => null);
             if (!a) continue;
             if (j.signedSeq != null && a.sequence > BigInt(j.signedSeq)) this.fail(j, 'Not found, but its slot in the account sequence was used — it may have landed; not re-sending');
+            else if (!j.timeoutHeight) this.fail(j, 'Not found, and sealed before rites carried a lifetime, so whether it landed is unknown; not re-sending');
             else if (j.attempts < j.maxAttempts) this.set(j, { status: 'queued', hash: undefined, signedSeq: undefined, timeoutHeight: undefined });
             else this.fail(j, 'Lost on the wind');
           }
