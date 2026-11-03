@@ -20,6 +20,7 @@ import { watchFrames } from './ui/smooth';
 import { chantSung } from './ui/chants';
 import { takeClaim } from './core/claims';
 import { canRetry } from './game/actions';
+import { refreshCatalogue } from './data/catalogue';
 import { go, here, mark, onRoute, startNav } from './core/nav';
 import { pageTitle } from './pages';
 import type { Screen, Ctx } from './screens/types';
@@ -103,6 +104,9 @@ async function boot() {
   guardTheVeil();
   bootStep.textContent = 'Reaching the ledger…';
   live.start();
+  // the ledger's current numbers over the shipped catalogue (an upgrade can retune them), now and twice an hour
+  const retune = () => { void refreshCatalogue().catch(() => { /* the shipped numbers stand until the next try */ }); };
+  retune(); setInterval(retune, 30 * 60_000);
   followGrass();
   watchOmens();
   bootStep.textContent = 'Unsealing your soulstone…';

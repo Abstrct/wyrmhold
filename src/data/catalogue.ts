@@ -27,3 +27,25 @@ export const STRUCT_TYPES: StructType[] = (raw as { types: unknown[] }).types as
 const BY_ID: Record<number, StructType> = Object.fromEntries(STRUCT_TYPES.map((t) => [t.id, t]));
 export const typeOf = (id: number | string) => BY_ID[Number(id)];
 export type WeaponSystem = 'primaryWeapon' | 'secondaryWeapon';
+
+/** The ledger can retune a kind's numbers in an upgrade (v0.22.0 made every summoning cost 1 breath and
+ * the Root Delver far quicker to draw). The shipped catalogue paints at once; this lays the ledger's
+ * current numbers over it, in place, so every screen and rite reads them. The realm's names stay.
+ * Resolves to how many numbers changed. */
+export async function refreshCatalogue(): Promise<number> {
+  const { lcd } = await import('../chain/lcd');
+  const live = await lcd.list<Record<string, unknown>>('struct_type', 'StructType');
+  let changed = 0;
+  for (const l of live) {
+    const t = BY_ID[Number(l.id)] as unknown as Record<string, unknown> | undefined;
+    if (!t) continue;
+    for (const k of Object.keys(t)) {
+      if (k === 'id' || k === 'type' || !(k in l) || l[k] == null) continue;
+      const cur = t[k];
+      const v = typeof cur === 'number' ? Number(l[k]) : typeof cur === 'boolean' ? l[k] === true || l[k] === 'true' : String(l[k]);
+      if (typeof v === 'number' && !Number.isFinite(v)) continue;
+      if (v !== cur) { t[k] = v; changed++; }
+    }
+  }
+  return changed;
+}

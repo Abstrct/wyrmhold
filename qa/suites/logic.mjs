@@ -43,6 +43,21 @@ export default async function (t, ctx) {
     expect.same(wrong, [], 'every vector as the ledger computes it');
   });
 
+  await t.test('the catalogue follows the ledger: an upgrade’s new numbers replace the shipped ones, the realm’s names stay', 'S1', async () => {
+    const st = ctx.sky.w.structTypes.find((x) => String(x.id) === '1');
+    const was = { charge: st.buildCharge, type: st.type };
+    st.buildCharge = String(Number(was.charge) + 2); st.type = 'Command Ship';
+    try {
+      const r = await page.eval(`(async () => { const cat = await import('/src/data/catalogue.ts'); const n = await cat.refreshCatalogue(); const t = cat.typeOf(1); return { n, charge: t.buildCharge, type: t.type }; })()`);
+      expect.ok(r.n >= 1, 'something changed', JSON.stringify(r));
+      expect.eq(r.charge, Number(was.charge) + 2, 'the ledger’s build charge, as a number');
+      expect.ok(r.type !== 'Command Ship', 'the realm’s name is kept, not the ledger’s', r.type);
+    } finally {
+      st.buildCharge = was.charge; st.type = was.type;
+      await page.eval(`(async () => (await import('/src/data/catalogue.ts')).refreshCatalogue())()`);
+    }
+  });
+
   await t.test('every type has lore (name, epithet, tale) and the lore names match the catalogue', 'S2', async () => {
     const r = await L(`cat.STRUCT_TYPES.map((x) => ({ id: x.id, cat: x.type, l: lore.lore(x.id) }))`);
     for (const x of r) { expect.ok(x.l.name && x.l.epithet && x.l.tale, `type ${x.id} has full lore`); expect.eq(x.l.name, x.cat, `lore name for ${x.id}`); }

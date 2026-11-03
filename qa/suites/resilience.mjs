@@ -105,5 +105,64 @@ export default async function (t, ctx) {
     await page.screenshot(c.evidencePath('refused-rite.png'));
     } finally { w.refuse = null; }
   });
+
+  await t.test('a sealed rite that vanishes is sealed again only once its lifetime has passed with its sequence unused; a used sequence or no lifetime leaves it unknown, never resent', 'S0', async () => {
+    const w = ctx.sky.w, me = ctx.sky.me;
+    const Q = `(await import('/src/wallet/queue.ts')).txq`;
+    const addr = await page.eval(`(await import('/src/wallet/wallet.ts')).wallet.active.address`);
+    // the node never hears of these: every broadcast is dropped on the floor
+    const sent = [], was = L.onBroadcast;
+    L.onBroadcast = (hash, raw) => { L.txs.delete(hash); sent.push(hash); if (was) was(hash, raw); };
+    const job = (id) => page.eval(`(async () => { const j = ${Q}.jobs.find((x) => x.id === ${JSON.stringify(id)}); return j && { status: j.status, hash: j.hash, seq: j.signedSeq, timeout: j.timeoutHeight, error: j.error }; })()`);
+    const rite = async (label) => {
+      const id = await page.eval(`${Q}.enqueue({ typeUrl: '/structs.structs.MsgPlanetExplore', value: { playerId: ${JSON.stringify(me.pid)} } }, { account: 0, label: ${JSON.stringify(label)} }).id`);
+      await page.waitFor(`(async () => { const j = ${Q}.jobs.find((x) => x.id === ${JSON.stringify(id)}); return j?.status === 'pending' && !!j.hash; })()`, { what: `${label} to be sealed and sent`, timeout: 30000 });
+      return { id, ...(await job(id)) };
+    };
+    const settle = (id) => page.waitFor(`(async () => { const j = ${Q}.jobs.find((x) => x.id === ${JSON.stringify(id)}); return j && j.status !== 'pending' && j.status !== 'signing' ? { status: j.status, hash: j.hash, error: j.error } : null; })()`, { what: 'the rite to be judged', timeout: 30000 });
+    try {
+      // 1. dropped: lifetime passed, sequence unused → sealed again, with a new lifetime
+      const a = await rite('A dropped rite');
+      expect.ok(a.timeout > w.height && a.timeout <= w.height + 61, 'it carries a 60-bell lifetime', JSON.stringify(a));
+      L.sequences.set(addr, Number(a.seq));
+      const n = sent.length;
+      await sleep(4000);
+      expect.eq(sent.length, n, 'not sealed again while it may still land');
+      expect.eq((await job(a.id)).status, 'pending', 'still waiting within its lifetime');
+      w.height = a.timeout + 1;
+      await page.waitFor(`(async () => { const j = ${Q}.jobs.find((x) => x.id === ${JSON.stringify(a.id)}); return j?.status === 'pending' && j.hash !== ${JSON.stringify(a.hash)}; })()`, { what: 'the dropped rite to be sealed again', timeout: 30000 });
+      const a2 = await job(a.id);
+      expect.ok(a2.timeout > a.timeout, 'the new seal has a new lifetime', JSON.stringify(a2));
+      expect.eq(a2.seq, a.seq, 'at the same sequence, so at most one of the two can ever land');
+      // let it land, and the queue is clear for the next case
+      L.onBroadcast = was;
+      L.txs.set(a2.hash, { height: w.height, raw: '', at: Date.now() });
+      expect.eq((await settle(a.id)).status, 'success', 'the reseal lands');
+      L.onBroadcast = (hash, raw) => { L.txs.delete(hash); sent.push(hash); if (was) was(hash, raw); };
+
+      // 2. uncertain: lifetime passed, but the sequence moved on → it may have landed: never resent
+      const b = await rite('An uncertain rite');
+      L.sequences.set(addr, Number(b.seq) + 1);
+      const m = sent.length;
+      w.height = b.timeout + 1;
+      const bj = await settle(b.id);
+      expect.eq(bj.status, 'failed', 'judged, not resent');
+      expect.ok(/may have landed/.test(bj.error || ''), 'the warden is told it may have landed', bj.error);
+      expect.eq(sent.length, m, 'nothing sealed again');
+
+      // 3. a rite sealed before rites had a lifetime: whether it landed can never be proven → unknown
+      const c = await rite('An old rite');
+      L.sequences.set(addr, Number(c.seq));
+      const k = sent.length;
+      await page.eval(`(async () => { const j = ${Q}.jobs.find((x) => x.id === ${JSON.stringify(c.id)}); delete j.timeoutHeight; j.pendingSince = Date.now() - 120000; return true; })()`);
+      const cj = await settle(c.id);
+      expect.eq(cj.status, 'failed', 'judged, not resent');
+      expect.ok(/unknown/.test(cj.error || ''), 'its outcome is called unknown', cj.error);
+      expect.eq(sent.length, k, 'nothing sealed again');
+    } finally {
+      L.onBroadcast = was;
+      L.sequences.delete(addr);
+    }
+  });
   await page.close();
 }
