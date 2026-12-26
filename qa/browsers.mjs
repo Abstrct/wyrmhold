@@ -50,12 +50,12 @@ const SCREENS = [
 ].filter((s) => !pick || pick.includes(s.key));
 
 /* The chant engine timed apart from the game: hash.worker threads (as pow.ts spawns them) and the GPU hasher
- * on a fixed prefix, with the floor above any proof so nothing is reported, only counted. */
+ * on a fixed challenge, with a floor no proof can beat so nothing is reported, only counted. */
 const CHANT = `
-  const PREFIX = '5-431197BUILD3005708NONCE', sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const CHALLENGE = '879ca5f58008ccc782e6622f45e9209601d09c65c20319b021a678460c77f005', sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const threads = async (n) => {
     let hashes = 0; const ws = [];
-    for (let i = 0; i < n; i++) { const w = new Worker('/src/pow/hash.worker.ts', { type: 'module' }); w.onmessage = (e) => { if (e.data.type === 'progress') hashes += e.data.hashes; }; w.postMessage({ type: 'start', taskId: 'bench', prefix: PREFIX, start: i * 1e11, floor: 64 }); ws.push(w); }
+    for (let i = 0; i < n; i++) { const w = new Worker('/src/pow/hash.worker.ts', { type: 'module' }); w.onmessage = (e) => { if (e.data.type === 'progress') hashes += e.data.hashes; }; w.postMessage({ type: 'start', taskId: 'bench', challenge: CHALLENGE, hi: 0, lo: 0 }); ws.push(w); }
     await sleep(1500); hashes = 0; const t0 = performance.now(); await sleep(4000); const rate = hashes / ((performance.now() - t0) / 1000);
     ws.forEach((w) => w.terminate()); return Math.round(rate);
   };
@@ -70,7 +70,7 @@ const CHANT = `
     if (!g) gpu = { error: navigator.gpu ? 'no adapter' : 'no WebGPU' };
     else {
       let n = 0, why = null; g.onProgress = (id, k) => { n += k; }; g.onFound = () => {}; g.onFail = (w) => { why = w; };
-      g.run('bench', PREFIX, 64); await sleep(2500); n = 0; const t0 = performance.now(); await sleep(5000);
+      g.run('bench', CHALLENGE, 0n); await sleep(2500); n = 0; const t0 = performance.now(); await sleep(5000);
       gpu = why ? { error: why } : { rate: Math.round(n / ((performance.now() - t0) / 1000)), adapter: g.adapter };
       g.destroy();
     }

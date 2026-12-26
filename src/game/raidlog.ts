@@ -7,7 +7,7 @@
  * Kept per warden in this browser (localStorage, newest few hundred), with the last bell the search read
  * up to, so each search asks only for what came after. Every deed is known by its rite's mark and its
  * place in that rite, so the live feed and the search, which overlap, never tell one twice. */
-import { live, type ChainTxEvent } from '../chain/live';
+import { eventData, live, type ChainTxEvent } from '../chain/live';
 import { LCD_URL, lcd } from '../chain/lcd';
 import { empire } from './empire';
 import { wallet } from '../wallet/wallet';
@@ -291,10 +291,7 @@ function typedEvents(t: TxResponse): ChainTxEvent[] {
   const out: ChainTxEvent[] = [];
   for (const e of t.events || []) {
     if (!String(e.type).startsWith('structs.structs.')) continue;
-    const attr = (e.attributes || []).find((a) => a.key !== 'msg_index');
-    let payload: unknown = null;
-    if (attr) { try { payload = JSON.parse(attr.value); } catch { payload = attr.value; } }
-    out.push({ type: e.type.slice('structs.structs.'.length), data: payload });
+    out.push({ type: e.type.slice('structs.structs.'.length), data: eventData(e.attributes) });
   }
   return out;
 }

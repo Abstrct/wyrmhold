@@ -8,9 +8,14 @@ import { createServer } from 'node:http';
 import { createHash, randomBytes } from 'node:crypto';
 import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { sha256 } from '@noble/hashes/sha2.js';
+import { Work } from './work.mjs';
 
 const json = (res, status, body, extra = {}) => { const s = JSON.stringify(body); res.writeHead(status, { 'content-type': 'application/json', 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type', 'access-control-allow-methods': 'GET,POST,OPTIONS', 'content-length': Buffer.byteLength(s), ...extra }); res.end(s); };
 const notFound = (res, what) => json(res, 404, { code: 5, message: `${what} not found`, details: [] });
+
+/** One typed event as the node writes it: each field of the event is an attribute of JSON. Most have one
+ * (`key`, `data`); an event with several gives them as `fields`. */
+export const asEvent = (e) => ({ type: 'structs.structs.' + e.type, attributes: [...(e.fields ? Object.entries(e.fields).map(([key, v]) => ({ key, value: JSON.stringify(v) })) : [{ key: e.key || Object.keys(e.data || {})[0] || 'detail', value: typeof e.data === 'string' ? e.data : JSON.stringify(e.data) }]), { key: 'msg_index', value: '0' }] });
 
 export class Ledger {
   constructor(world) {
@@ -47,6 +52,8 @@ export class Ledger {
     this.unbondings = [];
     /** owner id → stored primary capacity the ledger won't count as usable (a jailed wellspring, say). */
     this.unbacked = new Map();
+    /** Judges every proof and keeps the daily work (work.mjs). */
+    this.work = new Work(this);
   }
 
   async start({ lcdPort = 0, wsPort = 0, blockMs = 1000 } = {}) {
@@ -96,7 +103,7 @@ export class Ledger {
   dropGrass() { for (const s of this.grassSockets) { try { s.destroy(); } catch { /* ignore */ } } this.grassSockets.clear(); }
   /** Strike a transaction's events on the live feed, as the node would. */
   emitTx(events, { hash = randomBytes(16).toString('hex').toUpperCase(), signer = '', action = '' } = {}) {
-    const evs = events.map((e) => ({ type: 'structs.structs.' + e.type, attributes: [{ key: e.key || Object.keys(e.data || {})[0] || 'detail', value: typeof e.data === 'string' ? e.data : JSON.stringify(e.data) }] }));
+    const evs = events.map(asEvent);
     evs.unshift({ type: 'message', attributes: [{ key: 'sender', value: signer }, { key: 'action', value: action }] });
     // the indexer keeps it, so a client that was away can search for it later (the same rite twice is one)
     const kept = { hash, height: this.world.height, at: Date.now(), events: evs };
@@ -193,10 +200,11 @@ export class Ledger {
       const page = (rows, field) => { const limit = Number(q.get('pagination.limit') || 100), rev = q.get('pagination.reverse') === 'true'; const list = rev ? [...rows].reverse() : rows; return json(res, 200, { [field]: list.slice(0, limit), pagination: { next_key: null, total: String(rows.length) } }); };
       switch (kind) {
         case 'player': if (id) { const p = w.players.get(dec(id)); return p ? json(res, 200, p) : notFound(res, 'player'); } return page([...w.players.values()].map((p) => p.Player).filter((p) => !p.hidden), 'Player');
-        case 'planet': { const p = w.planets.get(dec(id)); return p ? json(res, 200, p) : notFound(res, 'planet'); }
+        case 'planet': { const p = w.planets.get(dec(id)); return p ? json(res, 200, { ...p, Planet: { ...p.Planet, raidOpening: this.work.raidOpening(p) } }) : notFound(res, 'planet'); }
+        case 'production': return seg[2] === 'player' && w.players.has(dec(seg[3])) ? json(res, 200, this.work.production(dec(seg[3]))) : notFound(res, 'production');
         case 'planet_by_player': return json(res, 200, { Planet: [...w.planets.values()].filter((p) => p.Planet.owner === dec(id)).map((p) => p.Planet) });
         case 'fleet': { const f = w.fleets.get(dec(id)); return f ? json(res, 200, { Fleet: f }) : notFound(res, 'fleet'); }
-        case 'struct': { const s = w.structs.get(dec(id)); return s ? json(res, 200, s) : notFound(res, 'struct'); }
+        case 'struct': { const s = w.structs.get(dec(id)); return s ? json(res, 200, { ...s, Struct: { ...s.Struct, buildOpening: this.work.buildOpening(s) } }) : notFound(res, 'struct'); }
         case 'guild': if (id) { const g = w.guilds.get(dec(id)); return g ? json(res, 200, { Guild: g.chain }) : notFound(res, 'guild'); } return page([...w.guilds.values()].map((g) => g.chain), 'Guild');
         case 'reactor': if (id) { const r = w.reactors.get(dec(id)); return r ? json(res, 200, r) : notFound(res, 'reactor'); } return page([...w.reactors.values()].map((r) => r.Reactor), 'Reactor');
         case 'substation': { const s = w.substations.get(dec(id)); return s ? json(res, 200, s) : notFound(res, 'substation'); }
@@ -247,6 +255,15 @@ export class Ledger {
       this.broadcasts = (this.broadcasts || 0) + 1;
       // the signer's sequence moves on; the client keeps its own and re-reads on a mismatch
       const signer = w.lastSigner; if (signer) this.sequences.set(signer, (this.sequences.get(signer) || 0) + 1);
+      // proofs and the waking of rigs are judged as the ledger would; the outcome reads back with the tx
+      for (const m of readTx(raw)?.msgs || []) {
+        const r = this.work.play({ type: m.type, f: fieldsOf(m.value) });
+        if (!r) continue;
+        const t = this.txs.get(hash);
+        if (r.code) { Object.assign(t, { code: r.code, log: r.log }); return json(res, 200, { tx_response: { code: 0, codespace: '', raw_log: '[]', txhash: hash } }); }
+        t.events = r.events.map(asEvent);
+        this.emitTx(r.events, { hash });
+      }
       if (this.onBroadcast) this.onBroadcast(hash, raw);
       return json(res, 200, { tx_response: { code: 0, codespace: '', raw_log: '[]', txhash: hash } });
     }

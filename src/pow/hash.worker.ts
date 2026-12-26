@@ -1,44 +1,44 @@
-/* One hashing thread. Searches nonces for one prefix at a time and reports its best proof
- * (most leading hex zeros) as soon as it improves, plus a hash count a few times a second. */
-import { bumpNonce, digestHex, makeJob, nonceString, setNonce, tryNonce, type HashJob } from './sha';
+/* One hashing thread. Searches nonces for one challenge at a time and reports each proof that beats the
+ * best the engine holds (a lower score), plus a hash count a few times a second. */
+import { Hasher, nonceText } from './sha';
 
-type In = { type: 'start'; taskId: string; prefix: string; start: number; floor: number } | { type: 'stop' };
+type In = { type: 'start'; taskId: string; challenge: string; hi: number; lo: number } | { type: 'floor'; taskId: string; hi: number; lo: number } | { type: 'stop' };
 
-let job: HashJob | null = null;
 let taskId = '';
 let token = 0;
-const out = new Int32Array(8);
+// the score to beat, as two words
+let tHi = 0, tLo = 0;
+const BATCH = 40_000;
 
+const post = (m: unknown) => (self as unknown as Worker).postMessage(m);
 const yieldNow = () => new Promise<void>((r) => setTimeout(r, 0));
 
 self.onmessage = (e: MessageEvent<In>) => {
   const m = e.data;
+  // another thread, or the GPU, found a better one: nothing above it is worth a word
+  if (m.type === 'floor') { if (m.taskId === taskId && (m.hi < tHi || (m.hi === tHi && m.lo < tLo))) { tHi = m.hi; tLo = m.lo; } return; }
   token++;
-  if (m.type === 'stop') { job = null; return; }
-  job = makeJob(m.prefix);
-  taskId = m.taskId;
-  setNonce(job, m.start);
-  void run(token, m.floor);
+  if (m.type === 'stop') { taskId = ''; return; }
+  taskId = m.taskId; tHi = m.hi; tLo = m.lo;
+  void run(token, new Hasher(m.challenge));
 };
 
-async function run(my: number, floor: number) {
-  let best = floor;        // only report proofs better than what the engine already holds
-  let count = 0;
-  let lastReport = performance.now();
-  while (my === token && job) {
-    const j = job;
-    for (let i = 0; i < 40000; i++) {
-      const z = tryNonce(j, out);
-      if (z > best) {
-        best = z;
-        (self as unknown as Worker).postMessage({ type: 'found', taskId, zeros: z, nonce: nonceString(j), hash: digestHex(out) });
-      }
-      bumpNonce(j);
+async function run(my: number, h: Hasher) {
+  // a random high word per thread and per start: no two ever walk the same nonces
+  const nHi = crypto.getRandomValues(new Uint32Array(1))[0];
+  let nLo = 0, count = 0, lastReport = performance.now();
+  while (my === token) {
+    let left = BATCH;
+    while (left > 0) {
+      const n = h.scan(nHi, nLo, left, tHi, tLo);
+      if (n > 0) { tHi = h.hi; tLo = h.lo; post({ type: 'found', taskId, nonce: nonceText(nHi, nLo + n - 1) }); }
+      nLo += Math.abs(n); left -= Math.abs(n);
     }
-    count += 40000;
+    count += BATCH;
+    if (nLo > 0xffffffff - BATCH) { void run(my, h); return; }   // the low word is spent: a new high one
     const now = performance.now();
     if (now - lastReport > 250) {
-      (self as unknown as Worker).postMessage({ type: 'progress', taskId, hashes: count, ms: now - lastReport });
+      post({ type: 'progress', taskId, hashes: count, ms: now - lastReport });
       count = 0;
       lastReport = now;
       await yieldNow();

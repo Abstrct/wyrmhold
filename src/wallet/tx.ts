@@ -89,7 +89,15 @@ export function humanError(code: number, codespace: string, log: string): string
   if (code === 13) return 'The offering is too small for this keeper';
   if (code === 19) return 'Already spoken (the rite is on the wind)';
   if (/cannot handle new load requirements/i.test(l)) return 'Not enough spare mana for that (or no more may be summoned)';
-  if (/work failure/i.test(l)) return 'The chant was refused (the clock moved) — chanting again';
+  // proof refusals (v0.24.0, code 1800) end with why
+  const opens = /not_open until height (\d+)/i.exec(l);
+  if (opens) return `Spoken too soon: the chant ripens at bell ${opens[1]}`;
+  if (/no_open_job/i.test(l)) return 'The chant has nothing to finish any more';
+  if (/proof_rejected|work failure/i.test(l)) return 'The chant fell short of its bar — chanting again';
+  // the daily work of Delver and Cauldron
+  if (/solved_today/i.test(l)) return 'Its work is done for today: wake it again once the day turns';
+  if (/production[\s\S]*\bstale\b|\bstale\b[\s\S]*production/i.test(l)) return 'The day turned before the chant landed. Wake it again to go on';
+  if (/occupied[\s\S]*activate|activate[\s\S]*occupied/i.test(l)) return 'Another hallow of its kind already holds today’s work';
   if (/insufficient charge|not enough charge|charge \(\d+\) is (less|lower)/i.test(l)) return 'Not enough breath yet — wait a few bells';
   // war's refusals, as a warden would say them
   const need = /required charge of (\d+)/i.exec(l);

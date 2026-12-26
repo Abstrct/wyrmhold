@@ -356,7 +356,7 @@ export function openOath(start?: unknown) {
       covenPicker(check),
       // the time it takes, said once and plainly before the oath (players learned it too late, 2026-10-13)
       h('p', { class: 'muted oath-time', style: { margin: '16px 0 0', fontSize: '14px' } },
-        'Know before you swear: a beast takes minutes to hours to summon, and wildroot hours to delve and brew. These chants ripen even while Wyrmhodl is closed; come back to finish them, and brew your wildroot before raiders steal it. While open, Wyrmhodl chants with this device’s spare strength, which can warm a phone.'),
+        'Know before you swear: a beast takes minutes to an hour or so to summon, even while Wyrmhodl is closed. Wildroot takes days: wake your Delver and your Cauldron once a day, for a few minutes of chanting each, and brew it before raiders steal it. While open, Wyrmhodl chants with this device’s spare strength, which can warm a phone.'),
       sworn,
       // a refusal is told under the button that asked
       swearErr ? h('p', { class: 'inline-err', role: 'alert' }, icon(ICON.warn, 15), h('span', null, swearErr)) : '');

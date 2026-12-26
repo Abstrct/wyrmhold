@@ -35,12 +35,48 @@ export default async function (t, ctx) {
     expect.ok(/too large/.test(r.over), 'past uint64 is refused', r.over);
   });
 
-  await t.test('chant difficulty is the ledger’s exact integer curve (v0.22.0 work_difficulty_test.go vectors)', 'S0', async () => {
-    const V = [[0, 25, 64], [1, 25, 64], [5, 0, 64], [5, 1, 64], [2, 25, 51], [5, 25, 33], [12, 25, 16], [24, 25, 2], [25, 25, 1], [26, 25, 1], [100000, 25, 1],
-      [3, 27, 43], [5, 125, 43], [25, 125, 22], [3, 2187, 55], [243, 2187, 19], [25, 15625, 43], [625, 15625, 22], [5, 1953125, 57], [78125, 1953125, 15], [2, 1953125, 61], [1000000, 1953125, 4]];
-    const got = await page.eval(`(async () => { const { difficultyAt } = await import('/src/pow/sha.ts'); return ${JSON.stringify(V)}.map(([a, r]) => difficultyAt(a, r)); })()`);
-    const wrong = V.filter((v, i) => got[i] !== v[2]).map((v) => `age ${v[0]} range ${v[1]}: want ${v[2]}, got ${got[V.indexOf(v)]}`);
-    expect.same(wrong, [], 'every vector as the ledger computes it');
+  await t.test('proofs are the ledger’s own bytes and bars (structsd v0.24.0 vectors)', 'S0', async () => {
+    const { bitsAt, raidRangeOf } = await import('../lib/work.mjs');
+    const r = await page.eval(`(async () => {
+      const W = await import('/src/pow/work.ts');
+      // x/structs/types/timed_work_test.go and the v0.24.0 notes; the build is live testnet work read on 2026-12-26
+      const bits = [], ages = [2, 17, 18, 24, 25, 93, 97, 700, 1498, 3599, 3600], ranges = [25, 34, 160, 175, 700, 3600, 5000];
+      for (const range of ranges) for (const age of ages) bits.push([age, range, W.timedBits(age, range), W.ageForBits(31, range)]);
+      const vec = [['879ca5f58008ccc782e6622f45e9209601d09c65c20319b021a678460c77f005', '24258', '0000b42cf43edec03a788ba0f7dab46f73d3a14b4107846174d05e8f12eff837'], ['9524bace7104fc9bf3f80c50b81f41e014837d98c958b8696fd8f353222614ad', '7933', '0000d7da858bf518f33db1a8b2d464db65618514685baa1a44d806790aafd5f4']];
+      return { bits, shields: [0, 24, 25, 26, 29, 212, 224, 225, 226, 275].map(W.raidRange), proofs: vec.map(([c, n, p]) => W.proofOf(c, n) === p),
+        build: W.buildChallenge('structstestnet-111', '1-6855', '5-1196895', 18, { startHeight: '4943999', header: 'AOANYo5gB5uuZncwnIAhCk9kH+GLSYxa2fgeoSYVexY=' }), buildIs: W.toHex(W.fromB64('MdT0ScbAdETKHyGp7oyEO7Hff8WIoGsELatO+OUBnh4=')),
+        bare: W.buildChallenge('c', '1-1', '5-1', 2, null), first: W.ageForBits(31, 3600), limit: String(W.limitForBits(31)), shut: String(W.limitForBits(32)), floor: String(W.limitForBits(4)) };
+    })()`);
+    expect.same(r.bits.filter(([a, g, b]) => bitsAt(a, g) !== b), [], 'the bar at every age, against the mock ledger’s own reckoning');
+    expect.same(r.bits.filter(([, g, , at]) => !(bitsAt(at, g) <= 31 && (at <= 2 || bitsAt(at - 1, g) > 31))), [], 'work opens at the first age that needs 31 bits');
+    expect.same(r.shields, [0, 0, 25, 25, 28, 165, 174, 175, 176, 225], 'what a ward is worth to a raid');
+    expect.same(r.shields.map((x, i) => x === raidRangeOf([0, 24, 25, 26, 29, 212, 224, 225, 226, 275][i])).filter((x) => !x), [], 'and the mock ledger agrees');
+    expect.same(r.proofs, [true, true], 'production proofs hash to the published digests');
+    expect.eq(r.build, r.buildIs, 'a live summoning’s challenge is rebuilt byte for byte');
+    expect.eq(r.first, 1498, 'a Barrow Vault opens 1,498 bells in, as the ledger said');
+    expect.same([r.bare, r.limit, r.shut, r.floor], [null, '8589934591', '0', '1152921504606846975'], 'no opening, no work; the limits at 31, 32 and 4 bits');
+  });
+
+  await t.test('the chanting threads and the lantern (GPU) find only true proofs, and lower ones each time', 'S0', async () => {
+    const r = await page.eval(`(async () => {
+      const W = await import('/src/pow/work.ts'), S = await import('/src/pow/sha.ts');
+      const C = '9524bace7104fc9bf3f80c50b81f41e014837d98c958b8696fd8f353222614ad', out = {};
+      // the kernel against a full search by the reference hash
+      const h = new S.Hasher(C); let best = W.MAX_SCORE, n = 0, at = -1;
+      while (n < 3000) { const k = h.scan(7, n, 3000 - n, ...S.splitScore(best)); if (k > 0) { best = S.joinScore(h.hi, h.lo); at = n + k - 1; } n += Math.abs(k); }
+      let ref = W.MAX_SCORE, refAt = -1; for (let i = 0; i < 3000; i++) { const s = W.scoreOf(W.proofOf(C, S.nonceText(7, i))); if (s < ref) { ref = s; refAt = i; } }
+      out.kernel = best === ref && at === refAt;
+      out.known = new S.Hasher(C).scan(0, 7933, 1, ...S.splitScore(W.MAX_SCORE / 65536n + 1n)) === 1;
+      const seek = async (start) => { const got = []; await start((nonce) => got.push(W.scoreOf(W.proofOf(C, nonce)))); return { n: got.length, falling: got.every((s, i) => !i || s < got[i - 1]), bits: got.length ? W.bitsOf(got[got.length - 1]) : 0 }; };
+      out.thread = await seek((found) => new Promise((done) => { const w = new Worker('/src/pow/hash.worker.ts', { type: 'module' }); w.onmessage = (e) => { if (e.data.type === 'found') found(e.data.nonce); }; const [hi, lo] = S.splitScore(W.MAX_SCORE); w.postMessage({ type: 'start', taskId: 't', challenge: C, hi, lo }); setTimeout(() => { w.terminate(); done(); }, 2500); }));
+      const { GpuHasher } = await import('/src/pow/gpu.ts'), g = await GpuHasher.open({ allowFallback: true });
+      if (g) { let why = ''; g.onFail = (w) => { why = w; }; out.gpu = await seek((found) => new Promise((done) => { g.onFound = (f) => { if (W.proofOf(C, f.nonce) === f.hash) found(f.nonce); }; g.run('t', C, W.MAX_SCORE); setTimeout(() => { g.destroy(); done(); }, 2500); })); out.gpuFail = why; }
+      return out;
+    })()`);
+    expect.ok(r.kernel && r.known, 'the kernel matches a full search by the reference hash', r);
+    for (const k of ['thread', 'gpu']) if (r[k]) expect.ok(r[k].n >= 1 && r[k].falling && r[k].bits >= 14, `${k}: true proofs, each better than the last`, JSON.stringify(r));
+    expect.ok(!r.gpuFail, 'the lantern never disagreed with the reference hash', r.gpuFail);
+    if (!r.gpu) return { warn: 'no WebGPU here: the lantern was not checked' };
   });
 
   await t.test('the catalogue follows the ledger: an upgrade’s new numbers replace the shipped ones, the realm’s names stay', 'S1', async () => {
@@ -134,39 +170,37 @@ export default async function (t, ctx) {
     const out = await L(`['The Build Ore Extractor', 'a Explore', 'Build The Tank', 'a energy'].map((s) => lore.speak(s))`);
     for (const s of out) expect.ok(!/\b(the The|a The|a isle|a alpha)\b/.test(s), 'clean articles: ' + s);
   });
+  const bell = (s) => page.eval(`(await import('/src/core/bells.ts')).setBellSeconds(${s})`);
   await t.test('bells read as time a person can feel', 'S2', async () => {
+    await bell(6);
     const r = await L(`[0, 1, 5, 10, 60, 600, 900, 6000, 14400, 100000].map((n) => lore.bellsAsTime(n))`);
+    await bell(1.6);
     expect.eq(JSON.stringify(r), JSON.stringify(['5 s', '5 s', '30 s', '1 min', '6 min', '60 min', '2 h', '10 h', '24 h', '7 days']), 'bells');
     const odd = r.filter((x) => /^1 (days|mins|hours)$/.test(x)); expect.eq(odd.length, 0, 'plural slips', odd);
   });
   await t.test('chant waits read as a person says them: rough times, the part of the day they end, never only an upper bound', 'S2', async () => {
-    await m('/src/ui/chants.ts');
+    await m('/src/ui/chants.ts'); await bell(6);
     const r = await page.eval(`const c = window.__m['/src/ui/chants.ts']; const at = (d, hr) => new Date(2026, 9, d, hr), H = 600; return {
       rough: [0, 5, 60, 400, 700, 5600, 10600, 30000].map((n) => c.roughWait(n)),
       when: [c.whenAfter(3 * H, at(14, 15)), c.whenAfter(7 * H, at(14, 15)), c.whenAfter(11 * H, at(14, 15)), c.whenAfter(20 * H, at(14, 15)), c.whenAfter(2 * H, at(14, 2)), c.whenAfter(50 * H, at(14, 15))],
-      ripe: [c.ripeWhen(300), c.ripeWhen(9 * H)], zeros: c.quickZeros(), delve: c.chantTime(14000), brew: c.chantTime(28000), wyrm: c.chantTime(200) }`);
+      ripe: [c.ripeWhen(300), c.ripeWhen(9 * H)], bits: c.quickBits() }`);
+    await bell(1.6);
+    const now = await page.eval(`const c = window.__m['/src/ui/chants.ts']; return { vault: c.chantTime(3600), wyrm: c.chantTime(160), worldroot: c.chantTime(5000) }`);
     expect.eq(JSON.stringify(r.rough), JSON.stringify(['~1 min', '~1 min', '~6 min', '~40 min', '~1 h', '~9 h', '~18 h', '~2 days']), 'rough waits', r.rough);
     expect.eq(JSON.stringify(r.when), JSON.stringify(['this evening', 'tonight', 'late tonight', 'tomorrow morning', 'before dawn', 'Friday evening']), 'when a wait ends', r.when);
     expect.eq(r.ripe[0], 'ripe in ~30 min', 'a short wait');
     expect.ok(/^ripe .+ \(~9 h\)$/.test(r.ripe[1]), 'a long wait says when, and about how long: ' + r.ripe[1]);
-    expect.ok(r.zeros >= 4 && r.zeros <= 12, 'what a device finds in a minute', r.zeros);
-    // the old panel showed the bound for a chant of no strength at all ("~26 h", "~2 days")
-    const h = (s) => Number((s.match(/^~(\d+) h$/) || [])[1]);
-    expect.ok(h(r.delve) >= 5 && h(r.delve) <= 15 && h(r.brew) >= 10 && h(r.brew) <= 26, 'a delve takes about half a day and a brew most of a day', r);
-    expect.ok(/min$/.test(r.wyrm), 'an Elder Wyrm hatches in minutes', r.wyrm);
+    expect.ok(r.bits >= 24 && r.bits <= 31, 'what a device finds in a minute, never past what the ledger opens', r.bits);
+    const min = (s) => (/h$/.test(s) ? 60 : 1) * Number((s.match(/^~(\d+)/) || [])[1]);
+    expect.ok(min(now.wyrm) <= 5 && min(now.vault) >= 30 && min(now.vault) <= 60 && min(now.worldroot) <= 90, 'at the ledger’s pace now, a Wyrm hatches in minutes and a Barrow Vault in under an hour', now);
   });
   await t.test('mana, alpha, breath and hearts format as the Grimoire says', 'S2', async () => {
     const r = await L(`[lore.fmtMana(75000), lore.fmtMana(2275000), lore.fmtAlpha(122000000n), lore.fmtAlpha(1500n), lore.fmtBreath(5), lore.fmtBreath(99), lore.fmtBreath(240), util.formatAlpha('999950000'), util.formatPower('999960'), util.formatPower('0')]`);
     expect.eq(JSON.stringify(r), JSON.stringify(['75', '2,275', '122', '0.002', '5', 'full', 'full', '1.0 kg', '1 kW', '0 W']), 'formats');
   });
-  await t.test('chant difficulty falls with age and the clocks agree with each other', 'S1', async () => {
-    const r = await L(`const d = [1, 2, 10, 100, 1000, 5000].map((a) => util.powDifficulty(a, 5000)); return { d, age: util.powAgeFor(10, 5000), back: util.powDifficulty(util.powAgeFor(10, 5000), 5000) }`);
-    for (let i = 1; i < r.d.length; i++) expect.lte(r.d[i], r.d[i - 1], 'difficulty is monotone');
-    expect.lte(r.back, 10, 'ageFor(target) reaches the target');
-  });
   await t.test('event payloads name the objects they touch (routing of live events)', 'S1', async () => {
-    const r = await L(`[empire.touchedIds('EventStruct', { structure: { id: '5-9', owner: '1-7', locationId: '9-7' } }), empire.touchedIds('EventGrid', { gridRecord: { attributeId: '0-1-7', value: '3' } }), empire.touchedIds('EventRaid', { eventRaidDetail: { planetId: '2-3', fleetId: '9-8' } }), empire.touchedIds('EventAttack', { eventAttackDetail: { attackerStructId: '5-1', eventAttackShotDetail: [{ targetStructId: '5-2', targetPlayerId: '1-2' }] } }), empire.touchedIds('Weird', null)]`);
-    expect.eq(JSON.stringify(r), JSON.stringify([['5-9', '1-7', '9-7'], ['1-7'], ['2-3', '9-8'], ['5-1', '5-2', '1-2'], []]), 'ids');
+    const r = await L(`[empire.touchedIds('EventStruct', { structure: { id: '5-9', owner: '1-7', locationId: '9-7' } }), empire.touchedIds('EventGrid', { gridRecord: { attributeId: '0-1-7', value: '3' } }), empire.touchedIds('EventRaid', { eventRaidDetail: { planetId: '2-3', fleetId: '9-8' } }), empire.touchedIds('EventAttack', { eventAttackDetail: { attackerStructId: '5-1', eventAttackShotDetail: [{ targetStructId: '5-2', targetPlayerId: '1-2' }] } }), empire.touchedIds('EventProduction', { window: { day: '1' }, production: { playerId: '1-7', structId: '5-3' } }), empire.touchedIds('EventWork', { job: { objectId: '9-8', planetId: '2-3' } }), empire.touchedIds('EventFleetDepotShipOut', { eventFleetDepotShipOutDetail: { playerId: '1-7', structId: '5-4', stock: { depotId: '12-1' } } }), empire.touchedIds('Weird', null)]`);
+    expect.eq(JSON.stringify(r), JSON.stringify([['5-9', '1-7', '9-7'], ['1-7'], ['2-3', '9-8'], ['5-1', '5-2', '1-2'], ['1-7', '5-3'], ['9-8', '2-3'], ['1-7', '5-4', '12-1'], []]), 'ids');
   });
   await t.test('units of a warden: fallen and abroad beasts are left off the isle, hallows keep their plots', 'S1', async () => {
     const r = await L(`

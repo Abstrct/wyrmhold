@@ -11,6 +11,8 @@ import { guilds, type GuildEntry } from '../guild/directory';
 import { empire } from '../game/empire';
 import { act } from '../game/actions';
 import { wallet } from '../wallet/wallet';
+import { bellsIn } from '../core/bells';
+import { longAsleep } from '../game/war';
 import { covenColor, covenName, retellError, bellsAsTime, beastName } from '../lore';
 import { markPath } from '../ui/guide';
 import { hearts } from '../ui/frame';
@@ -147,7 +149,7 @@ export function atlas(ctx: Ctx): Screen {
     // your own hold always leads the list, so home is never lost among hundreds
     else { const k = shown.findIndex(({ w }) => w.id === meId); if (k > 0) shown.unshift(...shown.splice(k, 1)); }
     const rows = shown.slice(0, 300);
-    if (changed('list', JSON.stringify([meId, rows.map(({ w, i }) => [i, oreOf(w), sleptFor(w) > 600])]))) {
+    if (changed('list', JSON.stringify([meId, rows.map(({ w, i }) => [i, oreOf(w), sleptFor(w) > bellsIn(3600)])]))) {
       clear(list);
       for (const { w, i } of rows) {
         const you = w.id === meId;
@@ -155,7 +157,7 @@ export function atlas(ctx: Ctx): Screen {
           h('span', { class: 'l' }, h('span', { class: 'gem', style: { background: you ? '#fff1c4' : covenColor(w.guildId), boxShadow: `0 0 8px ${covenColor(w.guildId)}` } }), h('span', { class: 'nm', style: { fontSize: '15px' } }, you ? 'Your Hold' : wardenName(w))),
           oreOf(w) > 0 && !you ? h('span', { style: { fontSize: '12.5px', color: 'var(--root)' } }, `${oreOf(w)} wildroot`)
             : you ? ''
-              : sleptFor(w) > 600 ? h('span', { class: 'faint', style: { fontSize: '12.5px' }, title: 'Not stirred for a long while: unlikely to defend' }, 'asleep') : ''),
+              : sleptFor(w) > bellsIn(3600) ? h('span', { class: 'faint', style: { fontSize: '12.5px' }, title: 'Not stirred for a long while: unlikely to defend' }, 'asleep') : ''),
         ));
       }
     }
@@ -216,7 +218,7 @@ export function atlas(ctx: Ctx): Screen {
     }
     if (!w) return;
     // how long they have slept moves with every bell: only those words change, not the card
-    const stirred = you ? '' : sleptFor(w) ? (sleptFor(w) > 14400 ? 'long asleep: unlikely to defend' : `${bellsAsTime(sleptFor(w))} ago`) : '—';
+    const stirred = you ? '' : sleptFor(w) ? (sleptFor(w) > longAsleep() ? 'long asleep: unlikely to defend' : `${bellsAsTime(sleptFor(w))} ago`) : '—';
     if (facts && changed('facts', stirred)) facts.replaceChildren(h('dl', { class: 'facts' },
       h('div', null, h('dt', null, 'Coven'), h('dd', null, w.guildId ? name(w.guildId) : 'none')),
       you ? null : h('div', null, h('dt', null, 'Last stirred'), h('dd', null, stirred)),

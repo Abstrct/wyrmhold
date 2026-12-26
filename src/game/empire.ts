@@ -14,7 +14,8 @@
  * Your own wardens are kept as last seen (IndexedDB) so the next visit paints them at once. A
  * warden shown that way is `restored` until the ledger answers, and no rite of theirs is sent
  * before then: what the screen shows may be old, what is signed never is. */
-import { lcd, big, num, attributeEvent, type AttrRecord, type PlayerFull, type PlanetFull, type RawFleet, type StructFull } from '../chain/lcd';
+import { lcd, big, num, attributeEvent, type AttrRecord, type PlayerFull, type PlanetFull, type RawFleet, type RawProduction, type RawProductionView, type StructFull } from '../chain/lcd';
+import { fromB64, toHex, type Opening } from '../pow/work';
 import { live } from '../chain/live';
 import { grass, grassGrid, grassTouches, type GrassMsg } from '../chain/grass';
 import { cache } from '../cache/idb';
@@ -32,6 +33,30 @@ export interface OwnedStruct {
   defenders: string[];
   protectedStructIndex: number;
   ore: number;
+  /** While it is being summoned: what its proof is bound to. */
+  opening?: Opening | null;
+}
+
+/** A Delver's or Cauldron's days (ledger v0.24.0). It proves one step a day, woken for it each day; the
+ * last step pays, and a day missed sends it back to the first. */
+export interface DailyRig {
+  /** The hallow this work is bound to; '' when none has begun. */
+  structId: string;
+  /** Steps in a run, steps already kept, and the one due next (0: done until the day turns). */
+  of: number; kept: number; next: number;
+  doneToday: boolean;
+  /** Why the ledger would refuse to wake it, or to take its proof ('' when it would not). */
+  wakeBlock: string; proofBlock: string;
+  /** Today's work, while it is awake for it. */
+  job: { start: number; challenge: string; step: number } | null;
+}
+export interface Daily {
+  /** When the day turns, on the ledger's clock (ms epoch). */
+  deadline: number;
+  /** The highest score that passes, as a decimal, and the tries a proof takes on average. */
+  limit: string; work: number;
+  chainId: string;
+  mine: DailyRig; refine: DailyRig;
 }
 
 export interface PlayerState {
@@ -65,6 +90,8 @@ export interface PlayerState {
   structs: Map<string, OwnedStruct>;
   readAt: number;
   readHeight: number;
+  /** Today's delving and brewing; missing when the ledger did not say (unknown, not idle). */
+  daily?: Daily | null;
   /** Shown from the last visit's copy; the ledger hasn't answered for this warden yet. */
   restored?: boolean;
 }
@@ -99,6 +126,9 @@ class Empire {
         for (const a of wallet.accounts) if (a.playerId && (!this.players.has(a.playerId) || this.players.get(a.playerId)!.restored)) this.dirty.add(a.playerId);
         for (const w of this.watched.keys()) if (!this.players.has(w)) this.dirty.add(w);
       }
+      // the day turned: rigs still awake lapsed and their mana came free, and no event says so
+      const at = Date.parse(b.time) || 0;
+      for (const p of this.players.values()) if (p.daily && !p.restored && at >= p.daily.deadline) this.dirty.add(p.playerId);
       // while patches flow from a live feed the state stays current between whole reads
       if (b.height - this.lastFull >= (live.state === 'live' ? BACKSTOP_PATCHED : BACKSTOP)) {
         this.lastFull = b.height;
@@ -179,7 +209,12 @@ class Empire {
         if (st) {
           const n = num(v);
           if (r.name === 'health') set(st, 'health', n);
-          else if (r.name === 'status') {
+          else if (r.name === 'status' && (n === 0 || n & 256)) {
+            // Gone from the ledger: sold to a depot (256, then 0; no wreck, its place is free at once), or
+            // its wreck swept away. The read that follows says what stands there now.
+            w.hit = true;
+            if (!dry) { p.structs.delete(r.objectId); vacate(p, r.objectId); w.changed = true; this.dirty.add(p.playerId); }
+          } else if (r.name === 'status') {
             // built at last: the ledger clears the build clock in the same breath, and says nothing of it
             if (n & 2 && !st.built) set(st, 'blockStartBuild', 0);
             set(st, 'status', n);
@@ -323,13 +358,14 @@ class Empire {
       const P = pf.Player;
       const g = pf.gridAttributes || {};
       const address = acct ? acct.address : P.primaryAddress;
-      const [planet, fleet, sub, retained, power] = await Promise.all([
+      const [planet, fleet, sub, retained, power, daily] = await Promise.all([
         P.planetId ? lcd.planet(P.planetId).catch(() => null) : Promise.resolve(null),
         P.fleetId ? lcd.fleet(P.fleetId).catch(() => null) : Promise.resolve(null),
         // Secondary capacity is the substation's per-connection share, not a grid record of the player.
         P.substationId ? lcd.entity<{ gridAttributes?: { connectionCapacity?: string } }>('substation', P.substationId).catch(() => null) : Promise.resolve(null),
         lcd.spendable(address).catch(() => null),
         lcd.ownerPower(playerId).catch(() => null),
+        lcd.production(playerId).then(toDaily).catch(() => null),
       ]);
       // what the ledger will count of the stored capacity (a node before v0.22 has no such read: all of it)
       const stored = big(g.capacity);
@@ -357,7 +393,7 @@ class Empire {
         load: big(g.load), structsLoad: big(g.structsLoad), capacity: stored - unbacked, unbacked, connectionCapacity: share,
         lastAction: num(g.lastAction),
         online: big(g.load) + big(g.structsLoad) <= stored - unbacked + share,
-        planet, fleet, target, structs, readAt: Date.now(), readHeight: height,
+        daily, planet, fleet, target, structs, readAt: Date.now(), readHeight: height,
       };
       // unwatched (or its soulstone forgotten) while the read was in flight: do not keep a stale warden
       if (!wallet.byPlayer(playerId) && !this.watched.has(playerId)) return;
@@ -398,8 +434,22 @@ function toOwned(s: StructFull): OwnedStruct {
     health: num(a.health), status: st,
     ...flags(st),
     blockStartBuild: num(a.blockStartBuild), blockStartOreMine: num(x.blockStartOreMine as string), blockStartOreRefine: num(x.blockStartOreRefine as string),
-    defenders: s.structDefenders || [], protectedStructIndex: num(a.protectedStructIndex), ore: num(s.gridAttributes?.ore),
+    defenders: s.structDefenders || [], protectedStructIndex: num(a.protectedStructIndex), ore: num(s.gridAttributes?.ore), opening: s.Struct.buildOpening,
   };
+}
+
+function toDaily(r: RawProduction): Daily {
+  const rig = (v: RawProductionView): DailyRig => ({
+    structId: v.structId, of: v.required, kept: v.progress, next: v.nextStep, doneToday: v.solvedToday, wakeBlock: v.activationBlocker, proofBlock: v.submissionBlocker,
+    job: v.online && v.job ? { start: num(v.job.startHeight), challenge: toHex(fromB64(v.job.challenge)), step: v.job.step } : null,
+  });
+  return { deadline: num(r.window.deadline) * 1000, limit: r.window.limit, work: num(r.window.work), chainId: r.window.chainId, mine: rig(r.mine), refine: rig(r.refine) };
+}
+
+/** Free the place a beast or hallow stood in. */
+function vacate(p: PlayerState, id: string) {
+  for (const at of [p.planet?.Planet, p.fleet]) if (at) for (const k of ['space', 'air', 'land', 'water'] as const) at[k] = (at[k] || []).map((x) => (x === id ? '' : x));
+  if (p.fleet?.commandStruct === id) p.fleet.commandStruct = '';
 }
 
 /** A struct status mask as its flags (types/keys.go). */
@@ -431,6 +481,11 @@ export function touchedIds(type: string, d: any): string[] {
       push(x.playerId); push(x.victimPlayerId); push(x.thiefPlayerId); break;
     }
     case 'EventHashSuccess': { const x = u('eventHashSuccessDetail'); push(x.objectId); push(x.planetId); break; }
+    // daily work, work openings and depot trades name their objects a few levels down
+    case 'EventProduction': case 'EventProductionOwner': case 'EventWork': case 'EventFleetDepotShipIn': case 'EventFleetDepotShipOut': case 'EventStructDestroyed': {
+      const walk = (v: unknown, depth: number) => { if (v && typeof v === 'object') { if (depth) for (const x of Object.values(v)) walk(x, depth - 1); } else push(v); };
+      walk(d, 4); break;
+    }
     default:
       for (const v of Object.values(d)) { push(v); if (v && typeof v === 'object') for (const w of Object.values(v as object)) push(w); }
   }

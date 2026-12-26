@@ -23,6 +23,7 @@ import { holdTour } from '../ui/tour';
 import { cursorTip } from '../ui/tip';
 import { proclaim } from '../ui/omens';
 import { chantTime } from '../ui/chants';
+import { RIG_WORD, rigDay, rigKind, type RigDay } from '../game/daily';
 import { awayCard, harmChronicle } from '../ui/harm';
 import { worldView, openSky, fitFor, keepFramed, PHONE_UPRIGHT, PHONE_SIDEWAYS } from '../ui/world';
 
@@ -145,8 +146,10 @@ export function hold(ctx: Ctx): Screen {
     } catch (e) { note(sid, retellError((e as Error).message)); }
   }
 
-  function stateOf(s: OwnedStruct): [string, string] {
+  function stateOf(s: OwnedStruct, p: PlayerState | null = player()): [string, string] {
     if (!s.built) return ['Being summoned', 'var(--gold)'];
+    const rig = p && rigDay(p, s);
+    if (rig) return [RIG_WORD[rig.kind][rig.state], rig.state === 'working' ? '#7dffb0' : rig.state === 'idle' ? 'var(--gold)' : 'var(--faint)'];
     if (!s.online) return ['Slumbering', 'var(--faint)'];
     if (s.hidden) return ['Veiled', 'var(--violet)'];
     if (s.protectedStructIndex) return ['On guard', 'var(--violet)'];
@@ -157,11 +160,11 @@ export function hold(ctx: Ctx): Screen {
     clear(omens);
     // omens queue up; the most urgent two show, the rest wait behind "more"
     const queued: { rank: number; el: HTMLElement }[] = [];
-    const omen = (tone: 'ember' | 'gold' | 'teal', text: string, action?: [string, () => void], rank?: number) => queued.push({ rank: rank ?? (tone === 'ember' ? 0 : tone === 'gold' ? 1 : 2), el: h('div', { role: 'status', class: 'glass row', style: {
+    const omen = (tone: 'ember' | 'gold' | 'teal', text: string, action?: [string, () => void], rank?: number, tut?: string) => queued.push({ rank: rank ?? (tone === 'ember' ? 0 : tone === 'gold' ? 1 : 2), el: h('div', { role: 'status', class: 'glass row', style: {
       padding: '8px 10px 8px 16px', borderRadius: '999px', fontSize: '15px', flexWrap: 'nowrap',
       borderColor: tone === 'ember' ? 'rgba(255,122,77,.55)' : tone === 'gold' ? 'rgba(232,200,114,.5)' : 'rgba(95,211,181,.5)',
       background: tone === 'ember' ? 'rgba(60,24,18,.82)' : undefined, color: tone === 'ember' ? 'var(--ember-ink)' : undefined,
-    } }, h('span', null, text), action ? h('button', { type: 'button', class: 'btn small', onclick: action[1] }, action[0]) : null) });
+    } }, h('span', null, text), action ? h('button', { type: 'button', class: 'btn small', 'data-tut': tut || null, onclick: action[1] }, action[0]) : null) });
     if (!p) return;
     const mine = empire.commands(p.playerId);
     // the one safety step that matters most: a soulstone whose words were never kept
@@ -182,11 +185,23 @@ export function hold(ctx: Ctx): Screen {
     }
     if (!p.online) omen('ember', mine ? 'Your leylines are overdrawn: every beast gutters until load fits the flow. Slumber something, or feed a spring.' : 'Their leylines are overdrawn: their beasts gutter.');
     if (p.ore > 0 && !mine) omen('gold', `${sheaves(p.ore)} of their wildroot ${p.ore === 1 ? 'lies' : 'lie'} unbrewed: a raid could carry ${p.ore === 1 ? 'it' : 'them'} off.`, ['Plan a raid', () => ctx.go(`/skirmish/${p.playerId}`)]);
-    // only a Cauldron that stands awake on this isle is really brewing (as the chant engine sees it)
-    const brewing = p.online && [...p.structs.values()].some((x) => x.typeId === 15 && !x.destroyed && x.built && x.online && x.locationId === p.planetId);
-    if (p.ore > 0 && mine) omen('ember', brewing
-      ? `${p.ore === 1 ? 'A sheaf of wildroot waits' : `${p.ore} sheaves of wildroot wait`} in your stores. Your Dawn Cauldron is brewing ${p.ore === 1 ? 'it' : 'them'} into alpha; until then raiders can steal ${p.ore === 1 ? 'it' : 'them'}.`
-      : p.ore === 1 ? 'A sheaf of wildroot waits in your stores. Raiders can steal it until a Dawn Cauldron brews it into alpha.' : `${p.ore} sheaves of wildroot wait in your stores. Raiders can steal them until a Dawn Cauldron brews them into alpha.`, owned(p, 15) || !mine ? undefined : ['Summon a Cauldron', () => summonDialog(p, 15)]);
+    const rigOf = (typeId: number): [OwnedStruct, RigDay] | null => { for (const x of p.structs.values()) { const r = x.typeId === typeId && x.locationId === p.planetId ? rigDay(p, x) : null; if (r) return [x, r]; } return null; };
+    const wake = (x: OwnedStruct): [string, () => void] => ['Wake it', () => rite(p, () => act.activate(p, x), true, x.id)];
+    // wildroot in store: what the Cauldron is doing about it today
+    const cauldron = mine ? rigOf(15) : null;
+    if (p.ore > 0 && mine) {
+      const them = p.ore === 1 ? 'it' : 'them', store = `${p.ore === 1 ? 'A sheaf of wildroot waits' : `${p.ore} sheaves of wildroot wait`} in your stores`;
+      const r = cauldron?.[1];
+      omen('ember', r?.state === 'working' ? `${store}. Your Dawn Cauldron is brewing (day ${r.day} of ${r.of} for a sheaf); until then raiders can steal ${them}.`
+        : r?.state === 'done' ? `${store}. Your Dawn Cauldron has done its day; until it finishes a run, raiders can steal ${them}.`
+        : r?.short ? `${store}, and raiders can steal ${them}. Your Dawn Cauldron needs more spare mana than you have to brew.`
+        : r?.state === 'idle' ? `${store}, and raiders can steal ${them}. Wake your Dawn Cauldron to brew: day ${r.day} of ${r.of}.`
+        : `${store}. Raiders can steal ${them} until a Dawn Cauldron brews ${them} into alpha.`,
+      r?.short ? ['Find mana', () => ctx.go('/leyweave')] : r?.state === 'idle' ? wake(cauldron![0]) : owned(p, 15) ? undefined : ['Summon a Cauldron', () => summonDialog(p, 15)]);
+    }
+    // the Delver's day: one step, and only if it is woken for it
+    const delver = mine && p.online ? rigOf(14) : null;
+    if (delver?.[1].state === 'idle') { const r = delver[1]; if (r.short) omen('gold', `Your Root Delver waits for day ${r.day} of ${r.of}, but needs more spare mana than you have.`, ['Find mana', () => ctx.go('/leyweave')]); else omen('gold', r.day > 1 ? `Your Root Delver waits for day ${r.day} of ${r.of}. Miss a day and its digging starts over.` : `Your Root Delver sleeps. Wake it each day: ${r.of} days running bring up a sheaf of wildroot.`, wake(delver[0]), undefined, 'delve'); }
     if (p.fleet?.status === 'away') omen('gold', mine ? `Your warband is abroad at ${isleName(p.fleet.locationId)}. Your hold has no beasts to defend it.` : 'Their warband is abroad: this hold has no beasts to defend it.', mine ? ['Ride home', () => rite(p, () => act.fleetMove(p, p.planetId), false)] : undefined);
     const ground = num(p.planet?.gridAttributes?.ore);
     if (!p.planetId || (p.planet && ground <= 0 && p.ore === 0)) omen('teal', !mine ? (p.planetId ? 'Their isle is spent: nothing left to dig or take.' : 'This warden holds no isle.') : p.planetId ? 'Your isle is spent: no wildroot left in its marrow.' : 'You hold no isle yet.', mine ? [p.planetId ? 'Seek a new isle' : 'Find your first isle', () => rite(p, () => exploreConfirmed(p), false)] : undefined);
@@ -245,6 +260,7 @@ export function hold(ctx: Ctx): Screen {
     const [state, color] = stateOf(s);
     const reach = [...new Set([...reachOf(t.primaryWeaponAmbits), ...reachOf(t.secondaryWeaponAmbits)])];
     const mine = empire.commands(p.playerId);
+    const rig = rigDay(p, s);
     card.append(
       h('div', { class: 'row between', style: { alignItems: 'flex-start', flexWrap: 'nowrap' } },
         h('div', null,
@@ -260,7 +276,11 @@ export function hold(ctx: Ctx): Screen {
         hallow ? null : h('div', null, h('dt', null, 'Ward-craft'), h('dd', null, WARD_CRAFT[t.unitDefenses] || 'None'))),
       // a beast still being summoned: say where its progress shows and that it needs nothing more
       !s.built ? h('p', { class: 'path-wait', style: { marginTop: '10px' } }, h('span', { class: 'k' }, 'Summoning'),
-        mine && wallet.unlocked ? 'Its chant is being sung in Incantations below. It wakes on its own when the chant lands.' : 'Its summoning is not finished yet.') : '',
+        mine && wallet.unlocked ? `Its chant is being sung in Incantations below. ${rigKind(t) ? 'Wake it here once the chant lands.' : 'It wakes on its own when the chant lands.'}` : 'Its summoning is not finished yet.') : '',
+      // a Delver or Cauldron: its run of days, and what is asked of the warden today
+      rig ? h('div', { class: 'rig-day', style: { marginTop: '10px' } },
+        rig.of ? h('span', { class: 'rig-pips', role: 'img', 'aria-label': `Day ${rig.day} of ${rig.of}` }, ...Array.from({ length: rig.of }, (_, i) => h('i', { class: i < rig.day - (rig.state === 'done' ? 0 : 1) ? 'kept' : i === rig.day - 1 && rig.state === 'working' ? 'now' : '' }))) : null,
+        h('p', { class: 'muted', style: { margin: '6px 0 0', fontSize: '14px' } }, rig.line)) : '',
       // no rite heals: a wounded beast's hearts are what it has left, and the card says so plainly
       s.built && s.health < t.maxHealth ? h('p', { class: 'path-wait wound-note', style: { marginTop: '10px' } }, h('span', { class: 'k' }, 'Wounded'),
         `${s.health} of ${t.maxHealth} hearts. ${NO_MENDING}`) : '');
@@ -271,7 +291,7 @@ export function hold(ctx: Ctx): Screen {
     // Safe rites lead; the ones that cannot be taken back wait behind "More".
     const more = h('div', { class: 'row', style: { marginTop: '10px' } });
     // a slumbering Wyrm halts every summoning: that switch waits behind "More" too
-    for (const v of verbsFor(p, s)) (v.danger || (v.id === 'off' && s.typeId === 1) ? more : row).append(h('button', { type: 'button', class: v.danger ? 'btn small ghost' : 'btn small', style: v.danger ? { color: 'var(--ember-ink)' } : undefined, title: retellError(v.hint), onclick: () => rite(p, v.run, v.id !== 'off' && v.id !== 'cancel', s.id) },
+    for (const v of verbsFor(p, s)) (v.danger || (v.id === 'off' && s.typeId === 1) ? more : row).append(h('button', { type: 'button', class: v.danger ? 'btn small ghost' : 'btn small', style: v.danger ? { color: 'var(--ember-ink)' } : undefined, title: retellError(v.hint), 'data-tut': rig?.kind === 'mine' && v.id === 'on' ? 'delve' : null, onclick: () => rite(p, v.run, v.id !== 'off' && v.id !== 'cancel', s.id) },
       VERB_NAME[v.id] || retell(v.label), v.cost ? h('span', { class: 'cost' }, `${v.cost} breath`) : null));
     if (s.built && t.generatingRate > 0) row.append(h('button', { type: 'button', class: 'btn small', onclick: () => feedDialog(p, s) }, 'Feed alpha'));
     if (s.built && !hallow && s.typeId !== 1 && !s.protectedStructIndex) row.append(h('button', { type: 'button', class: 'btn small', onclick: () => guardDialog(p, s) }, 'Guard…', h('span', { class: 'cost' }, `${t.defendChangeCharge} breath`)));
@@ -281,7 +301,7 @@ export function hold(ctx: Ctx): Screen {
     } }, 'Banish'));
     card.append(row);
     // the one easy switch with a hidden cost: say it where it is pressed
-    if (s.online && s.built && hallow && (t.planetaryMining !== 'noPlanetaryMining' || t.planetaryRefinery !== 'noPlanetaryRefinery' || t.generatingRate > 0)) card.append(h('p', { class: 'faint', style: { margin: '6px 0 0', fontSize: '12.5px' } }, `Slumber frees its ${fmtMana(t.passiveDraw)} mana, but it does no work while it sleeps.`));
+    if (s.online && s.built && hallow && (rig || t.generatingRate > 0)) card.append(h('p', { class: 'faint', style: { margin: '6px 0 0', fontSize: '12.5px' } }, `Slumber frees its ${fmtMana(t.passiveDraw)} mana, ${rig ? 'but today’s chant is lost, and must be sung anew if you wake it again' : 'but it does no work while it sleeps'}.`));
     if (cardNote && cardNote.sid === s.id) {
       const n = cardNote;
       card.append(h('p', { class: 'inline-err', role: 'alert' }, icon(ICON.warn, 15), h('span', null, n.text),
@@ -324,7 +344,7 @@ export function hold(ctx: Ctx): Screen {
       return;
     }
     rites.append(
-      btn('summon', 'Summon', '8 breath', 'var(--gold)', () => { if (riteP) summonDialog(riteP); }, false, 'summon'),
+      btn('summon', 'Summon', `${typeOf(2)?.buildCharge ?? 1} breath`, 'var(--gold)', () => { if (riteP) summonDialog(riteP); }, false, 'summon'),
       btn('seek', 'Seek Isle', !p.planetId ? 'begin here' : !p.planet ? 'a new shard' : num(p.planet?.gridAttributes?.ore) > 0 ? 'once yours is dug out' : 'yours is dug out', 'var(--violet)', () => { const q = riteP; if (q) rite(q, () => exploreConfirmed(q), false); }, false, 'seek'),
       p.fleet?.status === 'away'
         ? btn('home', 'Ride Home', 'your hold is unguarded', 'var(--sky)', () => { const q = riteP; if (q) rite(q, () => act.fleetMove(q, q.planetId), false); })
@@ -349,10 +369,8 @@ export function hold(ctx: Ctx): Screen {
     const list = h('div', { class: 'scroll-y summon-list', style: { padding: '4px 2px', maxHeight: '62vh' } });
     // What a new warden needs first leads; then mana, wards, and the beasts of war.
     const next = !owned(p, 14) ? 14 : !owned(p, 15) ? 15 : 0;
-    // real times, as the Incantations panel tells them: a chant ripens with the bells, open or closed
-    const dig = chantTime(typeOf(14)?.oreMiningDifficulty || 14000), brew = chantTime(typeOf(15)?.oreRefiningDifficulty || 28000);
     const GROUPS: [string, string, number[]][] = [
-      ['Grow your hold', `Dig wildroot and brew it into alpha (a sheaf takes ${dig} to delve, ${brew} to brew). Start here.`, [14, 15]],
+      ['Grow your hold', `Dig wildroot and brew it into alpha. Each works one step a day when you wake it: ${p.daily?.mine.of ?? 3} days to lift a sheaf, ${p.daily?.refine.of ?? 6} to brew it. Start here.`, [14, 15]],
       ['Mana', 'Feed alpha in and they pour mana for more beasts.', [20, 21, 22]],
       ['Guard your hold', 'Raise your ward so raiders chant longer to break in.', [16, 17, 18, 19]],
       ['Beasts of war', 'They ride with your Wyrm to raid, and stand to defend.', [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]],

@@ -7,6 +7,7 @@ import { empire, type OwnedStruct, type PlayerState } from './empire';
 import { typeOf, type StructType, type WeaponSystem } from '../data/catalogue';
 import { beastName, fmtAlpha, sheaves } from '../lore';
 import { headline, type Spend } from '../chain/hoard';
+import { rigDay } from './daily';
 
 const M = (name: string, value: Record<string, unknown>) => ({ typeUrl: `/structs.structs.${name}`, value });
 
@@ -169,7 +170,10 @@ export function verbsFor(p: PlayerState, s: OwnedStruct): Verb[] {
     v.push({ id: 'cancel', label: 'Cancel build', cost: 0, hint: 'Abandon the half-sung summoning', danger: true, run: () => act.cancelBuild(p, s) });
     return v;
   }
-  if (s.online) v.push({ id: 'off', label: 'Slumber', cost: 0, hint: 'Frees the mana it drinks, but it does no work while it sleeps', run: () => act.deactivate(p, s) });
+  // a Delver or Cauldron is woken for one day's step at a time, and only when there is one to do
+  const rig = rigDay(p, s);
+  if (rig && !s.online) { if ((rig.state === 'idle' && !rig.short) || rig.state === 'unknown') v.push({ id: 'on', label: 'Awaken', cost: t.activateCharge, hint: `${rig.of ? `Day ${rig.day} of ${rig.of}. ` : ''}Needs ${formatDraw(t.passiveDraw)} of mana flow until it rests`, run: () => act.activate(p, s) }); }
+  else if (s.online) v.push({ id: 'off', label: 'Slumber', cost: 0, hint: rig ? 'Frees the mana it drinks. Today’s chant is lost, and must be sung anew if you wake it again' : 'Frees the mana it drinks, but it does no work while it sleeps', run: () => act.deactivate(p, s) });
   else v.push({ id: 'on', label: 'Awaken', cost: t.activateCharge, hint: `Needs ${formatDraw(t.passiveDraw)} of mana flow`, run: () => act.activate(p, s) });
   if (t.stealthSystems) {
     if (s.hidden) v.push({ id: 'unstealth', label: 'Leave stealth', cost: t.stealthActivateCharge, hint: 'Visible again', run: () => act.stealthOff(p, s) });

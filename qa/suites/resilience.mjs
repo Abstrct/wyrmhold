@@ -2,6 +2,7 @@
  * client never expected. The warden must always be told plainly, offered a way on, and never crash. */
 import { expect } from '../lib/report.mjs';
 import { openGame, awake, go, stage, visibleText, ALLOW, sleep } from '../lib/game.mjs';
+import { readTx } from '../lib/ledger.mjs';
 
 export default async function (t, ctx) {
   const page = await ctx.newPage();
@@ -111,8 +112,10 @@ export default async function (t, ctx) {
     const Q = `(await import('/src/wallet/queue.ts')).txq`;
     const addr = await page.eval(`(await import('/src/wallet/wallet.ts')).wallet.active.address`);
     // the node never hears of these: every broadcast is dropped on the floor
+    // (chants that ripen meanwhile speak for themselves, and are not counted: only the rites this check sends)
     const sent = [], was = L.onBroadcast;
-    L.onBroadcast = (hash, raw) => { L.txs.delete(hash); sent.push(hash); if (was) was(hash, raw); };
+    const lose = (hash, raw) => { if (!readTx(raw)?.msgs.some((m) => m.type.endsWith('MsgPlanetExplore'))) return; L.txs.delete(hash); sent.push(hash); if (was) was(hash, raw); };
+    L.onBroadcast = lose;
     const job = (id) => page.eval(`(async () => { const j = ${Q}.jobs.find((x) => x.id === ${JSON.stringify(id)}); return j && { status: j.status, hash: j.hash, seq: j.signedSeq, timeout: j.timeoutHeight, error: j.error }; })()`);
     const rite = async (label) => {
       const id = await page.eval(`${Q}.enqueue({ typeUrl: '/structs.structs.MsgPlanetExplore', value: { playerId: ${JSON.stringify(me.pid)} } }, { account: 0, label: ${JSON.stringify(label)} }).id`);
@@ -138,7 +141,7 @@ export default async function (t, ctx) {
       L.onBroadcast = was;
       L.txs.set(a2.hash, { height: w.height, raw: '', at: Date.now() });
       expect.eq((await settle(a.id)).status, 'success', 'the reseal lands');
-      L.onBroadcast = (hash, raw) => { L.txs.delete(hash); sent.push(hash); if (was) was(hash, raw); };
+      L.onBroadcast = lose;
 
       // 2. uncertain: lifetime passed, but the sequence moved on → it may have landed: never resent
       const b = await rite('An uncertain rite');

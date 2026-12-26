@@ -628,6 +628,10 @@ dl.facts dt { font-size: 11px; }
 @media (prefers-reduced-motion: reduce) { .tour-hole, .tour-card { transition: none; } }
 .path-steps i.wait { background: rgba(95, 211, 181, .45); }
 .path-wait { display: flex; gap: 8px; align-items: baseline; margin: 6px 0 0; font-size: 13px; color: var(--muted); }
+.rig-pips { display: flex; gap: 6px; }
+.rig-pips i { flex: 1; max-width: 44px; height: 6px; border-radius: 3px; background: rgba(243,235,221,.14); }
+.rig-pips i.kept { background: var(--gold); }
+.rig-pips i.now { background: linear-gradient(90deg, #7dffb0 50%, rgba(125,255,176,.25) 50%); }
 .path-wait .k { flex: none; font: 600 11px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--verdigris); }
 /* desktop top bar with meters: always two tidy rows (brand · meters / roads · buttons) */
 @media (min-width: 721px) {

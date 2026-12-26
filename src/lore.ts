@@ -1,6 +1,7 @@
 /* The Grimoire in code: how Wyrmhodl names every thing the ledger knows. Mechanics come from the
  * catalogue (src/data/catalogue.ts); only the words change here. Nothing the warden reads should
  * ever speak another world's tongue: everything shown passes through speak(). */
+import { bellSeconds } from './core/bells';
 import { typeOf, type Ambit, type StructType } from './data/catalogue';
 
 export type Realm = 'starfall' | 'skies' | 'wilds' | 'deeps';
@@ -193,9 +194,9 @@ export function speak(text: string): string {
 export const retell = speak;
 export const retellError = speak;
 
-/** Bells as a wait a person can feel. A bell is about six seconds. */
-export function bellsAsTime(n: number) {
-  const s = Math.max(0, n) * 6;
+/** Bells as a wait a person can feel, at the pace they strike now. */
+export function bellsAsTime(n: number) { return secondsAsTime(Math.max(0, n) * bellSeconds()); }
+export function secondsAsTime(s: number) {
   if (s < 60) return `${Math.max(5, Math.round(s / 5) * 5)} s`;
   const m = s / 60;
   if (m < 90) return `${Math.round(m)} min`;
@@ -208,7 +209,7 @@ export const fmtBreath = (n: number) => (n >= 99 ? 'full' : String(n));
 export function agoMs(t: number, now = Date.now()) {
   const s = (now - t) / 1000;
   if (s < 45) return 'just now';
-  return bellsAsTime(s / 6) + ' ago';
+  return secondsAsTime(s) + ' ago';
 }
 
 /** Coven names for guilds that publish none (the ledger's id is always shown beside it). */

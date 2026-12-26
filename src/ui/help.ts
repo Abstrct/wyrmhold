@@ -9,8 +9,8 @@ import { resetTour, holdTour } from './tour';
 let open: HTMLElement | null = null;
 
 const LOOP: [string, string, string, string][] = [
-  ['1', 'Summon', 'Raise a Root Delver and a Dawn Cauldron on your Hold. Each summoning ends in a chant that takes minutes to a few hours. The Bestiary shows every beast before you bind it.', '/hold'],
-  ['2', 'Dig and brew', 'The Delver digs up a sheaf of wildroot in about half a day; the Cauldron brews it into alpha in most of a day. Wildroot can be stolen; alpha cannot.', '/hold'],
+  ['1', 'Summon', 'Raise a Root Delver and a Dawn Cauldron on your Hold. Each summoning ends in a chant that takes minutes to an hour or so. The Bestiary shows every beast before you bind it.', '/hold'],
+  ['2', 'Dig and brew', 'Wake them each day: each does one step and rests. Three days running, the Delver lifts a sheaf of wildroot; six, and the Cauldron brews it into alpha. Miss a day and the run starts over. Wildroot can be stolen; alpha cannot.', '/hold'],
   ['3', 'Grow', 'In the Leyweave, tithe alpha to your coven’s wellspring for more mana, then summon beasts and wards.', '/leyweave'],
   ['4', 'Raid', 'Find an isle with unbrewed wildroot in the Sky Atlas and ride out. In the Skirmish, fell its Elder Wyrm, and the plunder is yours.', '/atlas'],
 ];
@@ -30,10 +30,10 @@ export function openHelp() {
         h('button', { type: 'button', class: 'btn small', onclick: go(href) }, 'Go there', icon(ICON.arrow, 14))))),
       // the time it all takes, said plainly before anyone finds it in the Incantations panel
       h('p', { class: 'help-time', style: { margin: '16px 0 0', fontSize: '14.5px', lineHeight: '1.45', color: 'var(--ink-2)' } },
-        h('b', null, 'Time: '), 'a beast takes minutes to hours to summon, and a sheaf of wildroot hours to delve and brew. Chants ripen even while Wyrmhodl is closed, so come back to finish them, and brew your wildroot: raiders can steal it until it is alpha. While open, Wyrmhodl chants with this device’s spare strength and can warm a phone (“Chant gently” under Incantations spares it).'),
+        h('b', null, 'Time: '), 'a beast takes minutes to an hour or so to summon, and that chant ripens even while Wyrmhodl is closed. Your Delver and Cauldron ask for a few minutes every day: wake them, and keep Wyrmhodl open until their chant lands. Brew your wildroot: raiders can steal it until it is alpha. While open, Wyrmhodl chants with this device’s spare strength and can warm a phone (“Chant gently” under Incantations spares it).'),
       h('p', { class: 'label', style: { marginTop: '22px' } }, 'Words worth knowing'),
       h('dl', { class: 'help-words' }, ...Object.values(GLOSS).map(([name, what]) => h('div', null, h('dt', null, name), h('dd', null, what))),
-        h('div', null, h('dt', null, 'Chant'), h('dd', null, 'The work behind a summoning, a dig, a brew or a plunder. It grows easier with time, even while Wyrmhodl is closed, and is finished in moments when you return. Left open, this device chants on, and a lucky chant lands sooner.')),
+        h('div', null, h('dt', null, 'Chant'), h('dd', null, 'The work behind a summoning, a dig, a brew or a plunder. A summoning or a plunder grows easier with time, even while Wyrmhodl is closed, and is finished in moments when you return. A day’s delving or brewing is sung here in a few minutes, and must land before the day turns.')),
         h('div', null, h('dt', null, 'Soulstone'), h('dd', null, 'Your key, sealed in this browser. Its 24 soul-words are the only way to bring your warden back anywhere else.'))),
       h('div', { class: 'row', style: { marginTop: '20px', gap: '8px' } },
         h('button', { type: 'button', class: 'btn small ghost', onclick: () => {

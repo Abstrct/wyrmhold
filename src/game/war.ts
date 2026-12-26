@@ -1,6 +1,7 @@
 /* The laws of war as the ledger keeps them (attack_context.go): who can reach whom, what a blow is
  * likely to do before it is struck, which blow is wisest, and what the ledger says a blow did.
  * The Skirmish asks; nothing here signs. Numbers come from the catalogue; words from the lore. */
+import { bellsIn } from '../core/bells';
 import { AMBIT_FLAG, type Ambit, type StructType, type WeaponSystem } from '../data/catalogue';
 import type { OwnedStruct, PlayerState } from './empire';
 import { REALM_NAME, REALM_OF_AMBIT, WARD_CRAFT, beastName, type Realm } from '../lore';
@@ -207,8 +208,8 @@ export function moves(mine: OwnedStruct[], marks: OwnedStruct[], me: PlayerState
 
 /* ── While you hang there: what of theirs can strike yours ───────────── */
 
-/** Bells without a rite after which a warden is long asleep, and unlikely to strike (the Atlas says so too). */
-export const LONG_ASLEEP = 14400;
+/** Bells without a rite (a day of them) after which a warden is long asleep, and unlikely to strike (the Atlas says so too). */
+export const longAsleep = () => bellsIn(86_400);
 /** The truth about hearts, said wherever a wounded beast's hearts are: the ledger has no rite that heals. */
 export const NO_MENDING = 'Wounds never mend. A fallen beast can be summoned anew at full hearts.';
 
@@ -307,7 +308,7 @@ export interface RaidOdds {
 export function raidOdds(me: PlayerState, foe: PlayerState, height: number): RaidOdds {
   const w = wyrmOf(me);
   if (!w || !alive(w)) return { safe: false, why: 'fallen', ex: null, run: null, asleep: false };
-  const asleep = !!foe.lastAction && height - foe.lastAction > LONG_ASLEEP;
+  const asleep = !!foe.lastAction && height - foe.lastAction > longAsleep();
   // their beasts strike only from home: a warband abroad hangs over someone else's isle
   const home = foe.fleet?.status !== 'away';
   const theirs = home ? [...foe.structs.values()].filter((s) => alive(s) && s.type!.category === 'fleet') : [];

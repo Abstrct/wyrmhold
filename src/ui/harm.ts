@@ -12,6 +12,8 @@ import { followRaidlog, harms, onHarm, onRaidlog, knownName, foeHoldsIsle, type 
 import { followAway, onAway, awayReport, dismissAway, markSeen, type AwayReport } from '../game/away';
 import { BEASTS, agoMs, fmtAlpha, sheaves } from '../lore';
 import { playerName, raidersAt } from '../realm';
+import { rigKind } from '../game/daily';
+import { typeOf } from '../data/catalogue';
 import type { ChronicleLine, ChronicleExtra } from './chants';
 
 /* ── Words ─────────────────────────────────────────────────────────────── */
@@ -196,7 +198,7 @@ export function awayCard(player: () => PlayerState | null, mine: () => boolean, 
       if (canRaidBack(p, foe)) row('calm', `${who(foe)} struck your beasts.`, undefined, raidBack(foe, go));
     }
     for (const g of r.good) {
-      if (g.kind === 'woke') row('good', `Your ${kind(g.typeId)} woke: its summoning is sung.`);
+      if (g.kind === 'woke') row('good', rigKind(typeOf(g.typeId ?? 0)) ? `Your ${kind(g.typeId)} is summoned. Wake it each day for its work.` : `Your ${kind(g.typeId)} woke: its summoning is sung.`);
       else if (g.kind === 'delved') row('good', `${cap(sheaves(g.n || 0))} of wildroot delved.`);
       else row('good', `${fmtAlpha(BigInt(g.n || 0))} alpha brewed. No raider can take it.`);
     }

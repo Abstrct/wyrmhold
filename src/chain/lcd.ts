@@ -3,6 +3,8 @@
  * strings and convert small, bounded fields (slots, health, status) once,
  * here at the boundary. */
 
+import type { Opening } from '../pow/work';
+
 const ENV = (import.meta as { env?: Record<string, string | undefined> }).env || {};
 export const LCD_URL = ENV.VITE_LCD_URL || 'https://public.testnet.structs.network';
 
@@ -58,6 +60,8 @@ export interface RawPlanet {
   id: string; maxOre: string; creator: string; owner: string; space: string[]; air: string[]; land: string[]; water: string[];
   spaceSlots: string; airSlots: string; landSlots: string; waterSlots: string; status: string; name: string;
   locationListStart: string; locationListLast: string; locationListExtra: string; locationListCount: string;
+  /** The raid now open on it (v0.24.0): what the first warband in its queue must prove. */
+  raidOpening?: Opening | null; sector?: string;
 }
 export interface PlanetAttributes {
   planetaryShield?: string; repairNetworkQuantity?: string; defensiveCannonQuantity?: string; coordinatedGlobalShieldNetworkQuantity?: string;
@@ -70,10 +74,12 @@ export interface RawFleet {
   id: string; owner: string; locationType: string; locationId: string; status: string; locationListForward: string; locationListBackward: string;
   space: string[]; air: string[]; land: string[]; water: string[]; commandStruct: string;
 }
-export interface RawStruct { id: string; index: string; type: string; creator: string; owner: string; locationType: string; locationId: string; operatingAmbit: string; slot: string }
+export interface RawStruct { id: string; index: string; type: string; creator: string; owner: string; locationType: string; locationId: string; operatingAmbit: string; slot: string;
+  /** While it is being built (v0.24.0): what its proof is bound to. */
+  buildOpening?: Opening | null }
 export interface StructAttributes {
   health?: string; status?: string; blockStartBuild?: string; protectedStructIndex?: string;
-  isMaterialized?: boolean; isBuilt?: boolean; isOnline?: boolean; isHidden?: boolean; isDestroyed?: boolean; isLocked?: boolean;
+  isMaterialized?: boolean; isBuilt?: boolean; isOnline?: boolean; isHidden?: boolean; isDestroyed?: boolean; isLocked?: boolean; isShippedIn?: boolean; isShippedOut?: boolean;
 }
 export interface RawGuild {
   id: string; index: string; endpoint: string; creator: string; owner: string; joinInfusionMinimum: string; primaryReactorId: string;
@@ -91,6 +97,14 @@ export interface PlayerFull { Player: RawPlayer; gridAttributes?: Grid; playerIn
 export interface PlanetFull { Planet: RawPlanet; gridAttributes?: Grid; planetAttributes?: PlanetAttributes }
 export interface StructFull { Struct: RawStruct; structAttributes?: StructAttributes; gridAttributes?: Grid; structDefenders?: string[] }
 
+/* Daily work (v0.24.0): each extractor and refinery proves one step a day, after being woken for it. */
+export interface RawProductionWindow { chainId: string; height: string; day: string; deadline: string; work: string; limit: string }
+export interface RawProductionView {
+  structId: string; planetId: string; required: number; progress: number; solvedToday: boolean; online: boolean; nextStep: number;
+  activationBlocker: string; submissionBlocker: string; job?: { startHeight: string; challenge: string; step: number } | null;
+}
+export interface RawProduction { window: RawProductionWindow; mine: RawProductionView; refine: RawProductionView }
+
 /* ── Queries ────────────────────────────────────────────────────────────── */
 
 export const lcd = {
@@ -103,6 +117,8 @@ export const lcd = {
   planetsByPlayer: (id: string) => get<{ Planet: RawPlanet[] }>(`/structs/planet_by_player/${encodeURIComponent(id)}`).then((r) => r.Planet || []),
   /** Any entity with its grid attributes: reactor, substation, allocation, provider… */
   entity: <T>(kind: string, id: string) => get<T>(`/structs/${encodeURIComponent(kind)}/${encodeURIComponent(id)}`),
+  /** A player's extraction and refinement: today's step, what blocks it, and when the day turns. */
+  production: (playerId: string) => get<RawProduction>(`/structs/production/player/${encodeURIComponent(playerId)}`),
   latestHeight: () => get<{ block: { header: { height: string; time: string } } }>(`/cosmos/base/tendermint/v1beta1/blocks/latest`)
     .then((r) => ({ height: Number(r.block.header.height), time: r.block.header.time })),
   /** The vault a player's (or guild's) assets live in since v0.22.0. It says where, not how much. */
@@ -157,8 +173,9 @@ export const num = (v: string | number | undefined | null) => (v == null || v ==
 export const big = (v: string | undefined | null) => { try { return BigInt(String(v || '0').split('.')[0]); } catch { return 0n; } };
 
 /** Struct status bit flags (types/keys.go). */
-export const STATUS_FLAGS = { materialized: 1, built: 2, online: 4, stored: 8, hidden: 16, destroyed: 32, locked: 64 } as const;
+export const STATUS_FLAGS = { materialized: 1, built: 2, online: 4, stored: 8, hidden: 16, destroyed: 32, locked: 64, shippedIn: 128, shippedOut: 256 } as const;
 export function statusText(mask: number): string {
+  if (mask & 256) return 'Sold';
   if (mask & 32) return 'Destroyed';
   if (!(mask & 2)) return mask & 1 ? 'Building' : 'Planned';
   if (mask & 16) return 'Hidden';
@@ -172,7 +189,7 @@ const GRID_FIELDS: Record<number, keyof Grid> = { 0: 'ore', 1: 'fuel', 2: 'capac
 /* Every attribute store, by the index its records' ids begin with (types/keys.go; the order the
  * entity JSON lists them, checked live by structs-universe's perception). */
 export const GRID_ATTRS = ['ore', 'fuel', 'capacity', 'load', 'structsLoad', 'power', 'connectionCapacity', 'connectionCount',
-  'allocationPointerStart', 'allocationPointerEnd', 'proxyNonce', 'lastAction', 'nonce', 'ready', 'checkpointBlock'] as const;
+  'allocationPointerStart', 'allocationPointerEnd', 'proxyNonce', 'lastAction', 'nonce', 'ready', 'checkpointBlock', 'connectionCapacityMaximum'] as const;
 export const STRUCT_ATTRS = ['health', 'status', 'blockStartBuild', 'blockStartOreMine', 'blockStartOreRefine', 'protectedStructIndex', 'typeCount'] as const;
 export const PLANET_ATTRS = ['planetaryShield', 'repairNetworkQuantity', 'defensiveCannonQuantity', 'coordinatedGlobalShieldNetworkQuantity',
   'lowOrbitBallisticsInterceptorNetworkQuantity', 'advancedLowOrbitBallisticsInterceptorNetworkQuantity',

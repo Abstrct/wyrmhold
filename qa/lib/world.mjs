@@ -79,6 +79,14 @@ export function addWarden(w, { name = '', guildId, beasts = [], hallows = [], or
   return { pid, planetId, fleetId, address: addr, ...made };
 }
 
+/** Take a warden, their isle, warband and beasts out of the sky again. */
+export function removeWarden(w, pid) {
+  const p = w.players.get(pid)?.Player; if (!p) return;
+  for (const [id, s] of w.structs) if (s.Struct.owner === pid) w.structs.delete(id);
+  w.planets.delete(p.planetId); w.fleets.delete(p.fleetId); w.players.delete(pid);
+  w.gridRecords = w.gridRecords.filter((g) => !g.attributeId.endsWith(`-${pid}`));
+}
+
 export function addStruct(w, { typeId, owner, locationType, locationId, ambit, slot, status = ST.awake, health, protectedStructIndex = 0, ore = 0, defenders = [] }) {
   const id = w.id('struct'), t = typeOf(typeId);
   const s = { Struct: { id, index: id.split('-')[1], type: String(typeId), creator: 'structs1' + owner, owner, locationType, locationId, operatingAmbit: ambit, slot: String(slot) },

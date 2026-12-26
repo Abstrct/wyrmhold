@@ -19,7 +19,7 @@ export default async function (t, ctx) {
     const head = await page.eval(`document.querySelector('.roster-panel .row.between').textContent`);
     expect.includes(head, `${alive.length} bound`, 'the count in the heading');
     expect.includes(head, 'Bound to you', 'it is yours');
-    for (const r of rows) { expect.ok(/Starfall|Skies|Wilds|Deeps|Hallow/.test(r.sub), `row ${r.name} names its realm: ${r.sub}`); expect.ok(/Awake|Slumbering|Veiled|On guard|Being summoned|Riding abroad/.test(r.sub), `row ${r.name} names its state: ${r.sub}`); expect.ok(/vigor \d+ of \d+/.test(r.hearts), 'hearts are read aloud'); }
+    for (const r of rows) { expect.ok(/Starfall|Skies|Wilds|Deeps|Hallow/.test(r.sub), `row ${r.name} names its realm: ${r.sub}`); expect.ok(/Awake|Slumbering|Veiled|On guard|Being summoned|Riding abroad|Delving|Brewing|Waits to be woken|Done for today|Nothing to (dig|brew)/.test(r.sub), `row ${r.name} names its state: ${r.sub}`); expect.ok(/vigor \d+ of \d+/.test(r.hearts), 'hearts are read aloud'); }
     const states = rows.map((r) => r.sub.split(' · ')[1]);
     for (const want of ['Being summoned', 'Slumbering', 'Veiled', 'On guard']) expect.ok(states.includes(want), `some row shows "${want}"`, states);
   });
@@ -268,11 +268,11 @@ export default async function (t, ctx) {
     w.anyAddressPlayer = nw.pid;
     try {
       // everything walked but the strike
-      const flags = { wyrm: true, grimoire: true, tithe: true, atlas: true, ride: true };
+      const flags = { wyrm: true, delve: true, grimoire: true, tithe: true, atlas: true, ride: true };
       const storage = { 'wyrmhold.prologue': 'seen', 'wyrmhold.tour.hold': 'seen', 'wyrmhold.music': 'off', 'wyrmhold.path.hidden': '0', ['wyrmhold.path.' + nw.pid]: JSON.stringify(flags) };
       await openGame(page, ctx.app.url, '#/hold', { storage, sworn: true, playerId: nw.pid, viewport: { width: 1280, height: 800 } });
       await awake(page);
-      await page.waitFor(`/11 of 12|11\\/12/i.test(document.querySelector('.path') ? document.querySelector('.path').innerText : '')`, { what: 'Ysolde at the last step', timeout: 30000 });
+      await page.waitFor(`/12 of 13|12\\/13/i.test(document.querySelector('.path') ? document.querySelector('.path').innerText : '')`, { what: 'Ysolde at the last step', timeout: 30000 });
       // the Wyrm falls; in the same breath the blow that walks the last step lands
       wyrm.structAttributes.status = String(ST.fallen); wyrm.structAttributes.isDestroyed = true; wyrm.structAttributes.health = '0';
       ctx.ledger.emitTx([{ type: 'EventStruct', key: 'structure', data: { id: wyrm.Struct.id, owner: nw.pid, locationId: nw.fleetId } }]);

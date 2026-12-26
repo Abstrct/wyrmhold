@@ -109,8 +109,8 @@ export function wardOf(p: PlayerState | null) { return num(p?.planet?.planetAttr
 
 /** Each meter, said plainly: what it is, and how to get more. */
 export const GLOSS: Record<string, [string, string, string]> = {
-  alpha: ['Alpha', 'Your treasure. It pays for summoning and tithes, and once brewed no raider can take it.', 'More: dig wildroot with a Root Delver, then brew it in a Dawn Cauldron.'],
-  root: ['Wildroot', 'Raw treasure dug from your isle. Until it is brewed into alpha, raiders can steal it.', 'More: a Root Delver digs it up. Brew it quickly in a Dawn Cauldron.'],
+  alpha: ['Alpha', 'Your treasure. It pays for summoning and tithes, and once brewed no raider can take it.', 'More: wake a Root Delver each day to dig wildroot, then a Dawn Cauldron to brew it.'],
+  root: ['Wildroot', 'Raw treasure dug from your isle. Until it is brewed into alpha, raiders can steal it.', 'More: a Root Delver lifts a sheaf in three days, woken each day. A Dawn Cauldron brews it in six.'],
   mana: ['Mana', 'Your leylines pour mana; your awake beasts drink it. The number is what is spare, and every summoning needs that much spare. If they drink more than you pour, every beast falters.', 'More: tithe alpha to a wellspring in the Leyweave, or let a beast slumber.'],
   breath: ['Breath', 'Your readiness to act. Summoning, striking, riding out and guarding each need some, and doing one spends it all.', 'It refills on its own, one every bell (about six seconds).'],
   ward: ['Ward', 'How hard your hold is to raid: the higher it is, the longer a raider must chant to break in.', 'More: raise a Ward Lantern, Veil Moon, Thunder Spire or Barrow Vault.'],
