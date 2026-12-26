@@ -75,8 +75,8 @@ export default async function (t, ctx) {
     await settle('qa-brew-1', 'MsgStructOreRefineryComplete', 'Brewing chant · Dawn Cauldron · chant of 7');
     await sleep(300);
     const h = await page.eval(`[...document.querySelectorAll('#heralds .herald')].map((x) => x.textContent)`);
-    expect.eq(h.filter((x) => /A sheaf of wildroot was delved/.test(x)).length, 1, 'a delve is told once', h);
-    expect.ok(!h.some((x) => /sheaf of wildroot was delved/.test(x) && /×\d/.test(x)), 'and not again with a count', h);
+    expect.eq(h.filter((x) => /A sheaf of wildroot came up/.test(x)).length, 1, 'a delve is told once', h);
+    expect.ok(!h.some((x) => /sheaf of wildroot came up/.test(x) && /×\d/.test(x)), 'and not again with a count', h);
     expect.eq(h.filter((x) => /brewed into alpha/.test(x)).length, 1, 'a brew is told once', h);
     expect.ok(!h.some((x) => /chant is heard/.test(x)), 'the old repeating “the chant is heard” is gone', h);
     // a beast that wakes: the banner for the eye, and a polite word in a region that was there before it

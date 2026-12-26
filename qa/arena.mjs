@@ -10,7 +10,7 @@
  * In the page, swear as the arena's warden from the console (any soulstone maps to them):
  *   const { wallet } = await import('/src/wallet/wallet.ts'); await wallet.createInstant(); await wallet.resolvePlayers();
  * The rules follow the ledger's attack_context.go; randomness is Math.random, not the block hash. */
-import { Ledger } from './lib/ledger.mjs';
+import { Ledger, asEvent } from './lib/ledger.mjs';
 import { startApp } from './lib/app.mjs';
 import { newWorld, addGuild, addWarden, typeOf, ST } from './lib/world.mjs';
 
@@ -29,7 +29,7 @@ export function arenaSky(endpointBase = '') {
   const me = addWarden(w, { name: 'Aldric', guildId: hearth.id, ore: 1, planetOre: 4, shield: 50, lastAction: 990,
     beasts: [[1], [3], [5], [9], [11]], hallows: [[14], [15], [16]] });
   // the foe: their Wyrm guarded by a Comet Sprite, a veiled owl, wildroot left unbrewed, a Thunder Spire
-  const foe = addWarden(w, { name: 'Grimwald', guildId: mire.id, ore: 6, planetOre: 3, shield: 24, lastAction: 960,
+  const foe = addWarden(w, { name: 'Grimwald', guildId: mire.id, ore: 6, planetOre: 3, shield: 25, lastAction: 960,
     beasts: [[1], [3], [5], [9], [6, ST.veiled]], hallows: [[14], [15], [16], [19]] });
   const wyrm = foe.beasts[0], sprite = foe.beasts[1];
   sprite.structAttributes.protectedStructIndex = wyrm.Struct.index; wyrm.structDefenders = [sprite.Struct.id];
@@ -100,6 +100,9 @@ export function makeRules(sky, ledger) {
     touched.add(s.Struct.id);
     // a fallen guard guards no more
     for (const o of w.structs.values()) if (o.structDefenders?.includes(s.Struct.id)) o.structDefenders = o.structDefenders.filter((x) => x !== s.Struct.id);
+    // a defender's fallen Wyrm opens its isle: the raid's clock and its work begin on this bell
+    const home = T(s)?.id === 1 && w.planets.get(P(s.Struct.owner).Player.planetId);
+    if (home && home.Planet.locationListStart && s.Struct.locationId === P(s.Struct.owner).Player.fleetId && vulnerable(home)) raidEvents.push(...ledger.work.openRaid(home));
     // a raider's fallen Wyrm breaks its raid: the warband limps home
     if (T(s)?.triggerRaidDefeatByDestruction && s.Struct.locationType === 'fleet') {
       const f = w.fleets.get(s.Struct.locationId);
@@ -208,7 +211,7 @@ export function makeRules(sky, ledger) {
   function play(msg) {
     if (msg.type === 'MsgStructAttack') return attack(msg.str(2)[0], msg.str(3), msg.str(4)[0] || 'primaryWeapon');
     if (msg.type === 'MsgFleetMove') {
-      const f = w.fleets.get(msg.str(2)[0]), dest = msg.str(3)[0];
+      const f = w.fleets.get(msg.str(2)[0]), dest = msg.str(3)[0]; raidEvents = [];
       if (!f) return { error: 'fleet not found' };
       const pl = w.planets.get(f.locationId);
       // a warband rides on its Elder Wyrm (PlanetMoveReadinessCheck)
@@ -220,9 +223,9 @@ export function makeRules(sky, ledger) {
         const to = w.planets.get(dest); if (!to) return { error: `planet (${dest}) not found` };
         if (f.status === 'away') rideHome(f, pl);
         f.status = 'away'; f.locationId = dest;
-        if (!to.Planet.locationListStart) { to.Planet.locationListStart = f.id; to.Planet.locationListCount = '1'; to.planetAttributes.blockStartRaid = String(w.height); to.planetAttributes.blockRaiderArrived = String(w.height); }
+        if (!to.Planet.locationListStart) { to.Planet.locationListStart = f.id; to.Planet.locationListCount = '1'; if (vulnerable(to)) raidEvents.push(...ledger.work.openRaid(to)); to.planetAttributes.blockRaiderArrived = String(w.height); }
       }
-      return { events: [{ type: 'EventFleet', key: 'fleet', data: { id: f.id, owner: f.owner, locationId: f.locationId, status: f.status } }], touched: new Set([f.id, f.owner]) };
+      return { events: [{ type: 'EventFleet', key: 'fleet', data: { id: f.id, owner: f.owner, locationId: f.locationId, status: f.status } }, ...raidEvents], touched: new Set([f.id, f.owner]) };
     }
     if (msg.type === 'MsgStructMove') {
       const s = S(msg.str(2)[0]); if (!s) return { error: 'struct not found' };
@@ -313,7 +316,7 @@ export async function startArena({ port = 5194, blockMs = 1000, calm = false, lo
     }
     const t = ledger.txs.get(hash);
     if (error) { t.code = 1400; t.log = `failed to execute message; message index: 0: ${error}`; say(`refused ${msgs.map((m) => m.type).join(',')}: ${error}`); return; }
-    t.events = all.map((e) => ({ type: 'structs.structs.' + e.type, attributes: [{ key: e.key, value: JSON.stringify(e.data) }, { key: 'msg_index', value: '0' }] }));
+    t.events = all.map(asEvent);
     say(`${msgs.map((m) => m.type).join(', ')}${all.some((e) => e.type === 'EventAttack') ? ' → ' + all.filter((e) => e.type === 'EventAttack').map((e) => e.data.eventAttackShotDetail.map((s) => s.evaded ? 'dodged' : s.blocked ? `blocked, ${s.damage}` : `${s.damage} dmg${s.targetDestroyed ? ', felled' : ''}`).join('; ')).join(' | ') : ''}`);
     // the node tells the live feed a bell later, when the rite lands
     setTimeout(() => ledger.emitTx(all, { hash }), blockMs);

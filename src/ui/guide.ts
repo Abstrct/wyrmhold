@@ -13,7 +13,7 @@ import { enlisting } from '../game/enlist';
 import { proclaim } from './omens';
 import { live } from '../chain/live';
 import { omenSight, playerName, skyFull } from '../realm';
-import { LONG_ASLEEP, alive, blowsWord, exposure, guardsOf, inRealm, kinds, raidOdds, wardKeeper, type RaidOdds } from '../game/war';
+import { longAsleep, alive, blowsWord, exposure, guardsOf, inRealm, kinds, raidOdds, wardKeeper, type RaidOdds } from '../game/war';
 
 interface Step {
   id: string;
@@ -58,6 +58,9 @@ export function pathHas(id: string) { loadFlags(); return !!flags[id]; }
 
 const owns = (p: PlayerState | null, type: number, built = false) => !!p && [...p.structs.values()].some((s) => s.typeId === type && !s.destroyed && (!built || s.built));
 
+/** Their Delver has been woken for its daily work at least once. */
+const delved = (p: PlayerState | null) => !!p && (p.ore > 0 || !!p.daily && (!!p.daily.mine.job || p.daily.mine.doneToday || p.daily.mine.kept > 0));
+
 const STEPS: Step[] = [
   { id: 'stone', title: 'Bind your soulstone', route: '/', glow: 'begin', aim: 'Swear the oath',
     say: 'Hoo. A new light on the old wind. First you need a soulstone: your name in the sky, sealed to this browser.',
@@ -82,11 +85,15 @@ const STEPS: Step[] = [
   { id: 'chant', title: 'Let the chant ripen', route: '/hold', glow: 'chants', aim: 'Incantations',
     say: 'Every summoning must be sung. Your Hold sings it for you with this computer’s spare strength, and it gets easier every moment.',
     do: 'Wait for the Incantations bar to fill; it says roughly how long. Explore meanwhile, but keep Wyrmhodl open: the singing happens here.',
-    done: 'Heard! The Delver wakes and will dig on its own now.', test: (p) => owns(p, 14, true), slow: true },
+    done: 'Heard! The Delver is yours. It sleeps until you wake it.', test: (p) => owns(p, 14, true), slow: true },
+  { id: 'delve', title: 'Wake your Root Delver', route: '/hold', glow: 'delve', aim: 'Wake it',
+    say: 'A Delver works one step a day, and only when you wake it. Three days running lift a sheaf of wildroot. Miss a day, and it begins again.',
+    do: 'Press “Wake it” in the notice at the top of your Hold, or choose the Delver and press Awaken.',
+    done: 'Good. Its chant is sung here in a few minutes, then it rests. Come back and wake it tomorrow.', test: (p) => !!flags.delve || delved(p) },
   { id: 'cauldron', title: 'Raise a Dawn Cauldron', route: '/hold', glow: 'summon', aim: 'Summon',
-    say: 'Raiders can carry off wildroot. A Dawn Cauldron brews it into alpha, and brewed alpha can never be taken.',
+    say: 'Raiders can carry off wildroot. A Dawn Cauldron brews it into alpha, a step a day for six days, and brewed alpha can never be taken.',
     do: 'Press Summon, then choose the Dawn Cauldron.',
-    done: 'Good. From now on, what you delve becomes alpha in time, and alpha no raider can take.', test: (p) => owns(p, 15) },
+    done: 'Good. When a sheaf is up, wake the Cauldron each day, and in time you hold alpha no raider can take.', test: (p) => owns(p, 15) },
   { id: 'alpha', title: 'Understand alpha', route: '/grimoire', glow: 'tale', aim: 'the old tale',
     say: 'Alpha is the first light, fallen when the sky broke. It feeds your springs, calls your beasts, and the covens honour it as coin.',
     do: 'Open the Grimoire and read the old tale.',
@@ -151,7 +158,7 @@ function someoneAsleep(p: PlayerState): boolean | null {
     sightAt = Date.now();
     void omenSight().then((m) => {
       const was = anyAsleep, at = live.height;
-      anyAsleep = !!at && [...m].some(([pid, s]) => pid !== p.playerId && s.lastAction > 0 && at - s.lastAction > LONG_ASLEEP);
+      anyAsleep = !!at && [...m].some(([pid, s]) => pid !== p.playerId && s.lastAction > 0 && at - s.lastAction > longAsleep());
       if (was !== anyAsleep) { lastSig = ''; paintSoon(); }
     }).catch(() => { /* unknown: she says nothing of it */ });
   }
@@ -186,7 +193,7 @@ function counsel(step: Step, p: PlayerState | null): Partial<Step> | null {
     // in their sky: the danger first, then what the raid still needs
     const theirs = f.fleet?.status !== 'away' ? [...f.structs.values()].filter((s) => alive(s) && s.type?.category === 'fleet') : [];
     const ex = exposure(w, theirs, p);
-    const asleep = !!f.lastAction && live.height - f.lastAction > LONG_ASLEEP;
+    const asleep = !!f.lastAction && live.height - f.lastAction > longAsleep();
     if (ex.falls && !asleep) return { title: 'Ride home', say: `Their ${kinds(ex.by.map((b) => b.s))} can reach your Elder Wyrm here, and one blow from each would fell it. Ride home: a raid can wait, and a Wyrm cannot.`, do: 'Press Ride home in the Skirmish.', route: onSk ? at : sk, glow: 'home', alt: undefined, aim: 'Ride home' };
     if (!wardKeeper(f)) return { title: 'Hold their sky', say: `${playerName(f)}’s Elder Wyrm stands guard no more: their ward is open. Hold their sky while your plunder chant sings.`, do: 'Watch the plunder chant in the Skirmish’s war bar, then ride home once it lands.', route: onSk ? at : sk, glow: undefined, alt: undefined, aim: undefined };
     return step.id === 'strike' ? { route: onSk ? at : sk } : null;
@@ -533,6 +540,7 @@ export function mountGuide() {
     const urls = j.msgs.map((m) => m.typeUrl).join();
     if (/ReactorInfuse|GeneratorInfuse/.test(urls)) markPath('tithe');
     if (/FleetMove/.test(urls)) markPath('ride');
+    if (/StructActivate$|StructActivate,/.test(urls) && j.msgs.some((m) => empire.players.get(j.playerId || '')?.structs.get(String((m.value as { structId?: unknown }).structId))?.typeId === 14)) markPath('delve');
     if (/StructAttack/.test(urls)) markPath('strike');
     // a plunder that lands with no blow struck (their ward was already open) is a raid struck all the same
     if (/PlanetRaidComplete/.test(urls)) markPath('strike');

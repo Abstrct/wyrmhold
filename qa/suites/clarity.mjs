@@ -79,28 +79,26 @@ export default async function (t, ctx) {
     await page.key('Escape'); await sleep(300);
     expect.ok(!(await page.eval(`!!document.querySelector('.gloss')`)), 'Escape closes the gloss');
   });
-  /* Six of seven persona playtesters (2026-10-13) read "Sung by this browser while Wyrmhodl is open" under a
-   * "~26 h" delve as "nothing happens while my phone is in my pocket", and learned it after the oath. In truth a
-   * chant's bar falls with the bells whether or not Wyrmhodl is open; a delve is ripe in about half a day. */
+  /* Six of seven persona playtesters (2026-10-13) read "Sung by this browser while Wyrmhodl is open" as "nothing
+   * happens while my phone is in my pocket", and learned how long things take only after the oath. A summoning's
+   * bar falls with the bells whether or not Wyrmhodl is open. Since ledger v0.24.0 a day's delving or brewing does
+   * need the page, for a few minutes, and must land before the day turns: both truths are told. */
   await t.test('How to play says how long things take, that chants ripen while Wyrmhodl is closed, and that unbrewed wildroot can be stolen', 'S2', async () => {
     await go(page, '#/hold'); await sleep(400);
     await page.clickSel('.help-btn');
     await page.waitFor(`document.querySelector('.veil [role=dialog]')`, { what: 'the help dialog' });
     try {
       const text = await page.eval(`document.querySelector('.veil [role=dialog]').innerText.replace(/\\s+/g, ' ')`);
-      expect.ok(/minutes to hours/.test(text) && /hours to delve and brew/.test(text), 'the four moves say how long things take', text.slice(0, 600));
-      expect.ok(/ripen even while Wyrmhodl is closed/.test(text) && /come back to finish them/.test(text), 'chants ripen while closed, and the warden comes back to finish them', text.slice(0, 900));
+      expect.ok(/minutes to an hour or so/.test(text) && /a few minutes every day/.test(text) && /Miss a day and the run starts over/.test(text), 'the four moves say how long things take, and what each day asks', text.slice(0, 600));
+      expect.ok(/ripens even while Wyrmhodl is closed/.test(text) && /keep Wyrmhodl open until their chant lands/.test(text), 'a summoning ripens while closed; a day’s work needs the page', text.slice(0, 900));
       expect.ok(/raiders can steal it/.test(text), 'unbrewed wildroot can be stolen in the meantime');
       expect.ok(/spare strength/.test(text) && /warm a phone/.test(text), 'what an open Wyrmhodl costs this device is said plainly');
-      expect.ok(!/thread and lantern|only while|while Wyrmhodl is open\./i.test(text), 'nothing says chants stop when Wyrmhodl is closed', text.match(/thread and lantern|only while|while Wyrmhodl is open\./i));
     } finally { await page.eval(`document.querySelectorAll('.veil').forEach((v) => v.remove())`); }
   });
   await t.test('the Incantations panel tells the truth about time: chants ripen while Wyrmhodl is closed, each says when, and a drawn circle is not the chant', 'S2', async (c) => {
     const { addWarden } = ctx.worldLib, w = ctx.sky.w;
     // a warden of their own: a long summoning (the Barrow Vault), a delve and a brew, all just begun
     const nw = addWarden(w, { name: 'Chanter', guildId: ctx.sky.guilds.hearth.id, beasts: [[1]], hallows: [[14], [15], [18, ST.building]], ore: 2, planetOre: 5 });
-    const pa = w.planets.get(nw.planetId).planetAttributes;
-    pa.blockStartOreMine = String(w.height - 3); pa.blockStartOreRefine = String(w.height - 3);
     const p2 = await ctx.newPage();
     w.anyAddressPlayer = nw.pid;
     try {
@@ -111,18 +109,16 @@ export default async function (t, ctx) {
       await sleep(1500);
       const r = await p2.eval(`(() => { const s = ${PANEL}; return { text: s.innerText.replace(/\\s+/g, ' '), rows: [...s.querySelectorAll('.chant')].map((li) => li.innerText.replace(/\\s+/g, ' ')), bars: [...s.querySelectorAll('.chant [role=progressbar]')].map((b) => Number(b.getAttribute('aria-valuenow'))), live: s.querySelectorAll('[aria-live], [role=status]').length, chips: [...s.querySelectorAll('.chips button')].map((b) => ({ text: b.textContent.trim(), pressed: b.getAttribute('aria-pressed') })) }; })()`);
       await p2.screenshot(c.evidencePath('incantations.png'));
-      expect.ok(/ripen even while Wyrmhodl is closed/.test(r.text) && /come back to finish them in moments/.test(r.text), 'the panel says chants ripen while Wyrmhodl is closed', r.text);
-      expect.ok(!/while Wyrmhodl is open\.|Sung by this|done within|sooner with luck|browser/i.test(r.text), 'nothing says chants stop when Wyrmhodl is closed, or gives only an upper bound', r.text);
+      expect.ok(/ripen even while Wyrmhodl is closed/.test(r.text) && /come back to finish them in moments/.test(r.text) && /Delving and brewing are sung only here/.test(r.text), 'the panel says which chants ripen while Wyrmhodl is closed, and which need it open', r.text);
+      expect.ok(!/Sung by this|done within|sooner with luck|browser/i.test(r.text), 'nothing gives only an upper bound', r.text);
       const row = (re) => r.rows.find((x) => re.test(x)) || '';
       const summon = row(/Summoning chant · Barrow Vault/), delve = row(/Delving chant · Root Delver/), brew = row(/Brewing chant · Dawn Cauldron/);
       expect.ok(/Circle drawn · ripe /.test(summon), 'the summoning says its circle is drawn and its chant ripens', r.rows);
-      expect.ok(/Next sheaf · ripe /.test(delve) && /Next alpha · ripe /.test(brew), 'the delve and the brew say what they ripen into', r.rows);
+      const TURN = /before the day turns at \d+(:\d\d)? [AP]M/;
+      expect.ok(/Day 1 of 3 · about /.test(delve) && TURN.test(delve) && /Day 1 of 6 · about /.test(brew) && TURN.test(brew), 'the delve and the brew say which day this is, how long it takes, and by when', r.rows);
       // when, as a person says it: "ripe in ~40 min", "ripe tonight (~9 h)"
       const WHEN = /ripe (in ~\d+ (min|h)|(this \w+|tonight|late tonight|before dawn|tomorrow \w+|\w+day \w+) \(~\d+ (min|h|days)\))/;
-      for (const x of [summon, delve, brew]) expect.ok(WHEN.test(x) && !/bell/.test(x), 'each chant says when it will be ripe, in time a person can feel: ' + x);
-      const hours = (x) => Number((x.match(/~(\d+) h\b/) || [])[1]);
-      expect.ok(hours(delve) >= 5 && hours(delve) <= 15, 'a delve is ripe in about half a day, not the old “~26 h” bound', delve);
-      expect.ok(hours(brew) >= 10 && hours(brew) <= 26, 'a brew is ripe in most of a day, not the old “~2 days” bound', brew);
+      for (const x of [summon]) expect.ok(WHEN.test(x) && !/bell/.test(x), 'each chant says when it will be ripe, in time a person can feel: ' + x);
       expect.ok(r.bars.length >= 3 && r.bars.every((n) => n >= 0 && n <= 100), 'each chant is a progress bar a screen reader can read', r.bars);
       expect.eq(r.live, 0, 'the panel announces nothing by itself (no live region inside it)');
       // chanting gently: one press, remembered, and the other press undoes it

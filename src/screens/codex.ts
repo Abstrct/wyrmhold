@@ -57,7 +57,7 @@ export function codex(ctx: Ctx): Screen {
         h('li', null, 'Your soulstone never leaves this browser. Wyrmhodl asks it to set its seal on a rite; it never sends it anywhere.'),
         h('li', null, 'No rite is spoken until you speak it, and the Hold watches the sky after every rite before it tells you what happened.'),
         h('li', null, 'Before every summoning, your spare mana is weighed. If the leylines cannot bear it, the circle is not offered.'),
-        h('li', null, 'Chants ripen with time, even while Wyrmhodl is closed, and are spoken the moment you return to them. While it is open, Wyrmhodl chants on this device with its spare strength, so a lucky chant lands sooner; that work can warm a phone and drain it faster. “Chant gently” under Incantations uses less of it.')))));
+        h('li', null, 'Summoning and plunder chants ripen with time, even while Wyrmhodl is closed, and are spoken the moment you return to them. Delving and brewing are sung only while it is open, and must land before the day turns. While it is open, Wyrmhodl chants on this device with its spare strength, so a lucky chant lands sooner; that work can warm a phone and drain it faster. “Chant gently” under Incantations uses less of it.')))));
   markPath('grimoire');
   return { el, title: 'Grimoire', leave: () => { wyrm?.dispose(); bar.dispose(); } };
 }

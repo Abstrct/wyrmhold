@@ -113,7 +113,7 @@ for (let run = 0; run < RUNS; run++) {
     if (!r.won && !r.myWyrmLost) r.diag = await page.eval(`(async () => {
       const { pow } = await import('/src/pow/pow.ts'); const { txq } = await import('/src/wallet/queue.ts'); const { empire } = await import('/src/game/empire.ts');
       const p = empire.commander;
-      return { tasks: [...pow.tasks.values()].map((t) => ({ kind: t.kind, status: t.status, best: t.best && t.best.zeros, need: pow.required(t), waits: t.waits, hold: t.holdUntil, err: t.error })),
+      return { tasks: [...pow.tasks.values()].map((t) => ({ kind: t.kind, status: t.status, best: t.best && t.best.bits, need: pow.required(t), waits: t.waits, hold: t.holdUntil, err: t.error })),
         jobs: txq.jobs.slice(-6).map((j) => j.status + ' · ' + j.label + ' · ' + (j.waitReason || j.error || '')),
         fleet: p && p.fleet && (p.fleet.status + ' ' + p.fleet.locationId), target: p && p.target && { raidStart: p.target.planetAttributes && p.target.planetAttributes.blockStartRaid, shield: p.target.planetAttributes && p.target.planetAttributes.planetaryShield, list: p.target.Planet.locationListStart },
         title: document.querySelector('.wb-title')?.textContent, button: document.querySelector('.btn.unleash')?.innerText };

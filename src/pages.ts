@@ -79,7 +79,7 @@ const sections: Page[] = [
     lede: 'Every warden holds one isle and one Elder Wyrm.',
     parts: [
       { paras: [
-        'Seek an isle and your Elder Wyrm hatches upon it, bound to you alone. Summon a Root Delver to lift wildroot from the isle’s marrow, and a Dawn Cauldron to brew it into alpha. Wildroot can be plundered until it is brewed; alpha never can.',
+        'Seek an isle and your Elder Wyrm hatches upon it, bound to you alone. Summon a Root Delver to lift wildroot from the isle’s marrow, and a Dawn Cauldron to brew it into alpha, and wake them once a day for their work. Wildroot can be plundered until it is brewed; alpha never can.',
         'Every summoning is sung by a chant that your Hold sings for you, right here in your browser. Raise hallows to ward your isle: a Ward Lantern, a Veil Moon, a Barrow Vault, a Thunder Spire. Every waking beast drinks mana, and your spare mana is weighed before any circle is drawn.',
       ] },
       { heading: 'What a warden keeps', terms: pick('Alpha (α)', 'Wildroot', 'Mana', 'Breath', 'Ward', 'Chant', 'Isle') },

@@ -24,7 +24,7 @@ import { pow } from '../pow/pow';
 import { typeOf, type Ambit } from '../data/catalogue';
 import { REALM_COLOR, REALM_NAME, WARD_CRAFT, beastName, bellsAsTime, retellError } from '../lore';
 import { playerName, raidersAt, realmOf, skyFull } from '../realm';
-import { LONG_ASLEEP, NO_MENDING, alive, blowsWord, exposure, forecast, guardsOf, inRealm, isWyrm, kinds, moves, pct, reach, readBlow, tellBlow, wardKeeper, wisest, wyrmOf, type Blow, type Exposure, type Forecast, type Move } from '../game/war';
+import { longAsleep, NO_MENDING, alive, blowsWord, exposure, forecast, guardsOf, inRealm, isWyrm, kinds, moves, pct, reach, readBlow, tellBlow, wardKeeper, wisest, wyrmOf, type Blow, type Exposure, type Forecast, type Move } from '../game/war';
 
 type Side = 'ours' | 'theirs';
 interface Told { blow: Blow; at: number; ours: boolean; fresh: boolean }
@@ -602,7 +602,7 @@ export function skirmish(ctx: Ctx): Screen {
     } else {
       const keeper = wardKeeper(f), tw = wyrmOf(f);
       const task = pow.active.find((x) => x.kind === 'raid' && x.playerId === p.playerId);
-      const pctDone = task ? Math.round(Math.min(100, ((task.best?.zeros ?? 0) / Math.max(1, pow.required(task))) * 100)) : null;
+      const pctDone = task ? Math.round(pow.ripeness(task) * 100) : null;
       if (keeper) {
         const g = guardsOf(keeper, f);
         lines.push({ step: 2, title: `Fell ${foeName()}’s Elder Wyrm`, line: g.length ? `Their ${g.map((x) => beastName(x.typeId)).join(' and ')} ${g.length > 1 ? 'guard' : 'guards'} it and ${g.length > 1 ? 'take' : 'takes'} the blows meant for it. While their Wyrm stands, their ward holds and the plunder waits.` : 'While it stands, their ward holds and the plunder waits.', tone: 'ember', act: ['Ride home', rideHome], wyrm: tw, guards: g, warn: lowWyrm });
@@ -788,7 +788,7 @@ export function skirmish(ctx: Ctx): Screen {
     const answer = a && fc && isWyrm(a) && inFight() ? fc.backMax : 0;
     const exW = p && f && myW && alive(myW) ? exposure(myW, foes, p, answer) : null;
     const exA = p && f && a && !isWyrm(a) && alive(a) ? exposure(a, foes, p) : null;
-    const asleep = !!f?.lastAction && live.height - f.lastAction > LONG_ASLEEP;
+    const asleep = !!f?.lastAction && live.height - f.lastAction > longAsleep();
     // their next round (and this blow's answer) could fell it: say so where the warden is looking
     const danger = !!exW && exW.falls && inFight() && !(asleep && !defending());
     const g = danger && myW ? guardFor(p!, myW) : null;
@@ -884,7 +884,7 @@ export function skirmish(ctx: Ctx): Screen {
     else if (!inFight()) { label = p.fleet?.status === 'away' ? `Ride to ${foeName()}’s isle` : 'Ride out'; sub = (wyrmOf(p)?.health ?? 9) <= 2 ? `your Elder Wyrm has only ${wyrmOf(p)!.health} ${wyrmOf(p)!.health === 1 ? 'heart' : 'hearts'}` : 'you can only strike from their sky'; disabled = false; }
     else if (job) {
       const cost = job.chargeCost || 0;
-      if (job.status === 'waiting' || job.status === 'queued') { label = 'Gathering breath…'; sub = cost && breath < cost ? `${breath} of ${cost} · ${bellsAsTime((cost - breath) * (live.blockTime / 6))} · press to call it off` : 'press to call it off'; fill = cost ? Math.min(1, breath / cost) : 0; disabled = false; }
+      if (job.status === 'waiting' || job.status === 'queued') { label = 'Gathering breath…'; sub = cost && breath < cost ? `${breath} of ${cost} · ${bellsAsTime(cost - breath)} · press to call it off` : 'press to call it off'; fill = cost ? Math.min(1, breath / cost) : 0; disabled = false; }
       else { label = 'Striking…'; sub = 'the blow is on the wind'; fill = 1; }
     } else if (fightDefault() === 'guard') {
       const g = guardFor(p, wyrmOf(p)!)!; label = 'Guard your Wyrm'; sub = `with your ${beastName(g.typeId)} · ${g.type!.defendChangeCharge} breath · it stands unguarded`; disabled = false;
@@ -892,7 +892,7 @@ export function skirmish(ctx: Ctx): Screen {
       label = 'Ride home'; sub = `your Elder Wyrm has ${wyrmOf(p)!.health} ${wyrmOf(p)!.health === 1 ? 'heart' : 'hearts'}: save it`; disabled = false;
     } else if (wardOpen() && !chose && !suggestion()) {
       const task = pow.active.find((x) => x.kind === 'raid' && x.playerId === p.playerId);
-      const pc = task ? Math.round(Math.min(100, ((task.best?.zeros ?? 0) / Math.max(1, pow.required(task))) * 100)) : null;
+      const pc = task ? Math.round(pow.ripeness(task) * 100) : null;
       label = 'Plundering…'; sub = `hold their sky${pc != null ? ` · ${pc}%` : ''} · nothing left to strike that matters`; fill = pc != null ? pc / 100 : 0;
     } else if (!a) why = 'Choose a striker from your warband.';
     else if (!t) why = 'Choose a mark in their hold.';
@@ -901,7 +901,7 @@ export function skirmish(ctx: Ctx): Screen {
     else {
       const cost = r.weapon === 'primaryWeapon' ? a.type!.primaryWeaponCharge : a.type!.secondaryWeaponCharge;
       disabled = false; fill = Math.min(1, breath / Math.max(1, cost));
-      sub = breath >= cost ? `${cost} breath · ready` : `${breath} of ${cost} breath · strikes when full (${bellsAsTime((cost - breath) * (live.blockTime / 6))})`;
+      sub = breath >= cost ? `${cost} breath · ready` : `${breath} of ${cost} breath · strikes when full (${bellsAsTime(cost - breath)})`;
       if (armed && armed.key === `${a.id}>${t.id}`) {
         const fc = forecast(a, t, r.weapon, f), sure = !!fc && fc.lost >= 0.995;
         label = 'Unleash anyway?'; sub = `This blow will ${sure ? '' : 'likely '}fell your Elder Wyrm · press again to strike`;

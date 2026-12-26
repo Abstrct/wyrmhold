@@ -3,14 +3,14 @@
  * encode any transaction and build a form for it.
  *
  * usage: node scripts/gen-msgs.mjs [git-ref] [path-to-structs-repo]
- *   git-ref defaults to v0.22.0 (what public.testnet runs: /cosmos/base/tendermint/v1beta1/node_info).
+ *   git-ref defaults to v0.24.0 (what public.testnet runs: /cosmos/base/tendermint/v1beta1/node_info).
  * Reads the proto files out of git at that ref, so the schema matches the deployed chain. */
 import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const ref = process.argv[2] || 'v0.22.0';
+const ref = process.argv[2] || 'v0.24.0';
 const repo = process.argv[3] || join(dirname(fileURLToPath(import.meta.url)), '../../structs');
 const show = (p) => execFileSync('git', ['-C', repo, 'show', `${ref}:proto/structs/structs/${p}`], { encoding: 'utf8' });
 

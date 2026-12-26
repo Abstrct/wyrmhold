@@ -22,7 +22,7 @@ import { wallet, WalletLockedError } from './wallet';
 import { account, broadcast, ChainTxError, stripCosmosTail, chainId, DEFAULT_GAS, FEE_DENOM, GAS_MULTIPLIER, getTx, humanError, signTx, simulate, TX_LIFETIME, type TxResult } from './tx';
 import { msgName, validateMsg, type Msg } from './encode';
 import { toHex } from './keys';
-import { live } from '../chain/live';
+import { eventData, live } from '../chain/live';
 import { lcd } from '../chain/lcd';
 import { NotEnough, prepare, type Spend } from '../chain/hoard';
 import { safeEach } from '../core/util';
@@ -405,12 +405,7 @@ class TxQueue {
           }
           continue;
         }
-        const events = r.events.filter((e) => e.type.startsWith('structs.structs.')).map((e) => {
-          const a = e.attributes.find((x) => x.key !== 'msg_index');
-          let data: unknown = a?.value;
-          try { data = JSON.parse(String(a?.value)); } catch { /* raw */ }
-          return { type: e.type.slice('structs.structs.'.length), data };
-        });
+        const events = r.events.filter((e) => e.type.startsWith('structs.structs.')).map((e) => ({ type: e.type.slice('structs.structs.'.length), data: eventData(e.attributes) as unknown }));
         if (r.code === 0) {
           this.set(j, { status: 'success', height: r.height, gasUsed: r.gasUsed, events });
           safeEach(this.doneL, (f) => f(j));
@@ -492,8 +487,9 @@ const backoff = (attempt: number) => Math.min(60_000, 4000 * 2 ** Math.max(0, at
  * limits (one charge action, one proof per object, five txs per address) clear next block. */
 function isTransient(log: string, code?: number, proof = false): boolean {
   if (code != null && [2021, 2022, 2031, 2033, 2040, 2041, 2043].includes(code)) return true;
-  // A proof refused for work is usually a block early; the proof engine re-checks the clock.
-  if (/work failure/i.test(log)) return proof;
+  // A proof spoken a block early passes in the next; one refused outright never will as it stands (the
+  // chant engine keeps it and judges again).
+  if (/work failure/i.test(log)) return proof && /not_open/i.test(log);
   return /insufficient charge|charge|timed out|timeout|ECONN|fetch|network|503|502|429|mempool is full|sequence|took too long|this block/i.test(log);
 }
 

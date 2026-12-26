@@ -4,6 +4,7 @@
  * while disconnected is gone, so the connection state is always surfaced and
  * the stores re-read REST on reconnect. */
 import { safeEach } from '../core/util';
+import { bellSeconds, setBellSeconds } from '../core/bells';
 
 export const RPC_WS_URL = ((import.meta as { env?: Record<string, string | undefined> }).env?.VITE_RPC_WS_URL) || 'wss://public.testnet.structs.network:26657/websocket';
 
@@ -18,14 +19,23 @@ export interface ChainTxEvent {
 export interface LiveTx { height: number; hash: string; events: ChainTxEvent[]; signer?: string; action?: string; time: number }
 export interface LiveBlock { height: number; time: string; txCount: number; receivedAt: number }
 
+/** A typed event's payload. The node writes each of its fields as one attribute of JSON: an event with a single
+ * field reads as that field's value, one with several (EventWork: `action`, `job`) as an object of them. */
+export function eventData(attrs: { key: string; value: string }[] | undefined): any {
+  const read = (v: string) => { try { return JSON.parse(v); } catch { return v; } };
+  const own = (attrs || []).filter((a) => a.key !== 'msg_index' && a.key !== 'mode');
+  if (own.length < 2) return own.length ? read(own[0].value) : null;
+  return Object.fromEntries(own.map((a) => [a.key, read(a.value)]));
+}
+
 type Listener<T> = (v: T) => void;
 
 class LiveFeed {
   state: LinkState = 'connecting';
   height = 0;
   lastBlockAt = 0;
-  /** Running estimate of seconds per block. */
-  blockTime = 6;
+  /** The last block's own time (ms epoch): the ledger's clock, which daily deadlines are judged by. */
+  time = 0;
   private ws: WebSocket | null = null;
   private backoff = 1000;
   private started = false;
@@ -48,6 +58,9 @@ class LiveFeed {
       }
     }, 10000);
   }
+
+  /** What time it is on the ledger: its last block's, carried on by this device's clock since. */
+  now(): number { return this.time ? this.time + (Date.now() - this.lastBlockAt) : Date.now(); }
 
   onBlock(f: Listener<LiveBlock>) { this.blockL.add(f); return () => this.blockL.delete(f); }
   onTx(f: Listener<LiveTx>) { this.txL.add(f); return () => this.txL.delete(f); }
@@ -107,9 +120,11 @@ class LiveFeed {
       this.backoff = 1000;
       if (this.lastBlockAt && height === this.height + 1) {
         const dt = (now - this.lastBlockAt) / 1000;
-        if (dt > 0.05 && dt < 30) this.blockTime = this.blockTime * 0.8 + dt * 0.2;
+        // slowly: a wait told from it should not jump about
+        if (dt > 0.05 && dt < 30) setBellSeconds(bellSeconds() * 0.95 + dt * 0.05);
       }
       this.height = Math.max(this.height, height);
+      this.time = Math.max(this.time, Date.parse(header.time) || 0);
       this.lastBlockAt = now;
       const b: LiveBlock = { height, time: header.time, txCount: (data.value?.block?.data?.txs || []).length, receivedAt: now };
       safeEach(this.blockL, (f) => f(b));
@@ -127,10 +142,7 @@ class LiveFeed {
           continue;
         }
         if (!String(e.type).startsWith('structs.structs.')) continue;
-        const attr = (e.attributes || []).find((a: { key: string; value: string }) => a.key !== 'msg_index');
-        let payload: any = null;
-        if (attr) { try { payload = JSON.parse(attr.value); } catch { payload = attr.value; } }
-        events.push({ type: e.type.slice('structs.structs.'.length), data: payload });
+        events.push({ type: e.type.slice('structs.structs.'.length), data: eventData(e.attributes) });
       }
       const hashes = msg.result?.events?.['tx.hash'];
       const tx: LiveTx = { height: Number(tr.height), hash: Array.isArray(hashes) ? hashes[0] : '', events, signer, action, time: Date.now() };

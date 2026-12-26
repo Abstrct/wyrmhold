@@ -23,6 +23,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 export const SUITES = [
   ['assets', 'Art & assets', 'Every beast and hallow builds, measures, animates and compiles'],
   ['logic', 'Game logic', 'Catalogue, lore translator, realm mapping, formatting, action rules'],
+  ['work', 'Proofs & daily work', 'Summoning, delving and brewing proved to the ledger’s rules; days kept and missed; ships sold away'],
   ['smoke', 'Smoke & stability', 'Every screen boots clean, draws a sky, throws nothing'],
   ['hold', 'The Hold', 'Roster ↔ isle parity, every beast selectable, card and rites, summoning'],
   ['raids', 'Raids on your hold', 'Who struck and what was taken, by name: the Chronicle, While you were away, the Defend alert'],

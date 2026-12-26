@@ -4,10 +4,13 @@ import { h, clear, toast, keepFocus } from '../core/dom';
 import { pow, type PowTask } from '../pow/pow';
 import { txq, type TxJob } from '../wallet/queue';
 import { live } from '../chain/live';
-import { retell, retellError, bellsAsTime, agoMs } from '../lore';
+import { retell, retellError, secondsAsTime, agoMs, beastName } from '../lore';
+import { bellSeconds } from '../core/bells';
+import { OPENING_BITS, ageForBits } from '../pow/work';
+import { dayTurns, rigKind } from '../game/daily';
+import { empire } from '../game/empire';
 import { canRetry } from '../game/actions';
 import { wallet } from '../wallet/wallet';
-import { powAgeFor } from '../core/util';
 import { audio } from '../core/audio';
 import { proclaim } from './omens';
 
@@ -15,18 +18,17 @@ const KIND: Record<PowTask['kind'], [string, string]> = {
   build: ['Summoning chant', 'var(--gold)'], mine: ['Delving chant', 'var(--root)'], refine: ['Brewing chant', '#7dffb0'], raid: ['Plunder chant', 'var(--ember)'],
 };
 /** What each chant is for, so a summoning's drawn circle, or the sheaf before, never reads as this chant done. */
-const LEAD: Record<PowTask['kind'], string> = { build: 'Circle drawn', mine: 'Next sheaf', refine: 'Next alpha', raid: 'Through their ward' };
+const lead = (t: PowTask) => (t.daily ? `Day ${t.daily.step} of ${t.daily.of}` : t.kind === 'raid' ? 'Through their ward' : 'Circle drawn');
 
 function fmtRate(r: number) { return r >= 1e9 ? `${(r / 1e9).toFixed(1)} G` : r >= 1e6 ? `${(r / 1e6).toFixed(1)} M` : r >= 1e3 ? `${(r / 1e3).toFixed(0)} k` : `${Math.round(r)}`; }
 
 /* ── How long a chant takes, told plainly ─────────────────────────────
- * The ledger lowers a chant's bar with every bell (pow.required), whether or not Wyrmhodl is open. A closed
- * tab loses nothing: once the bar has fallen to what this device finds in moments, the chant is ripe, and on
- * return it is finished in moments. An open tab only adds luck (it keeps chanting, so a strong chant may land
- * early). The one thing that needs the page is the final word, so a ripe chant waits for its warden. */
-
-/** A bell on the live realm. The devnet strikes far faster, so its estimates read long there; that is expected. */
-const BELL_MS = 6000;
+ * Summoning and plunder: the ledger lowers the chant's bar with every bell (pow.required), whether or not
+ * Wyrmhodl is open. A closed tab loses nothing: once the bar has fallen to what this device finds in moments,
+ * the chant is ripe, and on return it is finished in moments. An open tab only adds luck. The one thing that
+ * needs the page is the final word, so a ripe chant waits for its warden.
+ * Delving and brewing: the same work each day, sung here in a minute or a few, and only good until the day
+ * turns. A closed tab sings nothing, so that one does need the page. */
 
 let felt = 0, feltAt = 0;
 /** Tries a second this device manages, felt over about half a minute. Before it has chanted (or while another
@@ -37,28 +39,29 @@ function strength(): number {
   return felt || pow.settings.threads * 2.5e6;
 }
 
-/** The chant strength this device finds within about a minute: a chant whose bar has fallen that far is ripe. */
-export function quickZeros(): number { return Math.max(1, Math.floor(Math.log(strength() * 60) / Math.log(16))); }
+/** The leading zero bits this device finds within about a minute: a chant whose bar has fallen that far is ripe. */
+export function quickBits(): number { return Math.max(1, Math.min(OPENING_BITS, Math.floor(Math.log2(strength() * 60)))); }
 
 /** Bells until a chant is ripe: its bar falls to the best chant already found, or to one found in moments. */
-export function bellsToRipe(t: PowTask): number { return pow.blocksUntil(t, Math.max(t.best?.zeros ?? 0, quickZeros())); }
+export function bellsToRipe(t: PowTask): number { return pow.blocksUntil(t, Math.max(t.best?.bits ?? 0, quickBits())); }
 
-/** A wait, roughly, as a person says it: "~40 min", "~9 h", "~2 days" (hours and days as bellsAsTime has them). */
-export function roughWait(bells: number): string {
-  const m = (Math.max(0, bells) * BELL_MS) / 60_000;
+/** A wait, roughly, as a person says it: "~40 min", "~9 h", "~2 days" (hours and days as secondsAsTime has them). */
+export function roughWait(bells: number): string { return roughly(Math.max(0, bells) * bellSeconds()); }
+function roughly(s: number): string {
+  const m = s / 60;
   if (m < 1.5) return '~1 min';
   if (m < 10) return `~${Math.round(m)} min`;
   if (m < 50) return `~${Math.round(m / 5) * 5} min`;
   if (m < 90) return '~1 h';
-  return '~' + bellsAsTime(bells);
+  return '~' + secondsAsTime(s);
 }
 
 /** About how long a chant of this length takes from its first bell until it is ripe ("~40 min"). */
-export function chantTime(range: number): string { return roughWait(powAgeFor(quickZeros(), range)); }
+export function chantTime(range: number): string { return roughWait(ageForBits(quickBits(), range)); }
 
 /** When a wait ends, as a person says it: "this evening", "late tonight", "tomorrow morning", "Friday night". */
 export function whenAfter(bells: number, now = new Date()): string {
-  const at = new Date(now.getTime() + Math.max(0, bells) * BELL_MS);
+  const at = new Date(now.getTime() + Math.max(0, bells) * bellSeconds() * 1000);
   const hr = at.getHours();
   const part = hr < 5 ? 'night' : hr < 12 ? 'morning' : hr < 17 ? 'afternoon' : hr < 21 ? 'evening' : 'night';
   const day = (d: Date) => Math.round(new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() / 864e5);
@@ -71,7 +74,7 @@ export function whenAfter(bells: number, now = new Date()): string {
 
 /** "ripe in ~40 min", or for a longer wait "ripe this evening (~9 h)". */
 export function ripeWhen(bells: number): string {
-  return bells * BELL_MS < 90 * 60_000 ? `ripe in ${roughWait(bells)}` : `ripe ${whenAfter(bells)} (${roughWait(bells)})`;
+  return bells * bellSeconds() < 90 * 60 ? `ripe in ${roughWait(bells)}` : `ripe ${whenAfter(bells)} (${roughWait(bells)})`;
 }
 
 /* ── Chanting gently: one thread and no lantern (the GPU), for a phone's sake ── */
@@ -102,7 +105,7 @@ export function chantsPanel() {
     h('div', { class: 'row between', style: { marginBottom: '10px' } }, h('h2', { class: 'display', style: { fontSize: '19px' } }, 'Incantations'), meta), list,
     // the truth about time (see above): a closed Wyrmhodl loses nothing, an open one only adds luck
     h('p', { class: 'faint chant-truth', style: { margin: '10px 0 0', fontSize: '12px' } },
-      'Chants ripen even while Wyrmhodl is closed: come back to finish them in moments. Left open, a lucky one may land sooner.'),
+      'Summoning and plunder chants ripen even while Wyrmhodl is closed: come back to finish them in moments. Delving and brewing are sung only here, and must land before the day turns.'),
     h('div', { class: 'chips', role: 'group', 'aria-label': 'How hard this device chants while Wyrmhodl is open', style: { marginTop: '8px' } }, gently, fully));
   mark();
   let sig = '';
@@ -117,17 +120,17 @@ export function chantsPanel() {
     if (!tasks.length) { sig = ''; return; }
     const rows = tasks.map((t) => {
       const [name, color] = KIND[t.kind];
-      const need = pow.required(t), best = t.best?.zeros ?? 0;
       const left = live.height ? bellsToRipe(t) : Infinity;
-      const ripe = t.status === 'submitting' || best >= need || left <= 0;
-      // the bar fills with time as the chant ripens: steady, whatever luck the open tab has
-      const age = Math.max(0, live.height + 1 - t.blockStart);
-      const pct = ripe ? 100 : Number.isFinite(left) ? Math.min(99, Math.floor((age / Math.max(1, age + left)) * 100)) : 0;
-      const state = t.waits ? `waits: ${t.waits}. Fell it and the plunder lands`
+      const met = t.status === 'submitting' || pow.met(t), ripe = met || (!t.daily && left <= 0);
+      // a timed bar fills with the bells, steady whatever luck the open tab has; a daily one with the
+      // chance that the tries made so far would have found it
+      const pct = ripe ? 100 : live.height ? Math.min(99, Math.floor(pow.ripeness(t, quickBits()) * 100)) : 0;
+      const state = t.waits && (t.kind === 'raid' || met) ? `waits: ${t.waits}. ${t.kind === 'raid' ? 'Fell it and the plunder lands' : `It lands once that is mended, before the day turns at ${dayTurns(t.daily!.deadline)}`}`
+        : t.daily && !met ? (wallet.state === 'locked' ? `waits for your soulstone to be unsealed, until ${dayTurns(t.daily.deadline)}` : `about ${roughly(t.daily.work / strength()).slice(1)} of chanting, before the day turns at ${dayTurns(t.daily.deadline)}`)
         : ripe ? (wallet.state === 'locked' ? 'ripe: waits for your soulstone to be unsealed' : 'ripe: finishing…')
         : Number.isFinite(left) ? ripeWhen(left) : 'listening for the bells…';
       const what = retell(t.label).replace(/^[^·]*chant · /i, '').replace(/ · chant of \d+$/, '');
-      const note = `${LEAD[t.kind]} · ${state}` + (t.error ? ` · ${retellError(t.error).replace(/\bunder_raid\b/, 'raiders overhead')}` : '');
+      const note = `${lead(t)} · ${state}` + (t.error ? ` · ${retellError(t.error).replace(/\bunder_raid\b/, 'raiders overhead')}` : '');
       return { name, color, what, pct, note };
     });
     // repaint only when what is shown changes: the engine reports many times a second
@@ -161,6 +164,19 @@ function say(text: string) {
   setTimeout(() => { n.textContent = text; }, 150);
 }
 
+/** The beast or hallow a chant was sung for, when this tab knows it. */
+function beastOf(j: TxJob) {
+  const id = String((j.msgs[0]?.value as { structId?: unknown } | undefined)?.structId ?? '');
+  return j.playerId ? empire.players.get(j.playerId)?.structs.get(id) : undefined;
+}
+/** The day of delving or brewing a rite finished, from the ledger's own word on it. */
+function dayDone(j: TxJob): { step: number; of: number; paid: boolean; deadline: number } | null {
+  const d = j.events?.find((e) => e.type === 'EventProduction')?.data as Record<string, any> | undefined;
+  const r = d?.creditedStep != null || d?.window ? d : d?.production;
+  if (!r?.window) return null;
+  return { step: Number(r.creditedStep || 0), of: Number(r.production?.required || 0), paid: !!r.payout, deadline: Number(r.window.deadline || 0) * 1000 };
+}
+
 const toldAt = new Map<string, number>();
 export function chantSung(j: TxJob) {
   const what = retell(j.label).replace(/ · chant of \d+$/, '');
@@ -169,6 +185,13 @@ export function chantSung(j: TxJob) {
   const msg = j.msgs.map((m) => m.typeUrl).join();
   if (/StructBuildComplete/.test(msg)) {
     const beast = what.replace(/^.*chant · /i, '').replace(/^The /, '') || 'beast';
+    const rig = rigKind(beastOf(j)?.type);
+    if (rig) {
+      proclaim(`The ${beast} is summoned`, `Wake it at your Hold to begin its first day of ${rig === 'mine' ? 'delving' : 'brewing'}.`, 'gold', { quiet: true });
+      say(`Your ${beast} is summoned. Wake it at your Hold to begin its work.`);
+      audio.stinger('alpha', 0.6);
+      return;
+    }
     proclaim(`The ${beast} wakes`, 'Your summoning is sung. It is bound to you now, and works on its own.', 'gold', { quiet: true });
     say(`Your ${beast} has woken. It is bound to you now.`);
     audio.stinger('alpha', 0.6);
@@ -179,7 +202,9 @@ export function chantSung(j: TxJob) {
   const brew = /OreRefineryComplete/.test(msg), key = (brew ? 'brew|' : 'delve|') + j.playerId;
   if (Date.now() - (toldAt.get(key) || 0) < 90_000) return;
   toldAt.set(key, Date.now());
-  toast(brew ? 'A sheaf of wildroot was brewed into alpha. No raider can take it now.' : 'A sheaf of wildroot was delved. Your Dawn Cauldron brews it on its own; until then, raiders can steal it.', 'player', 5000);
+  const day = dayDone(j), beast = beastOf(j), nm = beast ? beastName(beast.typeId).replace(/^The /, '') : brew ? 'Dawn Cauldron' : 'Root Delver';
+  if (day && !day.paid) { toast(`Day ${day.step} of ${day.of} is done. Wake your ${nm} again once the day turns at ${dayTurns(day.deadline)}, or its run starts over.`, 'player', 7000); return; }
+  toast(brew ? 'A sheaf of wildroot was brewed into alpha. No raider can take it now.' : 'A sheaf of wildroot came up. Wake a Dawn Cauldron to brew it; until it is alpha, raiders can steal it.', 'player', 6000);
   audio.stinger('alpha', 0.5);
 }
 

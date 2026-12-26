@@ -70,8 +70,8 @@ export default async function (t, ctx) {
       // before the oath, once: how long things take, that chants ripen while Wyrmhodl is closed, and what can be
       // stolen meanwhile (six persona playtesters learned it only after swearing, 2026-10-13)
       const beforeSwearing = await page.eval(`document.querySelector('.veil [role=dialog]').innerText.replace(/\\s+/g, ' ')`);
-      expect.ok(/minutes to hours/.test(beforeSwearing) && /hours to delve and brew/.test(beforeSwearing), 'the oath says how long things take', beforeSwearing.slice(0, 600));
-      expect.ok(/ripen even while Wyrmhodl is closed/.test(beforeSwearing) && /come back to finish them/.test(beforeSwearing) && /raiders steal it/.test(beforeSwearing), 'the oath says chants ripen while closed, and to brew before raiders steal', beforeSwearing.slice(0, 900));
+      expect.ok(/minutes to an hour or so/.test(beforeSwearing) && /once a day/.test(beforeSwearing), 'the oath says how long things take, and what each day asks', beforeSwearing.slice(0, 600));
+      expect.ok(/to summon, even while Wyrmhodl is closed/.test(beforeSwearing) && /raiders steal it/.test(beforeSwearing), 'the oath says a summoning goes on while closed, and to brew before raiders steal', beforeSwearing.slice(0, 900));
       expect.ok(/spare strength/.test(beforeSwearing) && /warm a phone/.test(beforeSwearing), 'the oath says what an open Wyrmhodl asks of this device');
       const covens = await page.eval(`[...document.querySelectorAll('.veil [role=radiogroup] [role=radio]')].map((b) => b.innerText.trim().split('\\n')[0])`);
       for (const cv of ['The First Hearth', 'The Gilded Mire', 'Lanternwatch']) expect.ok(covens.some((x) => x.includes(cv)), `coven ${cv} is listed by name`, covens);
@@ -130,8 +130,8 @@ export default async function (t, ctx) {
     for (let i = 0; i < 10 && await page.eval(`document.body.classList.contains('touring')`); i++) { await page.eval(`(() => { const b = [...document.querySelectorAll('button')].filter((x) => x.offsetParent !== null).find((x) => /next|go on|done|got it|close|begin|finish/i.test(x.textContent)); if (b) b.click(); })()`); await sleep(500); }
     await page.waitFor(`document.querySelector('.path')`, { what: 'Ysolde', timeout: 10000 });
     const path = await page.eval(`document.querySelector('.path').innerText`);
-    // the pill and the card both count the steps walked ("3/12", "3 of 12 walked")
-    expect.ok(/\d+\/12|\d+ OF 12/i.test(path), 'the path counts its steps', path);
+    // the pill and the card both count the steps walked ("3/13", "3 of 13 walked")
+    expect.ok(/\d+\/13|\d+ OF 13/i.test(path), 'the path counts its steps', path);
     expect.ok(/Next:|Meet your Elder Wyrm|Summon|Root Delver/.test(path), 'the path names the next step', path);
     } finally { w.anyAddressPlayer = ctx.sky.me.pid; }
   });

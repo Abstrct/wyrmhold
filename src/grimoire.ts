@@ -15,8 +15,8 @@ export const THINGS: [string, string][] = [
   ['Mana', 'What alpha becomes when a spring or wellspring is fed. Every waking beast drinks it; summon past your flow and the circle will not light.'],
   ['Breath', 'Your readiness to act, shared by your whole warband. One draws in with every bell; summoning, striking, riding out or guarding spends it all.'],
   ['Ward', 'How long a raider must chant to break into your hold. Lanterns, moons, vaults and spires raise it.'],
-  ['Bell', 'The sky’s heartbeat — about six seconds. Everything in the realm happens on a bell.'],
-  ['Chant', 'Summoning, delving, brewing and plundering each need one. A chant grows easier with time, even while Wyrmhodl is closed: a summoning takes minutes to hours, a sheaf of wildroot about half a day to delve and most of a day to brew. Come back and a ripe chant is finished in moments; left open, Wyrmhodl chants on with this device’s spare strength, and a lucky chant lands sooner.'],
+  ['Bell', 'The sky’s heartbeat: one strikes every second or two. Everything in the realm happens on a bell.'],
+  ['Chant', 'Summoning, delving, brewing and plundering each need one. Summoning and plunder chants grow easier with time, even while Wyrmhodl is closed: a summoning takes minutes to an hour or so, and a ripe chant is finished in moments when you return. A day’s delving or brewing is the same work every day, sung in a few minutes while Wyrmhodl is open, and it must land before the day turns.'],
   ['Isle', 'A shard of the old sky. It holds a finite marrow of wildroot; when it is spent, a warden seeks another.'],
   ['Warband', 'Your beasts that fly. They ride out together, and while they are abroad your hold has no beasts to guard it.'],
   ['Coven', 'Wardens sworn together. A coven lends its leyline to the newly sworn, and its wellspring pours mana for all who tithe.'],
@@ -26,20 +26,20 @@ export const THINGS: [string, string][] = [
 ];
 
 export const RITES: [string, string, string][] = [
-  ['Summon', '8', 'Draw a circle and call a beast or hallow. Its mana is claimed the moment the circle is drawn; the summoning chant completes it.'],
+  ['Summon', String(typeOf(2)!.buildCharge), 'Draw a circle and call a beast or hallow. Its mana is claimed the moment the circle is drawn; the summoning chant completes it.'],
   ['Awaken · Slumber', '2 · —', 'Wake a beast so it can act, or let it sleep to free its mana.'],
   ['Unleash', '3–5', 'Strike a mark within your beast’s reach.'],
   ['Guard · Stand down', '1', 'Step in front of an ally’s blows, or leave its side.'],
   ['Veil · Drop veil', '2 · —', 'Shade Owl and Drowned Wight only: unseen except by their own realm.'],
   ['Soar', '3', 'The Elder Wyrm alone changes realms.'],
-  ['Delve', 'chant', 'The Root Delver lifts wildroot from the marrow.'],
-  ['Brew', 'chant', 'The Dawn Cauldron draws alpha out of wildroot.'],
+  ['Delve', 'chant', 'Woken once a day, the Root Delver digs one step deeper and rests. Three days running lift a sheaf of wildroot from the marrow; miss one and it starts over.'],
+  ['Brew', 'chant', 'Woken once a day, the Dawn Cauldron works one step on a sheaf in your stores. Six days running draw out its alpha. No day’s work can land while raiders hang over your isle.'],
   ['Feed', '—', 'Pour alpha into your own spring for mana, for good.'],
   ['Tithe · Unbind', '—', 'Lend alpha to a wellspring for mana; unbinding draws it back over many days.'],
   ['Seek a new isle', '—', 'Once your isle’s marrow is dug out. Your warband and stores come along; the hallows on it are lost.'],
   ['Ride out · Ride home', '—', 'Your warband flies to another isle, or back.'],
   ['Plunder', 'chant', 'Hold the sky over another hold and chant through its ward to carry off its unbrewed wildroot. If your Wyrm falls, the plunder breaks.'],
-  ['Banish', '8', 'Release a beast for good and free its circle.'],
+  ['Banish', String(typeOf(2)!.buildCharge), 'Release a beast for good and free its circle.'],
 ];
 
 /** The laws of war. */

@@ -7,7 +7,7 @@
 
 The proving ground is a self-contained test rig in `qa/`. It needs nothing the repo does not already have:
 Node 22+ and a Chrome on the machine. It starts a **mock ledger** it fully controls, serves the game against
-it, drives **headless Chrome with software WebGL** over the DevTools protocol, and runs fourteen suites that
+it, drives **headless Chrome with software WebGL** over the DevTools protocol, and runs fifteen suites that
 together cover what a studio's QA department covers: art, logic, stability, every screen, player journeys,
 clarity, accessibility, devices, resilience and performance. Every run writes a report with evidence.
 
@@ -38,6 +38,7 @@ and which suite carries it.
 |---|---|---|---|
 | **Art & asset validation** | Does every model load, measure, animate and render? | 22 procedural beasts and hallows plus Ysolde, each built from code at runtime. A NaN in one vertex sank the Ghoul Archer. Every body is built in a real WebGL context, scanned for non-finite coordinates at rest and after animation, measured against a size and triangle budget, then rendered on the dais with shader output watched for warnings. | `assets` |
 | **Game logic & data integrity** | Are the rules and the data the client ships correct and consistent? | The struct catalogue (22 types), the lore names, the realm↔ambit mapping the scenes use, the reach bitmasks, the action rules (`verbsFor`, `buildBlock`, `freeCircle`), unit placement (`unitsOf`), event routing, formatting, the chant difficulty clock, and `--net` drift against the public ledger. | `logic` |
+| **Proofs & daily work** | Would the ledger take what the game proves, and does a day's work go as told? | Everything since structsd v0.24.0 that a chant is: a summoning proved once its work opens, a Delver's three days and a Cauldron's six (woken, proved, rested), a day missed, raiders overhead, the day turning with no event to say so, and a beast sold to a depot leaving without a wreck. A judge written from the chain's rules, not from the client's code (`lib/work.mjs`), takes or refuses each proof. `logic` holds the published vectors, a live summoning's challenge, and the CPU and GPU kernels against a reference hash. | `work` |
 | **Smoke & stability** | Does every screen boot, draw and leave cleanly? | Eight entry points as a stranger and seven as a sworn warden: no thrown error, no console error, the sky's first frame drawn and not black, the camera finite, deep links honoured, and a walk of every road twice leaving no stray scene, canvas, tag box or dialog. | `smoke` |
 | **Feature / functional** | Does each screen do what it says? | The Hold (roster ↔ isle parity, selection, the card, filters, rites, Summon, Guard, omens, watching, crowds, unknown types), the Bestiary (22 runes), the Skirmish (both warbands, reach vs the catalogue, the war bar, dodge odds as the ledger rolls them, guards named, riding out, Unleash and Fight on as real rites, the fray, the plunder chant waiting on their Wyrm, defending), the Atlas, the Leyweave and the Grimoire. | `hold` `bestiary` `skirmish` `atlas` |
 | **Being raided** | Does a warden learn who hit them, what they lost, and how to answer? | Five of seven playtesters (2026-10-13) lost a Wyrm, beasts or wildroot and were never told by whom. While the Hold is open, raids and blows are told in the Chronicle by name, once each, with "Raid them back"; with the page closed, a raid read back from the ledger's tx search (`CONTAINS` on the typed event, `tx.height>`) fills "While you were away" on the Hold and one line on the Gate; a Defend alert stays on every screen while raiders hang over the isle; a herald's words and its button are heard apart. The mock ledger indexes every rite it strikes and answers the node's search. | `raids` |
@@ -103,7 +104,12 @@ It keeps alpha as ledger v0.22.0 does: each warden's vault (`/structs/vault/{id}
 spends what their `playerInventory` says, any other address what `ledger.spendable` sets (none by default);
 tithes are `ledger.delegations` rows with `ledger.unbondings` beside them, and `ledger.unbacked` lowers a
 warden's usable power (`/structs/owner/{id}/reactor-diversity`). `ledger.apiMeta` is the readiness its Guild
-API stamps on each answer. `readTx(raw)` reads a sealed tx (signer, `timeoutHeight`, each message's bytes)
+API stamps on each answer.
+
+Proofs are judged as structsd v0.24.0 judges them, and refused in the tx's result as it refuses them
+(`ledger.work`, in `lib/work.mjs`; every verdict lands in `ledger.work.judged`). Daily work is set too heavy to
+land by itself, so no other suite's hold changes under it: a check that wants it to sets `ledger.work.daily.work`
+small, and turns the day with `daily.day` and `daily.deadline`. `readTx(raw)` reads a sealed tx (signer, `timeoutHeight`, each message's bytes)
 and `fieldsOf(m.value)` a message's fields, so a check can say exactly what was sealed.
 
 **The fixture sky** (`lib/world.mjs`) is deterministic. `standardSky()` makes three covens with

@@ -135,7 +135,7 @@ export function leyweave(ctx: Ctx): Screen {
     if (!unbind && max <= 0n) {
       const none = h('div', { class: 'veil', onclick: (e: Event) => { if (e.target === none) none.remove(); } }, h('section', { class: 'scroll', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Tithe' },
         h('h2', null, `Tithe to ${name(w.r.guildId)}`),
-        h('p', null, 'You hold no alpha yet. Alpha comes from wildroot: a Root Delver digs it up, and a Dawn Cauldron brews it into alpha. Come back once your Cauldron has brewed some.'),
+        h('p', null, 'You hold no alpha yet. Alpha comes from wildroot: a Root Delver digs it up, and a Dawn Cauldron brews it into alpha. Both must be woken each day; come back once your Cauldron has brewed some.'),
         h('div', { class: 'row end', style: { marginTop: '16px' } },
           h('button', { type: 'button', class: 'btn ghost', onclick: () => none.remove() }, 'Close'),
           h('a', { class: 'btn gold', href: '/hold', onclick: () => none.remove() }, 'Go to my Hold'))));
