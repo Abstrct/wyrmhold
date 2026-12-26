@@ -8,6 +8,8 @@ export default async function (t, ctx) {
   const L = ctx.ledger, w = ctx.sky.w, { addWarden, ST } = ctx.worldLib, J = L.work;
   const page = await ctx.newPage();
   const was = { ...J.daily };
+  // turning the day here puts every Delver and Cauldron in the sky to sleep: they are woken again at the end
+  const rigs = [...w.structs.values()].filter((s) => s.Struct.type === '14' || s.Struct.type === '15').map((s) => [s, { ...s.structAttributes }]);
   // light enough that a thread finds it in a blink
   J.daily.work = 2 ** 18; J.finishes = true;
   const me = addWarden(w, { name: 'Daykeeper', guildId: ctx.sky.guilds.hearth.id, beasts: [[1], [9]], hallows: [[14, ST.offline], [15, ST.offline]], ore: 0, planetOre: 5, lastAction: 100 });
@@ -148,5 +150,7 @@ export default async function (t, ctx) {
     Object.assign(J.daily, was); J.finishes = false; w.anyAddressPlayer = ctx.sky.me.pid; await page.close();
     // the other suites count the wardens of the sky: this one leaves as it came
     ctx.worldLib.removeWarden(w, me.pid);
+    for (const [s, a] of rigs) Object.assign(s.structAttributes, a);
+    J.slots.clear();
   }
 }
