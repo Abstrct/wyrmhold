@@ -132,8 +132,12 @@ export default async function (t, ctx) {
       return r.width >= 44 && r.height >= 44 && r.top >= 0 && r.bottom <= innerHeight && e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
     }).length;`);
     try {
-      await page.setViewport(390, 844, { mobile: true }); await sleep(700);
-      await page.eval('window.scrollTo(0,0)');
+      await page.setViewport(390, 844, { mobile: true });
+      // The viewport changes before the media-query listener moves the rites
+      // above the roster. Wait for that move, then test the actual tap targets.
+      await page.waitFor("!!document.querySelector('.hold-screen .isle-window + nav.rites + .cols')",
+        { what: 'the phone action row to move between the isle and the roster' });
+      await page.eval("window.scrollTo({ top: 0, left: 0, behavior: 'instant' })");
       expect.eq(await reachable('nav.rites .rite'), 5, 'every rite fits on first view');
       await receipt('Awaken Root Delver — done.');
       expect.ok(await page.eval("document.querySelector('#heralds').getBoundingClientRect().top >= document.querySelector('.topbar').getBoundingClientRect().bottom"), 'a receipt leaves the meters usable');
@@ -157,6 +161,9 @@ export default async function (t, ctx) {
       expect.eq(await reachable('nav.rites .rite'), 5, 'both receipts clear all five rites');
       await page.eval(`document.querySelector('.hold-back').click(); window.scrollTo(0, document.documentElement.scrollHeight)`); await sleep(300);
       expect.eq(await reachable('nav.rites .rite'), 5, 'the rites are still reachable below the roster');
+    } catch (error) {
+      await page.screenshot(c.evidencePath('phone-layout-failure.png')).catch(() => {});
+      throw error;
     } finally {
       await page.eval(`(await import('/src/core/dom.ts')).dismissReceipts()`);
       await page.eval(`document.querySelector('.roster-panel .chip').click(); window.scrollTo(0,0)`);
