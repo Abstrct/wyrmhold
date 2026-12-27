@@ -324,3 +324,15 @@
 .day-watch .day-name small {color:var(--ink-2);line-height:1.2;}
 .day-watch > svg {margin-left:auto;}
 .day-watch:hover .day-name {text-decoration:underline;}
+
+/* A daily game needs no rite or confirmation. */
+.hold-hearth {
+  display:flex; align-items:center; gap:12px; margin-top:10px; padding:9px 13px;
+  color:var(--gold-hi); border:1px solid #ebb96466; border-radius:8px;
+  background:linear-gradient(90deg,#703b2252,#21121a33); text-decoration:none;
+  font:400 18px/1.15 var(--serif);
+}
+.hold-hearth > svg { flex:none }
+.hold-hearth > svg:last-child { margin-left:auto }
+.hold-hearth small { display:block; margin-bottom:3px; font:600 10px var(--display); letter-spacing:.075em; color:var(--gold) }
+.hold-hearth:hover,.hold-hearth:focus-visible { border-color:var(--gold); background-color:#703b2252 }

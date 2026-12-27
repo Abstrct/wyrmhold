@@ -13,7 +13,7 @@ const EVENT = ROUTE_EVENT;
 const PAGED = new Set(['bestiary']);
 
 /** The route the warden is on: '/', '/hold', '/hold/1-1000'. */
-const keys = new Map(Object.entries({ brood:'challenge', rookery:'room', muster:'isle', coven:'watch', eyrie:'coven', oaths:'seal' }));
+const keys = new Map(Object.entries({ brood:'challenge', hearth:'game', rookery:'room', muster:'isle', coven:'watch', eyrie:'coven', oaths:'seal' }));
 const paramKey = (section: string) => keys.get(section) ?? 'warden';
 export function here(): string {
   let p: string;

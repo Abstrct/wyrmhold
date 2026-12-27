@@ -28,6 +28,7 @@ export const SUITES = [
   ['hold', 'The Hold', 'Roster ↔ isle parity, every beast selectable, card and rites, summoning'],
   ['raids', 'Raids on your hold', 'Who struck and what was taken, by name: the Chronicle, While you were away, the Defend alert'],
   ['brood', 'The Borrowed Brood', 'Three practice battles, replays and rotation without an oath'],
+  ['hearth', 'Hearth Games', 'Nine daily games, host ownership, rotation and touch'],
   ['watch', 'Lantern Watch', 'Scout the coven and review mana aid'],
   ['rookery', 'The Rookery', 'Letters, beacons and Isle Whispers'],
   ['muster', 'Muster Bell', 'Join the watch and check the current raid'],

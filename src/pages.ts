@@ -5,6 +5,7 @@
 import { STRUCT_TYPES, typeOf } from './data/catalogue.ts';
 import { BEASTS, REALMS, REALM_NAME, WARD_CRAFT, fmtMana, homeOf, lore, reachOf, slugOf } from './lore.ts';
 import { TALE, THINGS, RITES, laws } from './grimoire.ts';
+import { games } from './hearth/catalogue.ts';
 
 export const NAME = 'Wyrmhodl';
 
@@ -45,6 +46,7 @@ export const PLACES: Item[] = [
   { href: '/hold', name: 'The Hold', text: 'your isle, your beasts and hallows, your rites and chants' },
   { href: '/bestiary', name: 'Bestiary', text: 'every beast and hallow on the summoning dais' },
   { href: '/brood', name: 'The Borrowed Brood', text: 'practice a battle with Ysolde’s beasts' },
+  { href: '/hearth', name: 'Hearth Games', text: 'nine daily games hidden in the beasts and hallows of your Hold' },
   { href: '/atlas', name: 'Sky Atlas', text: 'every warden’s isle, around their coven’s crystal' },
   { href: '/coven', name: 'Coven', text: 'wardens, letters, raids and pacts' },
   { href: '/leyweave', name: 'Leyweave', text: 'the wellsprings, your shrine, your tithes' },
@@ -86,6 +88,15 @@ const sections: Page[] = [
     card: { key:'leyweave', eyebrow:NAME, heading, tagline:'The Coven', alt:'Lanterns glow in the sky between isles.' },
     parts:[{heading:'The halls',items:HALLS.filter(([path])=>path!==route).map(([href,name,,text])=>({href,name,text}))},elsewhere('/coven')],
   })),
+  {
+    route: '/hearth',
+    title: `Hearth Games · ${NAME}`,
+    description: 'Discover nine games in your beasts and hallows. Follow the amber thread, call down lightning or sing back the sea. A new challenge every dawn.',
+    card: { key: 'beast-root-delver', eyebrow: NAME, heading: 'Hearth Games', tagline: 'Nine games in the Hold.', alt: 'The Root Delver at work among the roots.' },
+    heading: 'Hearth Games',
+    lede: 'Nine pastimes of the Hold. Each opens when its beast or hallow is fully summoned.',
+    parts: [{items:games.map(g=>({name:g.title,text:BEASTS[g.type].name+' · '+g.pitch}))},elsewhere('/hearth')],
+  },
   {
     route: '/brood',
     title: `The Borrowed Brood — a practice battle · ${NAME}`,

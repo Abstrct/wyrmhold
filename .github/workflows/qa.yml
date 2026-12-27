@@ -50,11 +50,12 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: node qa/brood-logic.mjs
+      - run: node qa/hearth-logic.mjs
       - run: node qa/rookery-frames.mjs
       - run: node qa/run.mjs responsive --grep 'Safari toolbar|the keyboard can shrink|a phone held sideways' --out qa/reports/mobile
         env:
           QA_CHROME: /usr/bin/google-chrome
-      - run: node qa/run.mjs --touch brood watch rookery muster eyrie oaths pacts halls --out qa/reports/coven
+      - run: node qa/run.mjs --touch brood hearth watch rookery muster eyrie oaths pacts halls --out qa/reports/coven
         env:
           QA_CHROME: /usr/bin/google-chrome
       - if: always()

@@ -39,7 +39,7 @@ export const ICON = { close: 'M6 6l12 12M18 6L6 18', arrow: 'M5 12h14M13 6l6 6-6
 const ROADS: [string, string, string][][] = [
   [['/hold', 'The Hold', 'Your isle and beasts'], ['/atlas', 'Sky Atlas', 'Every isle in the sky: find one to raid'], ['/skirmish', 'Skirmish', 'Fight and plunder']],
   [['/coven', 'Coven', 'The Watch, letters and the Muster Bell'], ['/leyweave', 'Leyweave', 'Mana: tithe alpha for more']],
-  [['/bestiary', 'Bestiary', 'Every beast and hallow'], ['/grimoire', 'Grimoire', 'The lore and the glossary']],
+  [['/hearth', 'Hearth', 'Hearth Games · Daily games of your Hold'], ['/bestiary', 'Bestiary', 'Every beast and hallow'], ['/grimoire', 'Grimoire', 'The lore and the glossary']],
 ];
 
 /** The top bar. Returns the element and a disposer for its listeners. `world` is a screen's own control for its

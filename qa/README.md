@@ -21,6 +21,8 @@ node qa/run.mjs flows --grep tab            # only the checks of a suite whose n
 node qa/run.mjs hold skirmish --gpu          # draw on this machine's GPU (Metal on a Mac): far faster than software WebGL
 node qa/run.mjs flows bestiary atlas --gpu   # optional tale, oath, practice, previews and local stars
 node qa/run.mjs chart --gpu                  # 400 isles, 3,992 figures, picking and resource release
+node qa/hearth-logic.mjs                     # daily challenges, recorded inputs, results and unlocks
+node qa/run.mjs --touch hearth               # ownership changes, rotation and hit targets for all nine games
 node qa/run.mjs --browser firefox            # the same suites in Firefox (see "Firefox" below)
 node qa/browsers.mjs                         # Chrome and Firefox side by side: load, frames, CPU, memory, chant speed
 ```

@@ -34,6 +34,7 @@ const MAKERS: Record<string, () => Promise<(ctx: Ctx) => Screen>> = {
   oaths: () => import('./screens/oaths').then((m) => m.oaths),
   pacts: () => import('./screens/pacts').then((m) => m.pacts),
   brood: () => import('./screens/brood').then((m) => m.borrowedBrood),
+  hearth: () => import('./screens/hearth').then((m) => m.hearth),
   hold: () => import('./screens/hold').then((m) => m.hold),
   bestiary: () => import('./screens/bestiary').then((m) => m.bestiary),
   atlas: () => import('./screens/atlas').then((m) => m.atlas),

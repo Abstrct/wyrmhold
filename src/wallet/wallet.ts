@@ -34,7 +34,10 @@ class Wallet {
       if (this.phrase && !this.deviceSealed && mins > 0 && Date.now() - this.lastTouch > mins * 60_000) this.lock();
     }, 20_000);
     // null: another tab cleared all of storage
-    window.addEventListener('storage', (e) => { if (e.key === VAULT_KEY || e.key === null) this.follow(); });
+    window.addEventListener('storage', (e) => {
+      if (e.key === VAULT_KEY || e.key === null) this.follow();
+      else if (e.key === ACTIVE_KEY) this.emit();
+    });
   }
 
   get state(): WalletState { return this.phrase ? 'unlocked' : readVault() ? 'locked' : 'empty'; }

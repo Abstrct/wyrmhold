@@ -172,8 +172,7 @@ function absent<T>(e: unknown, none: T): T {
 export const num = (v: string | number | undefined | null) => (v == null || v === '' ? 0 : Number(v));
 export const big = (v: string | undefined | null) => { try { return BigInt(String(v || '0').split('.')[0]); } catch { return 0n; } };
 
-/** Struct status bit flags (types/keys.go). */
-export const STATUS_FLAGS = { materialized: 1, built: 2, online: 4, stored: 8, hidden: 16, destroyed: 32, locked: 64, shippedIn: 128, shippedOut: 256 } as const;
+export { STATUS_FLAGS } from './status.ts';
 export function statusText(mask: number): string {
   if (mask & 256) return 'Sold';
   if (mask & 32) return 'Destroyed';

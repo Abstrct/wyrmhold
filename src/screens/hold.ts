@@ -25,6 +25,7 @@ import { AMBIT_OF_REALM, HALLOW_COLOR, REALMS, REALM_COLOR, REALM_NAME, WARD_CRA
 import { freeCircle, owned, playerName, raiderWatch, realmOf, unitsOf } from '../realm';
 import { glyph } from '../ui/glyphs';
 import { portrait } from '../ui/portrait';
+import { gameOf, hearthPath, present, rememberCard, returnCard } from '../hearth/catalogue';
 import { holdTour } from '../ui/tour';
 import { cursorTip } from '../ui/tip';
 import { proclaim } from '../ui/omens';
@@ -51,6 +52,7 @@ export function hold(ctx: Ctx): Screen {
   // asynchronous read. It may only open a card or a preview, never submit a summoning.
   let preview = 0;
   const visiting = wallet.active?.playerId;
+  let fromHearth = returnCard(ctx.param ? undefined : visiting);
   try {
     const kind = Number(sessionStorage.getItem('wyrmhold.preview'));
     sessionStorage.removeItem('wyrmhold.preview');
@@ -593,6 +595,13 @@ export function hold(ctx: Ctx): Screen {
     card.append(row);
     // the one easy switch with a hidden cost: say it where it is pressed
     if (s.online && s.built && hallow && (rig ? rig.state === 'working' : t.generatingRate > 0)) card.append(h('p', { class: 'faint', style: { margin: '6px 0 0', fontSize: '12.5px' } }, `Slumber frees its ${fmtMana(t.passiveDraw)} mana, ${rig ? 'but today’s chant is lost, and must be sung anew if you wake it again' : 'but it does no work while it sleeps'}.`));
+    const game = gameOf(s.typeId);
+    if (game && present(s) && !p.restored && ownHold() && wallet.unlocked && p.playerId===wallet.active?.playerId) {
+      card.append(h('a', { href:hearthPath(game), class:'hold-hearth', onclick:(e:MouseEvent)=>{
+        if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) rememberCard(p.playerId,s.id);
+      } },
+        glyph('raid',25), h('span',null,h('small',null,'Hearth Games'), 'Play '+game.title), icon(ICON.arrow)));
+    }
     if (cardNote && cardNote.sid === s.id) {
       const n = cardNote;
       card.append(h('p', { class: 'inline-err', role: 'alert' }, icon(ICON.warn, 15), h('span', null, n.text),
@@ -926,11 +935,20 @@ export function hold(ctx: Ctx): Screen {
   }
 
   function showPreview() {
+    if (fromHearth && !preview && canvas.isConnected) {
+      const p=player();
+      if (!p || p.restored) return;
+      const bound=p.structs.get(fromHearth);
+      fromHearth=undefined;
+      if (bound && present(bound) && p.playerId===visiting && ownHold()) pick(bound.id);
+      return;
+    }
     if (!preview || !canvas.isConnected) return;
     const p = player();
     if (!p || p.restored) return;
     const type = typeOf(preview);
     preview = 0;
+    fromHearth=undefined;
     if (!type || p.playerId !== visiting || !ownHold() || document.querySelector('.veil')) return;
     const capped = type.id === 1 || (type.buildLimit && owned(p, type.id) >= type.buildLimit);
     if (!capped) { summonDialog(p, type.id); return; }

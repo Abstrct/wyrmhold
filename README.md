@@ -32,10 +32,33 @@ In the **Sky Atlas**, choose a warden and open the count of hallows and beasts. 
 
 In **Skirmish**, choose **Both** to see the two ranks. Check who guards the mark and how many blows your Wyrm can survive. A clear shot can still leave it within reach of another beast. On a short screen, scroll past the sky to see the forecast and the order together.
 
+## Hearth Games
+
+Choose **Hearth** in the realm menu to see all nine games, or pick a beast or hallow in your Hold and open its game from the card. A finished summoning opens the game, even when the host sleeps. A visiting warden can read about a game. Playing requires your own host and an open soulstone.
+
+| Host | Game | A round at the hearth |
+|---|---|---|
+| Root Delver | The Amber Thread | Still a path through six thickets so sunlight reaches the amber. |
+| Veil Moon | Moonwake | Lead the moon to each bloom and cast a veil to turn the archer’s thorns. |
+| Stone Troll | The Long Carry | Choose a load, then push and brake through three fiery crossings. |
+| Dawn Cauldron | The Third Simmer | Fill nine orders with Pip before the kettles boil over. |
+| Thunder Spire | Stormcall | Call lightning across four realms to repel seven waves. |
+| Siren | The Answering Tide | Match each crest to its opposite depth. Revisit a missed phrase. |
+| Ley Heart | The Loose Weave | Lead a wisp through the briars to mend five strands. |
+| Barrow Vault | Dust of Ages | Guide a golden beetle to reveal a mural without waking the jars. |
+| Ward Lantern | The False Flame | Find the lying lamp by its curl, split flame or moon seal. |
+
+Everyone plays the same challenges until midnight UTC. A round already underway keeps its original dawn. **Watch best** plays back today’s best run. **Echo on** lets you race it. Tap **Pause** or press Escape for a rest. The games also pause when you turn your device or leave the tab.
+
+Scores, stars and recorded moves are private to the warden on this browser. A round spends no breath, sends no rites and changes nothing in the Hold. Sharing a link such as `/hearth/?game=amber` opens the current challenge under the recipient’s own unlocks.
+
+## Around the realm
+
 | Where | What |
 |---|---|
 | The Gate | the tale, the trial, the oath and recent wardens |
 | The Borrowed Brood | three practice battles, instant replays and challenge links |
+| Hearth Games | nine daily challenges, personal records and echoes |
 | The Hold | daily progress, beasts and hallows, rites and chants |
 | Bestiary | 22 illustrated entries, summoning previews and practice |
 | Sky Atlas | scout recent isles and star wardens in this browser |

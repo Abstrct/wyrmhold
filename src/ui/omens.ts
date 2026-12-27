@@ -33,6 +33,18 @@ function isleOf(planetId?: string) { for (const p of empire.players.values()) if
 type Banner = { title: string; line: string; tone: 'gold' | 'ember'; quiet?: boolean; hatch?: boolean };
 const banners: Banner[] = [];
 let showing: { banner: Banner; el: HTMLElement; at: number; timer: number; fading: boolean } | null = null;
+let announcement: HTMLElement | undefined;
+/** At the Hearth a rite can finish halfway through a timed move. Keep
+ * the same announcement and spoken notice, clear of the board. */
+export function seatBanners(seat: HTMLElement) {
+  announcement=seat;
+  if (showing) seat.append(showing.el);
+  return () => {
+    if (announcement!==seat) return;
+    announcement=undefined;
+    if (showing) document.body.append(showing.el);
+  };
+}
 /** The banners' voice: one region that stays, so a screen reader hears each banner (a region inserted with its
  * words already in it is seldom read). `quiet` for a banner whose caller speaks its own line. */
 let bannerVoice: HTMLElement | null = null;
@@ -67,7 +79,7 @@ function nextBanner() {
   const { title, line, tone, quiet, hatch } = b;
   const el = h('div', { class: `proclaim ${tone}${hatch ? ' hatch' : ''}`, 'aria-hidden': 'true' }, h('p', { class: 'proclaim-title' }, title), h('p', { class: 'proclaim-line' }, line));
   if (!quiet) speakBanner(`${title}. ${line}`, el);
-  document.body.append(el);
+  (announcement ?? document.body).append(el);
   requestAnimationFrame(() => el.classList.add('on'));
   showing = { banner: b, el, at: Date.now(), fading: false, timer: window.setTimeout(endBanner, banners.length ? 2400 : 5200) };
 }
