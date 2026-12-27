@@ -206,7 +206,12 @@ export class Ledger {
     const dec = (s) => decodeURIComponent(s || '');
     // guild.json and the mock Guild API live on the same origin
     const mg = /^\/guilds\/([^/]+)\/guild\.json$/.exec(path);
-    if (mg) { const g = w.guilds.get(mg[1]); if (!g) return notFound(res, 'guild'); return json(res, 200, { guild: { id: g.id, name: g.meta.name, tag: g.meta.tag, description: g.meta.description, logo: '', website: '', services: { guild_api: `${this.lcdUrl}/guildapi/${g.id}`, grass_nats_websocket: this.grassUrl, matrix: null, explorer: null } } }); }
+    if (mg) {
+      const g = w.guilds.get(mg[1]);
+      if (!g) return notFound(res, 'guild');
+      const guild_api = g.signupClosed ? null : `${this.lcdUrl}/guildapi/${g.id}`;
+      return json(res, 200, { guild: { id: g.id, name: g.meta.name, tag: g.meta.tag, description: g.meta.description, logo: '', website: '', services: { guild_api, grass_nats_websocket: this.grassUrl, matrix: null, explorer: null } } });
+    }
     const ma = /^\/guildapi\/([^/]+)\/(.*)$/.exec(path);
     if (ma) return this.guildApi(ma[1], ma[2] + (q.toString() ? '?' + q.toString() : ''), method, body, res);
     if (seg[0] === 'structs') {

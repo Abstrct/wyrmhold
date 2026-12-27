@@ -48,6 +48,39 @@ export default async function (t, ctx) {
     expect.noErrors(page.errors(ALLOW), 'console');
   });
 
+  await t.test('the oath skips unavailable covens and can refresh an empty list without losing the name', 'S1', async () => {
+    const { hearth, mire, watch } = ctx.sky.guilds;
+    const home = w.guilds.get(hearth.id), other = w.guilds.get(mire.id), absent = w.guilds.get(watch.id);
+    const endpoint = absent.chain.endpoint, fallback = w.anyAddressPlayer;
+    w.anyAddressPlayer = null;
+    home.signupClosed = other.signupClosed = true;
+    absent.chain.endpoint = '';
+    try {
+      await openGame(page, ctx.app.url, '#/');
+      await page.clickSel('[data-tut=begin]');
+      await page.clickSel('.veil button.choice', { text: 'forge a soulstone' });
+      await page.waitFor(`document.querySelector('.veil #kept')`, { timeout: 30000 });
+      await page.clickSel('.veil .btn.ghost', { text: 'Remind me later' });
+      await page.waitFor(`document.querySelector('.veil')?.innerText.includes('Check again')`);
+      await page.clickSel('.veil #warden-name');
+      await page.type('Cloudwatch');
+      expect.ok(await page.eval(`!document.querySelector('.veil [role=radio]') && document.querySelector('.veil .btn.gold.block').disabled`), 'no signup can be sent');
+      other.signupClosed = false;
+      await page.clickSel('.veil button', { text: 'Check again' });
+      await page.waitFor(`document.querySelector('.veil [role=radio]')`);
+      expect.same(await page.eval(`[...document.querySelectorAll('.veil [role=radio]')].map(b => [b.dataset.key, b.getAttribute('aria-checked')])`),
+        [[other.id, 'true']], 'only the open coven can be chosen, even when the usual default is closed');
+      expect.eq(await page.eval(`document.getElementById('warden-name').value`), 'Cloudwatch', 'the name survives the refresh');
+      expect.ok(await page.eval(`!document.querySelector('.veil .btn.gold.block').disabled`), 'the oath is ready after recovery');
+      expect.eq(await page.eval(`(await import('/src/guild/directory.ts')).guildsNow().length`), w.guilds.size, 'all covens remain in the world directory');
+    } finally {
+      delete home.signupClosed;
+      delete other.signupClosed;
+      absent.chain.endpoint = endpoint;
+      w.anyAddressPlayer = fallback;
+    }
+  });
+
   await t.test('the oath, start to finish: a soulstone is forged, its words kept, a name and coven chosen, the scribe writes the warden in, an isle is sought', 'S0', async (c) => {
     // the mock scribe makes a new warden for whoever signs up
     let made = null;

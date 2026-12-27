@@ -66,6 +66,7 @@ export function openOath(start?: unknown) {
   let name = '';
   let coven = '';
   let covens: GuildEntry[] | null = null;
+  let loadingCovens = false;
   let revealed = '';
   let revealing = false;
   let busy = false;
@@ -119,19 +120,27 @@ export function openOath(start?: unknown) {
     ];
   }
 
-  function loadCovens() {
-    if (covens) return;
-    guilds().then((g) => {
-      covens = [...g].sort((a, b) => (b.id === DEFAULT_GUILD ? 1 : 0) - (a.id === DEFAULT_GUILD ? 1 : 0));
-      if (!coven && covens.length) coven = covens[0].id;
-      paint();
-    }).catch(() => { covens = []; paint(); });
+  async function loadCovens(fresh = false) {
+    if (loadingCovens || (covens && !fresh)) return;
+    loadingCovens = true;
+    covens = null;
+    if (fresh) paint();
+    // The directory also lists covens with no reachable signup service. Keep
+    // their names in the world, but don't invite a new warden to swear to one.
+    const directory = await guilds({ fresh }).catch(() => []);
+    covens = directory.filter((g) => g.services?.guild_api)
+      .sort((a, b) => Number(b.id === DEFAULT_GUILD) - Number(a.id === DEFAULT_GUILD));
+    coven = covens[0]?.id || '';
+    loadingCovens = false;
+    paint();
   }
 
   function covenPicker(onPick: () => void) {
     loadCovens();
     if (!covens) return h('p', { class: 'italic' }, 'Reading the covens from the ledger…');
-    if (!covens.length) return h('p', { class: 'muted' }, 'No coven answered. The ledger may be quiet — try again in a moment.');
+    if (!covens.length) return h('div', { class: 'stack' },
+      h('p', { class: 'muted', role: 'status' }, 'No coven can take your oath right now. Your name will stay here while you try again.'),
+      h('button', { type: 'button', class: 'btn small', onclick: () => void loadCovens(true) }, 'Check again'));
     const list = h('div', { class: 'stack', role: 'radiogroup', 'aria-label': 'Covens' });
     const choices = covens.map((g) => {
       const nm = covenName(g.id, g.meta?.name);
