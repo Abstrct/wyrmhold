@@ -146,6 +146,7 @@ body.world-view .sk-hud .fc-brief { margin: 0 0 8px; padding: 0; border: none; }
 }
 @media (max-width: 720px), (max-height: 560px) {
   .screen:has(.sk-hud) { overflow: clip; }
+  .sk-hud .sk-ours.guest { display: none; }
   .sk-hud .sk-roster { width: 100%; min-width: 0; }
   .sk-hud .fc-controls { flex-basis: 100%; }
   .sk-hud .fc-act .fc-controls .seg { flex: 1; }
@@ -164,13 +165,40 @@ body.world-view .sk-hud .fc-brief { margin: 0 0 8px; padding: 0; border: none; }
   .sk-hud .warbar .wb-title { font-size: 18px; }
 }
 @media (max-height: 560px) {
-  .sk-hud .strike-panel { max-height: calc(100svh - 84px); }
+  .sk-hud .strike-panel { max-height: calc(100svh - 76px - max(8px, var(--safe-bottom))); }
   /* At double text size the heart count and escape route share four
      lines. Keep the warning whole above the order, including sideways. */
   body:not(.world-view) .sk-hud .fc-readout:has(.fc-danger) { min-height: min(5em, 39svh); }
 }
 @media (min-width: 721px) and (max-height: 560px) {
-  body:not(.world-view) .sk-hud .strike-panel { max-height: calc(100svh - max(84px, var(--bar-bottom, 68px) + 16px)); }
+  body:not(.world-view) .sk-hud .strike-panel {
+    max-height: calc(100svh - max(76px, var(--bar-bottom, 68px) + 8px) - max(8px, var(--safe-bottom)));
+  }
+}
+/* Leave both islands visible on short phones, even with the wide
+   two-row header. Bring the action above the war bar when available. */
+@media (min-width: 560px) and (max-width: 720px) and (max-height: 440px) {
+  .sk-hud .isle-window { display: none; }
+  body:not(.world-view) .sk-hud > :not(.topbar) { width: clamp(48%, 272px, 50%); margin-left: auto; }
+  body[data-route="skirmish"] .sk-hud .strike-row { order: 1; }
+  .sk-hud .warbar-slot { order: 2; }
+  .sk-hud .warbar, .sk-hud .sk-roster { padding: 8px 10px; }
+  .sk-hud .warbar .wb-title { font-size: 18px; }
+  /* Scroll the forecast, then the page. A second scroll inside the
+     strike panel itself would trap the controls below the fold. */
+  body:not(.world-view) .sk-hud .strike-panel { max-height: none; padding: 7px; }
+  body:not(.world-view) .sk-hud .fc-readout { height: clamp(6em, 100svh - 170px, 8em); }
+  .sk-hud .fc-brief { margin-top: 3px; padding-top: 3px; }
+  .sk-hud .fc-act { margin-top: 4px; }
+  .sk-hud .fc-who { font-size: 15px; }
+  .sk-hud .fc-risk { font-size: 13px; }
+  .sk-hud .fc-chip { padding: 3px 4px; }
+  .sk-hud .fc-chip .v { font-size: 15px; line-height: 1.1; }
+  body.world-view[data-route="skirmish"] .hud.sk-hud > .strike-row { width: 46%; }
+  body.world-view[data-route="skirmish"] .sk-hud .fc-act .btn.unleash { flex-basis: 110px; }
+  @container forecast (width < 18em) {
+    .sk-hud .fc-who .beast-portrait { display: none; }
+  }
 }
 
 /* On a small phone a bottom-sticky forecast would cover the whole battle.

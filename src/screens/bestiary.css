@@ -57,7 +57,6 @@ body.has-pill .folio .beast-cols .folio-index[aria-label] li:last-child { margin
   padding: clamp(15px, 1.6vw, 24px);
 }
 .folio-pager,
-.folio .trial-head,
 .folio-reach-title,
 .folio-destination {
   display: flex;
@@ -196,7 +195,12 @@ body.has-pill .folio .beast-cols .folio-index[aria-label] li:last-child { margin
 .folio-destination .btn { flex: 1; min-width: fit-content; margin-left: auto; padding: 8px 12px; }
 
 /* The trial shares the same dais. Only the book's page changes. */
-.folio .trial-head { margin-bottom: 8px; }
+.folio .trial-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 8px;
+}
 .folio .trial-exit {
   display: inline-flex;
   gap: 5px;
@@ -209,13 +213,13 @@ body.has-pill .folio .beast-cols .folio-index[aria-label] li:last-child { margin
   font-size: 15px;
 }
 .folio .trial-exit:hover { color: var(--gold); }
-.folio .trial-rail { display: flex; gap: 5px; }
+.folio .trial-rail { display: flex; gap: 5px; grid-column: 1 / -1; margin-top: 8px; }
 .folio .trial-rail i { height: 4px; flex: 1; border-radius: 6px; background: var(--glass-line); }
 .folio .trial-rail .now { background: var(--gold); }
 .folio .trial-rail .won { background: var(--verdigris); }
 .folio .trial-rail .miss { background: var(--heart); }
 .folio .folio-challenge .display:focus { outline: none; }
-.folio .trial-count { margin: 20px 0 0; color: var(--muted); font: 400 12px var(--mono); }
+.folio .trial-count { grid-column: 1 / -1; margin: 20px 0 0; color: var(--muted); font: 400 12px var(--mono); }
 .folio .trial-position { display:flex; align-items:center; gap:7px; margin:0; color:var(--ink-2); }
 .folio .trial-realm { margin: 0; display:inline-flex; align-items:center; gap:5px; }
 .folio .trial-question, .folio .trial-result { font: 400 23px/1.2 var(--serif); margin: 22px 0 6px; }
@@ -242,7 +246,7 @@ body.has-pill .folio .beast-cols .folio-index[aria-label] li:last-child { margin
 }
 .folio .trial-hint[aria-pressed="true"] { color: var(--verdigris); border-color: currentColor; }
 .folio .trial-hint:disabled { visibility: hidden; }
-.folio .trial-answers { display: grid; gap: 6px; }
+.folio .trial-answers { display: grid; gap: 6px; scroll-margin-bottom: max(8px, var(--safe-bottom)); }
 .folio .trial-answer {
   display: flex;
   gap: 12px;
@@ -266,7 +270,7 @@ body.has-pill .folio .beast-cols .folio-index[aria-label] li:last-child { margin
 .folio .trial-verdict:empty { display: none; }
 .folio-challenge .btn { width: 100%; }
 .folio-challenge .trial-result { margin-bottom: 18px; }
-.folio .trial-next { scroll-margin-bottom: 12px; }
+.folio .trial-next { scroll-margin-bottom: max(12px, var(--safe-bottom)); }
 .folio .trial-replay { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .folio .trial-replay .btn { flex: 1 1 auto; width: auto; padding: 6px 10px; }
 .folio .trial-recap-title { margin: 20px 0 9px; }
@@ -286,7 +290,7 @@ body.has-pill .folio .beast-cols .folio-index[aria-label] li:last-child { margin
 .folio .trial-recap .won em { color: var(--verdigris); }
 .folio .trial-recap .miss em { color: var(--heart); }
 @media (min-width: 721px) and (max-width: 1100px) {
-  body.has-pill[data-route="bestiary"] .folio .hud { padding-bottom: 12px; }
+  body.has-pill[data-route="bestiary"] .folio .hud { padding-bottom: max(12px, var(--safe-bottom)); }
 }
 @media (min-width: 721px) and (max-height: 800px) {
   .folio .folio-sheet { padding: 14px 18px; }
@@ -308,7 +312,7 @@ body.has-pill .folio .beast-cols .folio-index[aria-label] li:last-child { margin
   .folio .folio-title { margin: 6px 0 12px; }
   .folio.in-trial .isle-window { height: clamp(144px, 30svh, 348px); }
   .folio.in-trial .folio-sheet { padding-top: 8px; }
-  .folio .trial-head { margin-bottom: 4px; }
+  .folio .trial-rail { margin-top: 4px; }
   .folio .trial-count { margin: 10px 0 0; }
   .folio .trial-question { margin-top: 10px; font-size: 21px; }
   .folio .trial-terms { margin-bottom: 6px; }
@@ -319,19 +323,56 @@ body.has-pill .folio .beast-cols .folio-index[aria-label] li:last-child { margin
   .folio-actions .btn { font-size: 14px; }
   .folio-actions .glyph { display: none; }
   .folio-facts dd { font-size: 14px; }
+  .folio.in-trial .stage.no-world + .hud .folio-portrait { padding-bottom: 20px; }
+  .folio.in-trial .folio-portrait figcaption { display: none; }
 }
 /* A short phone held sideways still has room for the dais alongside the
    page. Keep it in sight as a warden scrolls through the answers. */
 @media (min-width: 560px) and (max-width: 720px) and (max-height: 440px) {
   .folio .hud { gap: 8px; padding: 8px 10px; }
-  .folio .beast-cols { width: 49vw; margin-left: auto; }
+  .folio .beast-cols { width: 49%; margin-left: auto; --trial-title: 3.4vw; }
   .folio .isle-window { display: none; }
   .folio .stage.no-world + .hud .beast-cols > .folio-portrait { top: calc(50% + 44px); }
   .folio .folio-sheet { padding: 8px 10px; }
   .folio .folio-sheet .display { font-size: 24px; }
   .folio .folio-actions .glyph { display: none; }
-  .folio .trial-result { margin: 8px 0 12px; }
+}
+/* Pair the running score with the exit, and the mark with its realm.
+   Leave a choice in view even with the browser bars open. */
+@media (max-width: 720px) and (max-height: 750px), (max-height: 560px) {
+  .folio.in-trial .folio-sheet { padding: 6px 12px 12px; }
+  .folio .trial-head:has(.trial-count) .eyebrow { align-self: end; }
+  .folio .trial-count {
+    grid-area: 2 / 1;
+    align-self: start;
+    margin: 2px 0 0;
+  }
+  .folio .trial-head:has(.trial-count) .trial-exit { grid-area: 1 / 2 / 3; }
+  .folio .trial-rail { grid-row: 3; margin-top: 3px; }
+  .folio .trial-mark {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 2px 6px;
+    margin: 7px 0 3px;
+  }
+  .folio .folio-sheet .trial-mark .display { margin: 0; font-size: clamp(19px, var(--trial-title, 6vw), 23px); }
+  .folio .trial-position > span:first-child { position: absolute; clip-path: inset(50%); }
+  .folio .trial-question { margin: 0; font-size: 20px; line-height: 1.12; text-wrap: balance; }
+  .folio .trial-terms { margin-bottom: 3px; line-height: 1.25; }
+  .folio .trial-answer { padding: 4px 10px; }
+  .folio .folio-challenge > .display { margin: 5px 0 2px; font-size: 23px; }
+  .folio .trial-result { font-size: 20px; margin: 0 0 6px; }
+  .folio .trial-replay { margin-top: 6px; }
   .folio .trial-replay .btn { font-size: 15px; padding-inline: 7px; }
+}
+/* With the browser bars up, a hint should leave the mark above all three choices. */
+@media (max-width: 720px) and (max-height: 650px), (max-height: 360px) {
+  .folio .trial-answer { font-size: 17px; line-height: 1.15; }
+  .folio .trial-answer small { margin-top: 2px; }
+  .folio .trial-answer .beast-portrait { max-width: 38px; max-height: 38px; }
+  .folio .trial-verdict { margin: 10px 0; line-height: 1.35; }
 }
 .folio-gesture {
   position:absolute; transform:translate(-50%,-50%); pointer-events:none; opacity:0;

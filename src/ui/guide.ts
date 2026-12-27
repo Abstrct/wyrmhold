@@ -519,8 +519,7 @@ function fitColumns() {
   const inline = window.innerWidth <= 720 || (window.innerWidth <= 980 && window.innerHeight > 560);
   const sideways = window.innerWidth > 720 && window.innerHeight <= 560;
   const dock = window.innerWidth <= 720 ? '.screen:not(.gate) .topbar'
-    : window.innerWidth <= 1220 && window.innerHeight > 560 ? '.screen:not(.gate) .bar-actions'
-    : sideways ? '.screen:is(.scrolls,.hold-screen,.folio) .bar-actions'
+    : window.innerWidth <= 1220 || sideways ? '.screen:not(.gate) .bar-actions'
     : '.screen.scrolls .bar-actions';
   // The Hold reserves room beside the rites on a laptop and above the isle on an upright phone.
   // On a short screen the guide strip would cover the pond or dais.

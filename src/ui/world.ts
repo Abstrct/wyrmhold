@@ -145,7 +145,12 @@ export function openSky(canvas: HTMLElement, parts: { sides?: (Element | null)[]
   const whole: Gap = { dx: 0, dy: 0, w: c.width, h: c.height, cw: c.width, ch: c.height };
   if (document.body.classList.contains('world-view')) return whole;
   const box = (e: Element | null | undefined) => { if (!e || !e.isConnected) return null; const r = e.getBoundingClientRect(); return r.width > 1 && r.height > 1 && r.bottom > 0 && r.top < innerHeight ? r : null; };
-  let L = Math.max(c.left, 0), R = Math.min(c.right, innerWidth), T = Math.max(c.top, 0), B = Math.min(c.bottom, innerHeight);
+  // The canvas bleeds under a phone's camera and home indicator. Frame
+  // both shores inside the unobstructed part, whichever way it's held.
+  const css = getComputedStyle(canvas);
+  const inset = (edge: string) => parseFloat(css.getPropertyValue('--safe-' + edge)) || 0;
+  let L = Math.max(c.left, inset('left')), R = Math.min(c.right, innerWidth - inset('right'));
+  let T = Math.max(c.top, inset('top')), B = Math.min(c.bottom, innerHeight - inset('bottom'));
   const win = parts.window ? box(parts.window) : null;
   if (win) { T = Math.max(T, win.top); B = Math.min(B, win.bottom); }
   else {

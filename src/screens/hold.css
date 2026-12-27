@@ -11,7 +11,7 @@
   .proclaim.hatch .proclaim-title { font-size: clamp(18px, 5.8vw, 26px); }
 }
 @media (max-width: 720px) and (max-height: 440px) {
-  .proclaim.hatch { left: auto; right: 10px; width: 36vw; padding: 8px; transform: none; }
+  .proclaim.hatch { left: auto; right: max(10px, env(safe-area-inset-right)); width: 36vw; padding: 8px; transform: none; }
   .proclaim.hatch .proclaim-title { font-size: 17px; }
   .proclaim.hatch .proclaim-line { font-size: 14px; margin-top: 4px; }
 }
@@ -273,11 +273,22 @@
   .hold-screen .isle-window { height: clamp(120px, 100svh - 197px, 196px); }
   .hold-screen .hold-omens:empty + .isle-window { height: clamp(135px, 100svh - 157px, 232px); }
 }
-@media (min-width: 500px) and (max-width: 720px) and (max-height: 440px) {
+@media (min-width: 500px) and (max-width: 559px) and (max-height: 440px) {
   body[data-route="hold"] .hold-screen .rites { padding: 3px; }
   body[data-route="hold"] .hold-screen .rite { flex-direction: row; gap: 4px; min-height: 40px; }
   .hold-screen .rite-mark { width: 20px; height: 20px; }
   .hold-screen .rite-mark svg { width: 18px; height: 18px; }
+}
+/* Short landscape phones still scroll the page. Keep the isle beside
+   the panels so it stays in sight all the way through the roster. */
+@media (min-width: 560px) and (max-width: 720px) and (max-height: 440px) {
+  .proclaim.hatch { bottom: max(8px, env(safe-area-inset-bottom)); width: 45vw; }
+  .hold-screen .isle-window { display: none; }
+  .hold-screen .hud > :not(.topbar) { width: 48%; margin-left: auto; }
+  /* Reserve the same sticky row for one-line labels and a wrapped Ride Home. */
+  .hold-screen .hold-card, .hold-screen .roster-panel { scroll-margin-top: calc(75px + env(safe-area-inset-top)); padding: 10px; }
+  body[data-route="hold"] .hold-screen .rite { min-height: 58px; padding-block: 2px; gap: 2px; }
+  body[data-route="hold"] .hold-screen .rite b { font-size: 12px; }
 }
 
 /* Keep the four headings within reach while browsing a long list of circles. */

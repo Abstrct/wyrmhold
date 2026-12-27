@@ -4,7 +4,7 @@ body[data-route="gate"] .path { display: none; }
   --rim: clamp(24px, 3.6vw, 84px);
   --trim: #dcba79;
   --trim-line: #e5ba705e;
-  --edge: max(env(safe-area-inset-left), env(safe-area-inset-right), var(--rim));
+  --edge: max(var(--safe-left), var(--safe-right), var(--rim));
   isolation: isolate; position: absolute; inset: 0; min-height: 0;
   background: #070e20; overflow-y: auto;
   display: grid; grid-template-rows: auto 1fr auto;
@@ -30,7 +30,7 @@ body[data-route="gate"] .path { display: none; }
 /* The roads share the horizon with the crest. */
 .gate .topbar.glass {
   position: relative; z-index: 4; display: flex; flex-wrap: nowrap; gap: clamp(14px, 2.6vw, 52px);
-  padding: env(safe-area-inset-top) var(--edge) 0; border: 0; border-bottom: 1px solid var(--trim-line);
+  padding: var(--safe-top) var(--edge) 0; border: 0; border-bottom: 1px solid var(--trim-line);
   border-radius: 0; background: linear-gradient(#050a19da, #070e20a6);
   backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: 0 6px 28px #02081c30;
 }
@@ -115,7 +115,7 @@ body[data-route="gate"] .path { display: none; }
 
 /* A strip of real holds, in the order the sky remembers them. */
 .gate-foot { border-top: 1px solid var(--trim-line); display: flex; align-items: center; gap: 2.3vw;
-  position: relative; padding: 0 var(--edge) env(safe-area-inset-bottom); background: #040917bf; min-width: 0; }
+  position: relative; padding: 0 var(--edge) var(--safe-bottom); background: #040917bf; min-width: 0; }
 .visitors-heading, .gate-foot .visit-atlas { display: flex; align-items: center; gap: 12px; flex: none; color: #e6c483; }
 .visitors-heading { font: 600 clamp(12px, 1vw, 16px) var(--display); letter-spacing: .08em; }
 .visitors { min-height: clamp(60px, 7.6vh, 100px); flex: 1; display: flex; align-items: center; overflow-x: auto; scrollbar-width: none; white-space: nowrap; gap: 14px;
@@ -168,15 +168,17 @@ body[data-route="gate"] .path { display: none; }
   .gate .gate-welcome { max-width: 90%; text-shadow: 0 1px 4px black; }
 }
 @media (max-width: 600px) and (orientation: portrait) {
-  .gate-art { height: 64%; }
+  /* Keep the tip of the sword clear of the gold crest as Safari's
+     toolbar takes space away from the illustration. */
+  .gate-art { height: clamp(48%, 100% - 324px, 64%); }
   .gate-art img { object-position: 76% 50%; }
-  .gate .gate-main { padding: 38svh 0 max(3svh, 16px); }
+  .gate .gate-main { padding: 26svh 0 max(3svh, 16px); }
   .gate .topbar.glass { gap: 2px; }
   .gate .bar-actions { gap: 0 !important; }
   .gate .topbar .nav-menu { font-size: 13px; padding: 0 6px; }
   .gate .topbar .bar-actions .btn.small[data-tut="soulstone"] { padding: 0 9px; gap: 5px; font-size: 12.5px; min-height: 44px; max-width: 34vw; margin-left: 4px; }
   .gate .bar-actions .nag { padding: 0 10px; }
-  .gate .gate-foot { gap: 12px; flex-wrap: wrap; padding: 2px max(var(--edge), 16px) calc(4px + env(safe-area-inset-bottom)); row-gap: 0; }
+  .gate .gate-foot { gap: 12px; flex-wrap: wrap; padding: 2px max(var(--edge), 16px) calc(4px + var(--safe-bottom)); row-gap: 0; }
   .gate-foot .visit-atlas { margin-left: auto; }
   .visitors { order: 1; flex-basis: 100%; min-height: 44px; padding: 0 6px; mask-image: linear-gradient(90deg, black 92%, transparent); }
   .gate-motto { font-size: min(5.7vw, 26px); }
@@ -201,7 +203,7 @@ body[data-route="gate"] .path { display: none; }
   .gate .crest { width: 34px; height: 34px; }
   .gate-art img { object-position: 50% 56%; }
   .gate .gate-main { padding: 7px 0; }
-  .gate-lockup { width: 45vw; margin-left: 3vw; }
+  .gate-lockup { width: 45vw; margin-left: var(--edge); }
   .gate-crown { width: min(27%, 24vh); }
   .wordmark { font-size: min(7.15vw, 14vh); }
   .gate-rule { margin: 0 0 2.5%; }
@@ -221,10 +223,12 @@ body[data-route="gate"] .path { display: none; }
   .gate-welcome:not(:empty) + .oath-call { margin-top: 12px; }
 }
 @media (max-height: 355px) and (orientation: landscape) {
-  .gate-lockup:has(.gate-welcome:not(:empty)) .gate-crown { display: none; }
   .gate .gate-main { padding-block: 4px; }
   .gate .gate-welcome { font-size: 15px; line-height: 1.15; }
   .gate-welcome:not(:empty) + .oath-call { margin-top: 9px; }
+  .gate-crown { display: none; }
+  .wordmark { font-size: min(7.15vw, 13svh); }
+  .oath-call { margin-top: 2.5svh; }
 }
 @media (prefers-reduced-motion: reduce) {
   .cinders { display: none; }
@@ -239,8 +243,7 @@ body[data-route="gate"] .path { display: none; }
   .gate .topbar .bar-actions:has(.nag:not([hidden])) [data-tut="soulstone"] .glyph { display: inline; }
 }
 @media (max-height: 680px) and (orientation: portrait) {
-  .gate-art { height: 59%; }
-  .gate .gate-main { padding-top: 35svh; }
+  .gate .gate-main { padding-top: 24svh; }
   .gate-options { margin-top: 0; }
   .oath-call { min-height: 52px; }
 }

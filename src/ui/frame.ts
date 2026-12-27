@@ -143,10 +143,12 @@ function openGloss(anchor: HTMLElement, key: string) {
     h('p', null, what), h('p', { class: 'more' }, more));
   const place = () => {
     const r = anchor.getBoundingClientRect();
+    const css = getComputedStyle(panel);
+    const edge = (side: string) => Math.max(8, parseFloat(css.getPropertyValue('--safe-' + side)) || 0);
     const top = Math.max(8, r.bottom + 8);
-    panel.style.left = Math.max(8, Math.min(innerWidth - panel.offsetWidth - 8, r.left + r.width / 2 - panel.offsetWidth / 2)) + 'px';
+    panel.style.left = Math.max(edge('left'), Math.min(innerWidth - panel.offsetWidth - edge('right'), r.left + r.width / 2 - panel.offsetWidth / 2)) + 'px';
     panel.style.top = top + 'px';
-    panel.style.maxHeight = Math.max(0, innerHeight - top - 8) + 'px';
+    panel.style.maxHeight = Math.max(0, innerHeight - top - edge('bottom')) + 'px';
   };
   const outside = (e: Event) => { if (!panel.contains(e.target as Node) && !anchor.contains(e.target as Node)) closeGloss(); };
   const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); dismiss(); } };

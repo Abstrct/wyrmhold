@@ -39,6 +39,9 @@ export function go(route: string, opts: { replace?: boolean; again?: boolean } =
   const same = route.replace(/\/+$/, '') === here() || (route === '/' && here() === '/');
   if (same && !opts.again) return;
   if (!same) history[opts.replace ? 'replaceState' : 'pushState'](null, '', url(route));
+  // Phones scroll the document. A new road starts at the top, while
+  // Back, Forward and an in-place mark retain their own scroll position.
+  if (window.scrollY || window.scrollX) window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
   tell();
 }
 

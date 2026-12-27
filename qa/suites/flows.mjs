@@ -48,6 +48,57 @@ export default async function (t, ctx) {
     expect.noErrors(page.errors(ALLOW), 'console');
   });
 
+  await t.test('a phone can browse a long coven directory without losing the name or burying the oath', 'S1', async (c) => {
+    const world = ctx.worldLib.standardSky(ctx.ledger.lcdUrl).w;
+    for (let i = 4; i <= 17; i++) {
+      ctx.worldLib.addGuild(world, { name: 'Watersong Lodge ' + i, endpointBase: ctx.ledger.lcdUrl });
+    }
+    const previous = ctx.ledger.world, viewport = page.viewport;
+    ctx.ledger.world = world;
+    try {
+      await openGame(page, ctx.app.url, '#/', { viewport: { width: 760, height: 290, mobile: true } });
+      await page.clickSel('[data-tut=begin]');
+      await page.waitFor(`document.querySelector('.oath-start') && !document.querySelector('.soulstone').getAnimations().some(a => a.playState === 'running')`);
+      const fits = () => page.eval(`const box = document.querySelector('.soulstone');
+        return box.scrollHeight <= box.clientHeight + 1 && box.scrollWidth <= box.clientWidth + 1;`);
+      expect.ok(await fits(), 'both starting paths fit above the fold in landscape');
+      await page.screenshot(c.evidencePath('oath-sideways.png'));
+      await page.clickSel('.veil button.choice', { text: 'forge a soulstone' });
+      await page.waitFor(`!!document.querySelector('.veil #kept')`);
+      await page.clickSel('.veil .btn.ghost', { text: 'Remind me later' });
+      await page.waitFor(`!!document.querySelector('.oath-directory summary')`, { what: 'a compact coven picker' });
+      await page.clickSel('#warden-name');
+      await page.type('Cloud Runner');
+      expect.ok(await page.eval(`const submit = document.querySelector('.oath-submit'), box = document.querySelector('.soulstone');
+        return submit.getBoundingClientRect().bottom <= box.getBoundingClientRect().bottom;`),
+        'the landscape action is reachable without scrolling past the directory');
+      await page.setViewport(390, 720, { mobile: true });
+      expect.ok(await fits(), 'the default coven, terms and action fit together');
+      await page.screenshot(c.evidencePath('oath-directory.png'));
+      const open = async () => {
+        await page.clickSel('.oath-directory summary');
+        await page.waitFor(`document.activeElement.matches('.oath-directory [aria-checked="true"]')`, { what: 'focus on the chosen coven' });
+      };
+      await open();
+      expect.eq(await page.eval(`document.querySelectorAll('.oath-directory [role=radio]').length`), 17, 'all covens can be browsed');
+      await page.key('ArrowUp');
+      await page.key('Escape');
+      expect.ok(await page.eval(`document.activeElement.matches('.oath-directory:not([open]) summary') &&
+        document.activeElement.textContent.includes('Watersong Lodge 17')`), 'arrow wraps to the last choice and Escape closes just the list');
+      await open();
+      await page.clickSel('.oath-directory [role=radio]', { text: 'The Gilded Mire' });
+      await page.setViewport(667, 295, { mobile: true });
+      expect.ok(await page.eval(`document.querySelector('.oath-directory:not([open]) summary')?.textContent.includes('The Gilded Mire') &&
+        document.querySelector('#warden-name').value === 'Cloud_Runner' && !document.querySelector('.oath-submit').disabled`),
+        'choosing a coven and turning the phone preserve the name and choice');
+      expect.noErrors(page.errors(ALLOW));
+    } finally {
+      ctx.ledger.world = previous;
+      await page.recycle();
+      await page.setViewport(viewport.width, viewport.height, viewport);
+    }
+  });
+
   await t.test('the oath skips unavailable covens and can refresh an empty list without losing the name', 'S1', async () => {
     const { hearth, mire, watch } = ctx.sky.guilds;
     const home = w.guilds.get(hearth.id), other = w.guilds.get(mire.id), absent = w.guilds.get(watch.id);
@@ -102,7 +153,9 @@ export default async function (t, ctx) {
       const words = await page.eval(`document.querySelectorAll('.veil .words span').length`);
       expect.eq(words, 24, 'twenty-four soul-words are shown');
       expect.ok(await page.eval(`[...document.querySelectorAll('.veil .btn.gold')].find((b) => /choose a coven/.test(b.textContent)).disabled`), 'the way on waits until the words are kept');
-      await page.screenshot(c.evidencePath('oath-2-words.png'));
+      // Even a newly forged test phrase stays out of the screenshot archive.
+      expect.ok(await page.eval(`const list = document.querySelector('.veil .words'); return list.scrollWidth <= list.clientWidth + 1;`),
+        'all words fit their panel');
       await page.clickSel('.veil #kept');
       await page.clickSel('.veil .btn.gold', { text: 'choose a coven' });
       // step 3: a name and a coven

@@ -1,6 +1,7 @@
 /* The Oath: binding a soulstone (the wallet), keeping its soul-words, swearing to a coven (guild
  * signup through the guild's signer) and seeking an isle (MsgPlanetExplore) — and, once sworn, the
  * soulstone itself: its address, its soul-words, and forgetting it. Keys never leave this tab. */
+import './oath.css';
 import { h, clear, confirmBox, toast, keepFocus, holdFocus } from '../core/dom';
 import { ROUTE_EVENT, go, here } from '../core/nav';
 import { wallet } from '../wallet/wallet';
@@ -67,6 +68,7 @@ export function openOath(start?: unknown) {
   let coven = '';
   let covens: GuildEntry[] | null = null;
   let loadingCovens = false;
+  let browsingCovens = false;
   let revealed = '';
   let revealing = false;
   let busy = false;
@@ -81,7 +83,7 @@ export function openOath(start?: unknown) {
   let seekClaim = '';   // the isle rite, whose failure this dialog tells while it is open
 
   const head = (eyebrow: string, title: string) => h('div', { class: 'row between oath-head' },
-    h('div', null, h('p', { class: 'eyebrow' }, eyebrow), h('h2', { id: 'oath-title', tabindex: '-1', style: { marginTop: '6px' } }, title)),
+    h('div', null, h('p', { class: 'eyebrow' }, eyebrow), h('h2', { id: 'oath-title', tabindex: '-1' }, title)),
     h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Close', onclick: close }, icon(ICON.close)));
 
   /** Where this step sits on the road: 0 soulstone, 1 soul-words, 2 coven, 3 isle. */
@@ -141,11 +143,28 @@ export function openOath(start?: unknown) {
     if (!covens.length) return h('div', { class: 'stack' },
       h('p', { class: 'muted', role: 'status' }, 'No coven can take your oath right now. Your name will stay here while you try again.'),
       h('button', { type: 'button', class: 'btn small', onclick: () => void loadCovens(true) }, 'Check again'));
+    // Keep short lists visible. A large directory should cost a tap to browse,
+    // without making everyone scroll through it to reach the terms of the oath.
+    const summary = h('summary', { 'data-key': 'coven-picker', 'aria-describedby': 'oath-coven-label' });
     const list = h('div', { class: 'stack', role: 'radiogroup', 'aria-label': 'Covens' });
+    const directory = covens.length > 3
+      ? h('details', { class: 'oath-directory', open: browsingCovens }, summary, list) : null;
+    function finishPicking() {
+      if (!directory) return;
+      directory.open = browsingCovens = false;
+      summary.focus({ preventScroll: true });
+      summary.scrollIntoView({ block: 'nearest' });
+    }
+    function select(id: string) {
+      coven = id;
+      draw();
+      onPick();
+    }
+    const gem = (id: string) => h('span', { class: 'gem', style: { background: covenColor(id), boxShadow: `0 0 12px ${covenColor(id)}` } });
     const choices = covens.map((g) => {
       const nm = covenName(g.id, g.meta?.name);
-      return h('button', { type: 'button', role: 'radio', 'data-key': g.id, class: 'choice', onclick: () => { coven = g.id; draw(); onPick(); } },
-        h('span', { class: 'row' }, h('span', { class: 'gem', style: { background: covenColor(g.id), boxShadow: `0 0 12px ${covenColor(g.id)}` } }),
+      return h('button', { type: 'button', role: 'radio', 'data-key': g.id, class: 'choice', onclick: () => { select(g.id); finishPicking(); } },
+        h('span', { class: 'row' }, gem(g.id),
           // each coven's own words about itself, when it has published some
           // shown only when it reads true as written: the word-swapper would garble a coven's own sentence
           h('span', null, nm, g.meta?.description && speak(g.meta.description) === g.meta.description ? h('small', null, short(g.meta.description)) : '')),
@@ -159,16 +178,40 @@ export function openOath(start?: unknown) {
         b.setAttribute('aria-checked', String(selected));
         b.tabIndex = selected ? 0 : -1;
       }
+      const current = covens?.find(g => g.id === coven);
+      if (directory && current) {
+        summary.replaceChildren(gem(current.id),
+          h('span', null, covenName(current.id, current.meta?.name),
+            current.id === DEFAULT_GUILD ? h('small', null, 'Good for a first oath') : null),
+          h('span', { class: 'coven-change' }, h('span', null, 'Change'), h('span', null, 'Done'), icon('M6 9l6 6 6-6', 16)));
+      }
     };
     list.addEventListener('keydown', e => {
-      if (!['ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown'].includes(e.key)) return;
+      if (!['ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown', 'Home', 'End'].includes(e.key)) return;
       e.preventDefault();
       const step = e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 1;
-      const next = choices[(choices.indexOf(e.target as HTMLButtonElement) + step + choices.length) % choices.length];
-      next.click(); next.focus();
+      const index = e.key === 'Home' ? 0 : e.key === 'End' ? choices.length - 1
+        : (choices.indexOf(e.target as HTMLButtonElement) + step + choices.length) % choices.length;
+      select(choices[index].dataset.key!);
+      choices[index].focus();
+    });
+    directory?.addEventListener('toggle', () => {
+      if (!directory.isConnected || browsingCovens === directory.open) return;
+      browsingCovens = directory.open;
+      if (browsingCovens) {
+        summary.scrollIntoView({ block: 'start' });
+        choices.find(b => b.tabIndex === 0)?.focus();
+      }
+    });
+    directory?.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && directory.open) {
+        e.preventDefault();
+        e.stopPropagation();
+        finishPicking();
+      }
     });
     draw();
-    return list;
+    return directory || list;
   }
 
   async function swear() {
@@ -342,10 +385,9 @@ export function openOath(start?: unknown) {
     }
 
     if (mode === 'choose') {
-      body.append(head('The Oath', 'Bind your soulstone'),
-        road(0),
-        h('div', { class: 'stone-intro' }, portrait('soulstone', 68), h('p', null, 'Your soulstone seals the rites you choose. It stays in this browser. Keep its secret words to bring your warden to another device.')),
-        h('div', { class: 'stack', style: { marginTop: '14px' } },
+      body.append(h('div', { class: 'oath-road' }, head('The Oath', 'Bind your soulstone'), road(0)),
+        h('div', { class: 'stone-intro' }, portrait('soulstone', 68), h('p', null, 'Your soulstone seals your rites and stays in this browser. Keep its secret words to bring your warden to another device.')),
+        h('div', { class: 'stack oath-start' },
           h('button', { type: 'button', class: 'choice', disabled: busy, onclick: async () => {
             busy = true; paint();
             try { if (wallet.state === 'empty') await wallet.createInstant(); revealed = await wallet.revealPhrase(''); mode = 'keep'; }
@@ -387,7 +429,7 @@ export function openOath(start?: unknown) {
 
     // coven (soulstone bound, no warden yet)
     const rule = h('p', { class: 'rule', id: 'name-rule', role: 'status' });
-    const sworn = h('button', { type: 'button', class: 'btn gold block', style: { marginTop: '18px', minHeight: '52px' }, onclick: swear }) as HTMLButtonElement;
+    const sworn = h('button', { type: 'button', class: 'btn gold block oath-submit', onclick: swear });
     const check = () => {
       const why = nameProblem(name);
       rule.className = 'rule' + (why && why !== 'empty' ? ' bad' : !why ? ' ok' : '');
@@ -404,22 +446,26 @@ export function openOath(start?: unknown) {
       name = fixed; check();
     } }) as HTMLInputElement;
     const roll = h('button', { type: 'button', class: 'btn small', title: 'Suggest a name', onclick: () => { name = pick(FIRST) + pick(LAST); nameIn.value = name; check(); } }, 'Suggest one');
-    body.append(head('The Oath', 'Name your warden'),
-      road(2),
-      h('div', { class: 'field' }, h('label', { for: 'warden-name' }, 'Your warden’s name'), h('div', { class: 'row oath-name' }, nameIn, roll), rule),
-      h('p', { class: 'label', style: { marginTop: '18px' } }, 'Choose a coven'),
-      h('p', { class: 'muted', style: { margin: '4px 0 10px', fontSize: '14px' } }, 'A coven shares its leyline so your first rites have mana. Unsure? Take the first one.'),
-      covenPicker(check),
+    body.append(h('div', { class: 'oath-road' }, head('The Oath', 'Name your warden'), road(2)),
+      h('div', { class: 'oath-enlist' },
+        h('div', { class: 'field' }, h('label', { for: 'warden-name' }, 'Your warden’s name'), h('div', { class: 'row oath-name' }, nameIn, roll), rule),
+        h('div', { class: 'oath-coven' },
+          h('p', { class: 'label', id: 'oath-coven-label' }, 'Choose a coven', covens && covens.length > 3 ? ' · ' + covens.length + ' open' : ''),
+          h('p', { class: 'muted' }, 'Your coven shares mana for your first rites.'),
+          covenPicker(check))),
       // the time it takes, said once and plainly before the oath (players learned it too late, 2026-10-13)
-      h('p', { class: 'muted oath-time', style: { margin: '16px 0 0', fontSize: '14px' } },
-        'Know before you swear: a beast takes minutes to an hour or so to summon, even while Wyrmhodl is closed. Wildroot takes days: wake your Delver and your Cauldron once a day, for a few minutes of chanting each, and brew it before raiders steal it. While open, Wyrmhodl chants with this device’s spare strength, which can warm a phone.'),
+      h('p', { class: 'muted oath-time' },
+        'Beasts take minutes to an hour or so to summon, even while Wyrmhodl is closed. Wildroot takes days. Wake your Delver and Cauldron once a day for a few minutes of chanting each. Brew your wildroot before raiders steal it. While open, Wyrmhodl chants with this device’s spare strength, which can warm a phone.'),
       sworn,
       // a refusal is told under the button that asked
       swearErr ? h('p', { class: 'inline-err', role: 'alert' }, icon(ICON.warn, 15), h('span', null, swearErr)) : '');
     check();
   }
   // empire.onChange calls back at once: wire listeners only after the state above exists.
-  offs = [wallet.onChange(() => paint()), enlisting.onChange(() => paint()), empire.onChange(() => paint()), txq.onChange(() => { if (sworeHere) paint(); })];
+  offs = [wallet.onChange(() => paint()), enlisting.onChange(() => paint()), empire.onChange(() => {
+    // This step has no live empire data. Keep the native keyboard and expanded list in place.
+    if (!body.querySelector('#warden-name')) paint();
+  }), txq.onChange(() => { if (sworeHere) paint(); })];
   // A second confirmation, such as Forget, owns Escape while it is open.
   holdFocus(veil, body.querySelector('input:not([type=checkbox]), textarea, button.choice, .btn.gold'), close);
   window.addEventListener(ROUTE_EVENT, close);

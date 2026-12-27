@@ -107,6 +107,7 @@ export function hold(ctx: Ctx): Screen {
   // "While you were away" leads in the right column or above both panels when they stack.
   const stacked = matchMedia(`${PHONE_UPRIGHT}, ${PHONE_SIDEWAYS}`);
   const narrow = matchMedia('(max-width: 980px) and (min-height: 561px)');
+  const compact = matchMedia('(min-width: 560px) and (max-width: 720px) and (max-height: 440px)');
   const isleWindow = h('div', { class: 'isle-window', 'aria-hidden': 'true' });
   const guideDock = watching ? null : h('div', { class: 'hold-guide' });
   const columns = h('div', { class: 'cols through' }, rosterPanel, colR);
@@ -120,7 +121,9 @@ export function hold(ctx: Ctx): Screen {
     const side = stacked.matches;
     if (side || narrow.matches) {
       if (omens.nextElementSibling !== isleWindow) isleWindow.before(omens);
-      if (rites.nextElementSibling !== columns) columns.before(rites);
+      // A second notice can push the whole row of rites off a short phone.
+      const afterRites = compact.matches ? banner : columns;
+      if (rites.nextElementSibling !== afterRites) afterRites.before(rites);
     } else {
       // Notices occupy the gap above the isle without pushing both side panels down.
       if (omens.nextElementSibling !== colR) colR.before(omens);
@@ -756,11 +759,12 @@ export function hold(ctx: Ctx): Screen {
     placeHeralds();
     const rightCol = el.querySelector('.cols > .col-r') as HTMLElement | null;
     const right = rightCol && [...rightCol.children].some((k) => !(k as HTMLElement).hidden && (k as HTMLElement).offsetHeight > 0) ? rightCol : null;
+    const sideways = stacked.matches && !isleWindow.clientHeight;
     const g = openSky(canvas, {
       window: isleWindow,
       tops: [bar.el, banner, omens], bottoms: [rites, !ctl ? document.querySelector('.proclaim.hatch') : null,
-        !ctl && matchMedia(PHONE_SIDEWAYS).matches ? document.querySelector('.path:has(.path-pill)') : null],
-      sides: matchMedia(PHONE_SIDEWAYS).matches ? [columns, banner, omens, rites] : [rosterPanel, right],
+        !ctl && sideways ? document.querySelector('.path:has(.path-pill)') : null],
+      sides: sideways ? [columns, banner, omens, rites, guideDock] : [rosterPanel, right],
     });
     // the isle was framed for a gap about 45% of the screen wide: stand back when the gap is narrower
     if (ctl && g) ctl.frame(g.dx, g.dy, fitFor(g, 0.45, 1.4), g);
@@ -924,7 +928,7 @@ export function hold(ctx: Ctx): Screen {
     if (/DefenseSet|StealthActivate/.test(urls)) ctl.rite('ward');
   });
   const short = matchMedia('(max-height: 780px)');
-  const media = [stacked, narrow, short];
+  const media = [stacked, narrow, short, compact];
   for (const mq of media) mq.addEventListener('change', paint);
   const offs = [empire.onChange(paint), wallet.onChange(paint), txq.onChange(updateSwitches), onLanded, () => clearTimeout(slowCheck), () => clearTimeout(turnTimer), () => guideSize?.disconnect(), () => arrival?.dispose(),
     () => { heraldSize?.disconnect(); document.body.style.removeProperty('--after-omens'); },

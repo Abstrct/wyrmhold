@@ -1,0 +1,93 @@
+/* The directory expands in the existing scroll, so a long list never
+   traps a swipe in a second panel. */
+.soulstone #oath-title { margin-top: 6px; }
+.soulstone .oath-start { margin-top: 14px; }
+.soulstone .oath-coven { margin-top: 18px; }
+.soulstone .oath-coven > .label { margin: 0; color: var(--muted); }
+.soulstone .oath-coven > .muted { margin: 4px 0 10px; font-size: 14px; }
+.soulstone .oath-time { margin: 16px 0 0; font-size: 14px; }
+.soulstone .oath-submit { margin-top: 18px; min-height: 52px; }
+.oath-directory summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 54px;
+  scroll-margin-top: 10px;
+  padding: 8px 14px;
+  border: 1px solid rgba(232, 200, 114, .6);
+  border-radius: 10px;
+  background: linear-gradient(112deg, #d2974029, #c9883709);
+  color: var(--ink);
+  font-size: 17px;
+  cursor: pointer;
+  list-style: none;
+}
+.oath-directory summary::-webkit-details-marker { display: none; }
+.oath-directory summary:hover { border-color: var(--gold); }
+.oath-directory summary small { display: block; color: var(--verdigris); font-size: 13px; }
+.oath-directory .coven-change {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 15px;
+  color: var(--gold-hi);
+}
+.oath-directory:not([open]) .coven-change span:last-of-type,
+.oath-directory[open] .coven-change span:first-of-type { display: none; }
+.oath-directory[open] .coven-change svg { transform: rotate(180deg); }
+.oath-directory [role=radiogroup] { margin-top: 8px; }
+.oath-directory .choice { scroll-margin-block: 8px; }
+
+@media (max-width: 520px), (max-height: 480px) {
+  .veil > .scroll.soulstone {
+    padding: 20px 18px;
+    background-size: 24px 24px, 24px 24px, 24px 24px, 24px 24px, auto, auto;
+  }
+  .soulstone .oath-steps { margin-top: 8px; }
+  .soulstone .stone-intro { padding: 10px 0 0; gap: 12px; }
+  .soulstone .stone-intro p { line-height: 1.35; font-size: 15px; }
+  .soulstone .oath-start { margin-top: 10px; }
+  .soulstone .oath-start .choice { padding: 8px 10px; font-size: 16px; }
+  .soulstone .oath-coven { margin-top: 12px; }
+  .soulstone .oath-coven > .muted { margin-bottom: 6px; line-height: 1.3; }
+  .soulstone .oath-time { margin-top: 12px; line-height: 1.35; }
+  .soulstone .oath-submit { margin-top: 12px; min-height: 46px; }
+  .soulstone .oath-name { gap: 6px; }
+  .soulstone .oath-name .btn { min-height: 44px; padding-inline: 9px; }
+  .oath-directory summary { padding: 7px 10px; gap: 7px; }
+  .oath-directory [role=radio].choice { padding: 9px 12px; }
+}
+
+/* Sideways, share the first row with the road and give each path its own half. */
+@media (min-width: 500px) and (max-height: 480px) {
+  .veil > .scroll.soulstone { max-width: 740px; padding: 18px 22px; }
+  .soulstone .oath-road {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 12px;
+  }
+  .soulstone .oath-road .oath-head { display: contents; }
+  .soulstone .oath-road .icon-btn { grid-area: 1 / 3; }
+  .soulstone #oath-title { margin-top: 3px; font-size: 22px; padding-bottom: 0; background: none; }
+  .soulstone .oath-road .oath-steps { margin: 0; }
+  .soulstone .oath-steps li:not(.now):not(.run) .t, .soulstone .oath-steps li + li::before { display: none; }
+  .soulstone .oath-steps li { padding-inline: 4px; }
+  .soulstone .stone-intro .beast-portrait { max-width: 48px; max-height: 48px; }
+  .veil > .scroll.soulstone:has(.oath-enlist) { padding-block: 14px; }
+  .soulstone .oath-start,
+  .soulstone .oath-enlist:has(.oath-directory:not([open])),
+  .soulstone .oath-directory [role=radiogroup] {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .soulstone .oath-enlist > * { margin-top: 6px; }
+  .soulstone .oath-enlist .field { gap: 4px; }
+  .soulstone .oath-coven:has(.oath-directory:not([open])) { display: flex; flex-direction: column; gap: 3px; }
+  .soulstone .oath-coven:has(.oath-directory:not([open])) > .muted { order: 1; margin: 0; }
+  .oath-directory summary { min-height: 44px; padding-block: 4px; line-height: 1.14; }
+  .soulstone .oath-time { margin-top: 6px; line-height: 1.27; }
+  .soulstone .oath-submit { margin-top: 8px; min-height: 44px; }
+}

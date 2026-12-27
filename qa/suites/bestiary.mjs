@@ -131,6 +131,67 @@ export default async function (t, ctx) {
     await page.waitFor(framed, { what: 'Wyrm below the meters' });
     expect.noErrors(page.errors(ALLOW));
   });
+  await t.test('a short phone keeps the trial, verdict and score in view when turned', 'S1', async (c) => {
+    await openGame(page, ctx.app.url, '#/bestiary/trial', { viewport: { width: 320, height: 480, mobile: true } });
+    await awake(page);
+    await page.eval('await document.fonts.ready');
+    // clickSel scrolls its target into view and would hide a lost scroll position.
+    const visible = selector => page.waitFor(`(() => {
+      const el = document.querySelector('${selector}');
+      if (!el) return false;
+      const r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+      return r.top >= 0 && r.bottom <= innerHeight + 1 && r.left >= 0 && r.right <= innerWidth &&
+        el.contains(document.elementFromPoint(x, y)) && { x, y };
+    })()`, { what: selector + ' fully in view' });
+    const press = async selector => {
+      const { x, y } = await visible(selector);
+      await page.click(x, y);
+    };
+    const turn = async (width, height) => {
+      await page.setViewport(width, height, { mobile: true });
+      // Give media query changes a chance to update the scroll position.
+      await page.eval('for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);');
+    };
+    await visible('.trial-answer');
+    await turn(760, 290);
+    await visible('.trial-answer');
+    await page.waitFor(`(() => {
+      const view = window.__wyrmStage?.camera.view;
+      const panel = document.querySelector('.folio-sheet').getBoundingClientRect();
+      return view?.enabled && Math.abs(view.fullWidth / 2 - view.offsetX - panel.left / 2) < 4;
+    })()`, { what: 'the dais beside the trial' });
+    await page.screenshot(c.evidencePath('trial-landscape.png'));
+    await press('.trial-hint');
+    await visible('.trial-realm');
+    await visible('.trial-answer:last-child');
+    await press('.trial-answer');
+    await visible('.trial-next');
+    await turn(320, 480);
+    await visible('.trial-verdict');
+    await press('.trial-next');
+    await visible('.trial-count');
+    // iOS 18.6 can leave a newly unhidden button below the bottom toolbar
+    // even after scrollIntoView. Exercise the correction on this round only.
+    await turn(402, 678);
+    await page.eval("document.querySelector('.trial-next').scrollIntoView = () => {}");
+    await press('.trial-answer');
+    await visible('.trial-next');
+    await press('.trial-next');
+    await turn(667, 295);
+    await visible('.trial-question');
+    expect.includes(await page.eval(`document.querySelector('.trial-count').textContent`), 'Mark 3 of 5', 'same round');
+    for (let i = 2; i < 5; i++) {
+      await page.clickSel('.trial-answer');
+      await press('.trial-next');
+    }
+    await visible('.trial-result');
+    await turn(760, 290);
+    await visible('.trial-result');
+    await visible('.trial-enter');
+    await visible('.trial-replay .btn');
+    await page.screenshot(c.evidencePath('score-landscape.png'));
+    expect.noErrors(page.errors(ALLOW));
+  });
   await t.test('on a phone, the trial opens even with panels tucked away, scores five marks once and sends no rite', 'S1', async (c) => {
     const before = ctx.ledger.broadcasts || 0;
     await openGame(page, ctx.app.url, '#/bestiary/trial', { viewport: { width: 390, height: 844, mobile: true },

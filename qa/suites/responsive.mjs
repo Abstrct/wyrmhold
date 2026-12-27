@@ -16,6 +16,87 @@ const PRIMARY = { '#/': '[data-tut=begin]', '#/hold': 'nav.rites .rite', '#/best
 
 export default async function (t, ctx) {
   const page = await ctx.newPage();
+  await t.test('Safari toolbar, camera cutout and home indicator leave room to scout and ride', 'S1', async (c) => {
+    const { me, foe } = ctx.sky;
+    const viewport = { width: 874, height: 318, mobile: true };
+    await openGame(page, ctx.app.url, '#/', { viewport });
+    // Match an iPhone 16 Pro with Safari's address and tab bars both showing.
+    const cutout = () => page.eval(`const css = document.documentElement.style;
+      for (const edge of ['left', 'right']) css.setProperty('--safe-' + edge, '62px');
+      css.setProperty('--safe-bottom', '21px');`);
+    await cutout();
+    const fits = (selector) => page.eval(`(() => {
+      const el = document.querySelector(${JSON.stringify(selector)});
+      if (!el) return false;
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.left >= 62 && r.right <= innerWidth - 62 &&
+        r.top >= 0 && r.bottom <= innerHeight - 21 + 1 && el.scrollWidth <= el.clientWidth + 1;
+    })()`);
+    await page.waitFor("document.querySelector('.visit-atlas') && document.fonts.status === 'loaded'");
+    expect.ok(await fits('.visit-atlas'), 'the Gate footer clears the home indicator');
+    await sleep(700);
+    await page.screenshot(c.evidencePath('safe-gate.png'));
+    await go(page, '#/atlas/' + foe.pid);
+    await page.waitFor("!!document.querySelector('.atlas-expand')");
+    await awake(page);
+    await sleep(650);
+    for (const sel of ['.topbar', '.atlas-star', '.atlas-expand', '.atlas-route'])
+      expect.ok(await fits(sel), sel + ' is in the safe area');
+    await page.screenshot(c.evidencePath('safe-atlas.png'));
+    await page.clickSel('.atlas-route');
+    await page.waitFor("!!document.querySelector('.sk-hud')");
+    await awake(page);
+    expect.ok(await fits('.sk-hud .topbar'), 'Skirmish controls remain clear');
+    expect.ok(await page.eval("!document.querySelector('.sk-ours')?.offsetHeight"), 'guests see a single invitation');
+    await page.screenshot(c.evidencePath('safe-battle.png'));
+    await openGame(page, ctx.app.url, '#/hold', { sworn: true, playerId: me.pid, viewport: { width: 390, height: 645, mobile: true } });
+    await page.waitFor("!!document.querySelector('.roster-panel .item')");
+    await page.eval('window.scrollTo(0, 200)');
+    await page.waitFor('scrollY > 50');
+    await page.eval(`(await import('/src/core/nav.ts')).go('/atlas/${foe.pid}')`);
+    await page.waitFor("!!document.querySelector('.atlas-expand')");
+    expect.eq(await page.eval('window.scrollY'), 0, 'a new road opens at the top on a phone');
+    await page.setViewport(viewport.width, viewport.height, { mobile: true });
+    await cutout();
+    await page.waitFor("document.querySelector('.topbar .meter') && document.querySelector('.world-home:not([hidden])')");
+    await sleep(500);
+    await page.screenshot(c.evidencePath('safe-meters.png'));
+    expect.ok(await fits('.topbar'), 'all five meters and camera controls fit');
+    await page.clickSel('.topbar .nav-menu');
+    expect.ok(await fits('.nav-open .nav'), 'the road menu stays within reach');
+    await page.key('Escape');
+    await page.setViewport(780, 290, { mobile: true });
+    await page.eval(`for (const edge of ['left', 'right']) document.documentElement.style.setProperty('--safe-' + edge, '50px');`);
+    await sleep(400);
+    await page.screenshot(c.evidencePath('mini-meters.png'));
+    const cropped = await page.eval(`[...document.querySelectorAll('.topbar .meter, .topbar .meter .k, .topbar .meter .v')]
+      .filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.innerText)`);
+    expect.eq(cropped.length, 0, 'the smaller phone still shows each balance and label', cropped);
+    expect.noErrors(page.errors(ALLOW), 'console');
+  });
+  await t.test('the keyboard can shrink and pan a modal without hiding its focused field', 'S1', async () => {
+    const before = ctx.ledger.broadcasts;
+    await openGame(page, ctx.app.url, '#/leyweave', { sworn: true, playerId: ctx.sky.me.pid,
+      viewport: { width: 812, height: 320, mobile: true } });
+    const button = 'button[aria-label^="Tithe to"]';
+    await page.waitFor(`document.querySelectorAll('${button}').length >= 3 && /spare|short/.test(document.querySelector('.ley-main h3').textContent)`);
+    await page.clickSel(button);
+    await page.waitFor("document.activeElement.id === 'tithe-amt' && !document.querySelector('.veil .scroll').getAnimations().some(a => a.playState === 'running')");
+    // A hardware keyboard doesn't resize the test browser. Reproduce the
+    // visual viewport events of a software keyboard over a tall layout.
+    await page.eval(`Object.defineProperties(visualViewport, {
+      height: { value: 112, configurable: true }, offsetTop: { value: 78, configurable: true }
+    }); visualViewport.dispatchEvent(new Event('resize'))`);
+    await page.waitFor(`(() => {
+      const r = document.activeElement.getBoundingClientRect(), box = document.querySelector('.veil .scroll').getBoundingClientRect();
+      return box.top >= 78 && box.bottom <= 190 && r.top >= box.top && r.bottom <= box.bottom;
+    })()`, { what: 'field above the simulated keyboard' });
+    await page.eval(`delete visualViewport.height; delete visualViewport.offsetTop;
+      visualViewport.dispatchEvent(new Event('resize'))`);
+    await page.waitFor("document.querySelector('.veil').offsetHeight === innerHeight");
+    await page.key('Escape');
+    expect.eq(ctx.ledger.broadcasts, before, 'closing a keyboard never submits the amount');
+  });
   for (const [dev, vp] of DEVICES) {
     await t.test(`${dev}: every screen boots, fits, and keeps its primary control on screen`, 'S1', async (c) => {
       await openGame(page, ctx.app.url, '#/hold', { sworn: true, playerId: ctx.sky.me.pid, viewport: vp });

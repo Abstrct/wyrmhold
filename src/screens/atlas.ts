@@ -514,20 +514,20 @@ export function atlas(ctx: Ctx): Screen {
           h('div', { class: 'atlas-heading' },
             h('p', { class: 'eyebrow row', style: { color: covenColor(w.guildId), gap: '8px' } }, h('span', { class: 'gem', style: { background: covenColor(w.guildId), width: '8px', height: '8px' } }), name(w.guildId)),
             you ? null : h('button', { type: 'button', class: 'atlas-star', 'data-key': 'star:' + w.id, 'aria-label': 'Star ' + wardenName(w), 'aria-pressed': String(stars.has(w.id)), title: 'Keep this warden in the Atlas on this browser', onclick: () => toggleStar(w.id) },
-              icon(STAR, 17), stars.has(w.id) ? 'Starred' : 'Star')),
-          h('h1', { class: 'display' }, you ? 'Your Hold' : wardenName(w)),
+              icon(STAR, 17), stars.has(w.id) ? 'Starred' : 'Star'),
+            h('h1', { class: 'display' }, you ? 'Your Hold' : wardenName(w))),
           travel ? h('div', {class:'atlas-voyage', role:'status'},
             h('span', null, icon(ICON.arrow,17), travel === 'calling' ? 'Calling your warband…'
               : travel === 'flying' ? 'Your warband is riding' : travel === 'here' ? 'Your warband is here' : 'Ride confirmed'),
             h('a', {href: `/skirmish/${w.id}`, 'data-tut': 'ride'}, 'Continue to Skirmish', icon(ICON.arrow,16))) : null,
           chartBox, facts,
           // One road to a raid: the Skirmish walks it step by step (ride out, strike, plunder).
-          you ? h('a', { class: 'btn gold block', href: '/hold', style: { marginTop: '16px', minHeight: '54px' } }, 'Go to your Hold')
+          you ? h('a', { class: 'btn gold block atlas-route', href: '/hold' }, 'Go to your Hold')
             // a full sky cannot be ridden into: the road stays open to look, but it is not the bright call to war
-            : needsIsle ? h('a', { class:'btn gold block', href:'/hold', style:{marginTop:'16px', minHeight:'54px'} }, 'Find your first isle')
+            : needsIsle ? h('a', { class:'btn gold block atlas-route', href:'/hold' }, 'Find your first isle')
             : travel ? null : full
-              ? h('a', { class: 'btn block', href: `/skirmish/${w.id}`, 'data-tut': 'ride', style: { marginTop: '16px', minHeight: '54px', fontSize: '16px' } }, 'Look at their hold', icon(ICON.arrow, 18))
-              : h('a', { class: 'btn ember block', href: `/skirmish/${w.id}`, 'data-tut': 'ride', style: { marginTop: '16px', minHeight: '54px', fontSize: '17px' } }, 'Raid this hold', icon(ICON.arrow, 18)),
+              ? h('a', { class: 'btn block atlas-route', href: `/skirmish/${w.id}`, 'data-tut': 'ride', style: { fontSize: '16px' } }, 'Look at their hold', icon(ICON.arrow, 18))
+              : h('a', { class: 'btn ember block atlas-route', href: `/skirmish/${w.id}`, 'data-tut': 'ride', style: { fontSize: '17px' } }, 'Raid this hold', icon(ICON.arrow, 18)),
           full ? h('p', { class: 'atlas-occupied', role:'status' }, full) : null,
           // a raid on an empty hold only breaks things: say so before the ride
           !you && sightOk && oreOf(w) === 0 ? h('p', { class: 'faint', style: { margin: '6px 0 0', fontSize: '13px' } }, 'Nothing unbrewed to plunder there right now. Amber isles hold a prize.') : '',

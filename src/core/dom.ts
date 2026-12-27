@@ -43,9 +43,44 @@ export function keepFocus(box: Element, rebuild: () => void) {
   back?.focus({ preventScroll: true });
 }
 
+/** iOS can pan the visual viewport over a full-height page when the
+ * keyboard opens. Keep the active field inside the visible parchment,
+ * without moving the page underneath or following pinch zoom. */
+function fitKeyboard(veil: HTMLElement) {
+  const viewport = window.visualViewport;
+  if (!viewport || !veil.classList.contains('veil')) return;
+  let frame = 0;
+  function fit() {
+    frame = 0;
+    if (!viewport || !veil.isConnected) return;
+    const raised = Math.abs(viewport.scale - 1) < .01 && viewport.height < innerHeight - 1;
+    veil.style.top = raised ? viewport.offsetTop + 'px' : '';
+    veil.style.height = raised ? viewport.height + 'px' : '';
+    const field = document.activeElement;
+    if (!raised || !field?.matches('input, textarea') || !veil.contains(field)) return;
+    const pane = field.closest('.scroll');
+    if (!pane) return;
+    const box = pane.getBoundingClientRect(), r = field.getBoundingClientRect();
+    if (r.top < box.top + 8 || r.height > box.height - 16) pane.scrollTop += r.top - box.top - 8;
+    else if (r.bottom > box.bottom - 8) pane.scrollTop += r.bottom - box.bottom + 8;
+  }
+  const schedule = () => { if (!frame) frame = requestAnimationFrame(fit); };
+  viewport.addEventListener('resize', schedule);
+  viewport.addEventListener('scroll', schedule);
+  veil.addEventListener('focusin', schedule);
+  schedule();
+  return () => {
+    cancelAnimationFrame(frame);
+    viewport.removeEventListener('resize', schedule);
+    viewport.removeEventListener('scroll', schedule);
+    veil.removeEventListener('focusin', schedule);
+  };
+}
+
 /** A modal veil keeps the keyboard: focus goes in (to `first`, else its first control), Tab wraps inside it,
  * Escape closes it, and closing gives focus back to whatever opened it. Call once the veil is in the page. */
 export function holdFocus(veil: HTMLElement, first?: HTMLElement | null, closed?: () => void) {
+  const stopFitting = fitKeyboard(veil);
   const opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
   const controls = () => [...veil.querySelectorAll<HTMLElement>('button, a[href], input, select, textarea, summary, [tabindex]')]
     .filter((e) => e.tabIndex >= 0 && !e.matches(':disabled') && !e.closest('[inert]') && e.getClientRects().length > 0);
@@ -64,6 +99,7 @@ export function holdFocus(veil: HTMLElement, first?: HTMLElement | null, closed?
   new MutationObserver((_, mo) => {
     if (veil.isConnected) return;
     mo.disconnect();
+    stopFitting?.();
     if (opener?.isConnected && document.activeElement === document.body) opener.focus({ preventScroll: true });
     closed?.();
   }).observe(document.body, { childList: true });

@@ -134,13 +134,12 @@ export function bestiary(ctx: Ctx): Screen {
     gesture.style.top=(g.ch/2+g.dy+g.h/2-23)+'px';
   }
   const framer = keepFramed(reframe, bar.el);
-  const offWorld = world.onChange(() => framer.soon());
   const hud = el.querySelector<HTMLElement>('.hud')!;
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   function showDais() {
     sheet.scrollTop = 0;
-    if (matchMedia(PHONE_UPRIGHT).matches) window.scrollTo({ top: 0 });
-    if (matchMedia(PHONE_SIDEWAYS).matches) hud.scrollTop = 0;
+    hud.scrollTop = 0;
+    if (window.scrollY) window.scrollTo({ top: 0 });
     framer.soon();
   }
 
@@ -205,6 +204,38 @@ export function bestiary(ctx: Ctx): Screen {
   const guide = h('div', { class: 'folio-guide' }, pager, title, h('div', { class: 'folio-actions' }, summon, play), tale, facts, ranges, destination);
   const trial = h('div', { class: 'folio-challenge', hidden: true });
   sheet.append(guide, trial);
+
+  // The page, HUD and sheet each own the scroll position in different layouts.
+  // Restore the current step after a turn, leaving ordinary toolbar resizes alone.
+  const narrow = matchMedia(PHONE_UPRIGHT);
+  const layouts = [narrow, matchMedia(PHONE_SIDEWAYS), matchMedia('(orientation: landscape)')];
+  let turn = 0;
+  function revealTrial(target: Element) {
+    target.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    // With the address bar expanded, iOS can treat a just-revealed button
+    // below the bottom toolbar as visible. Only the narrow layout scrolls
+    // the page. Move it by the remaining gap, leaving pinch zoom alone.
+    const view = window.visualViewport;
+    if (!narrow.matches || !view || Math.abs(view.scale - 1) > .01) return;
+    const box = target.getBoundingClientRect();
+    const margin = parseFloat(getComputedStyle(target).scrollMarginBottom) || 0;
+    const gap = box.bottom + margin - (view.offsetTop + view.height);
+    if (gap > 1 && box.height + margin <= view.height) window.scrollBy({ top: gap, behavior: 'instant' });
+  }
+  function restoreTrial() {
+    if (turn || trial.hidden || world.on) return;
+    turn = requestAnimationFrame(() => {
+      turn = 0;
+      if (trial.hidden || world.on) return;
+      showDais();
+      const next = trial.querySelector('.trial-next:not([hidden])');
+      const answers = trial.querySelector('.trial-hint[aria-pressed="true"]') && trial.querySelector('.trial-answers');
+      const target = next || answers;
+      if (target) revealTrial(target);
+    });
+  }
+  for (const layout of layouts) layout.addEventListener('change', restoreTrial);
+  const offWorld = world.onChange(() => { framer.soon(); restoreTrial(); });
 
   // A practice run is open to everyone. Keep the next step live if the
   // warden swears or changes soulstones while the scorecard is open.
@@ -292,11 +323,13 @@ export function bestiary(ctx: Ctx): Screen {
     guide.hidden = true;
     index.hidden = true;
     trial.hidden = false;
+    sheet.setAttribute('aria-label', 'Warden’s Trial');
     el.classList.add('in-trial');
     const exit = h('button', { class: 'trial-exit', type: 'button', onclick: () => {
       if (ctx.param === 'trial') { mark('/bestiary/' + slugOf(type)); document.title = pageTitle('/bestiary/' + slugOf(type)) || document.title; }
       if (showing !== type) show(type);
       guide.hidden = false; index.hidden = false; trial.hidden = true;
+      sheet.setAttribute('aria-label', 'Beast lore');
       el.classList.remove('in-trial');
       trial.replaceChildren();
       play.focus({ preventScroll: true });
@@ -309,7 +342,8 @@ export function bestiary(ctx: Ctx): Screen {
     function ask() {
       const q = rounds[round];
       progress();
-      trial.replaceChildren(h('div', { class: 'trial-head' }, h('span', { class: 'eyebrow' }, retry ? 'Second chance' : 'Warden’s Trial'), exit), rail);
+      const head = h('div', { class: 'trial-head' }, h('span', { class: 'eyebrow' }, retry ? 'Second chance' : 'Warden’s Trial'), exit, rail);
+      trial.replaceChildren(head);
       if (!q) {
         exit.lastChild!.textContent = 'Back to book';
         const missed = rounds.filter((_, i) => !results[i]);
@@ -336,6 +370,7 @@ export function bestiary(ctx: Ctx): Screen {
       const verdict = h('p', { class: 'trial-verdict', role: 'status' });
       const answers = h('div', { class: 'trial-answers' });
       const count = h('p', { class: 'trial-count' });
+      head.append(count);
       const updateScore = () => { count.textContent = `Mark ${round + 1} of ${rounds.length} · ${score} correct`; };
       updateScore();
       const next = h('button', { class: 'btn gold trial-next', type: 'button', hidden: true, onclick: () => { round++; ask(); } },
@@ -348,6 +383,7 @@ export function bestiary(ctx: Ctx): Screen {
           button.querySelector('small')!.textContent = !show ? REALM_NAME[a.from]
             : q.goal === 'reach' ? 'Strikes into ' + a.range.map((r) => REALM_NAME[r]).join(', ') : a.report;
         }
+        if (show) revealTrial(answers);
       } }, glyph('bestiary', 16), q.goal === 'reach' ? 'Show reach' : 'Compare blows');
       const buttons = q.answers.map((a) => h('button', { type: 'button', class: 'trial-answer', style: { '--realm': tint(a.from) },
         onclick: () => {
@@ -370,11 +406,12 @@ export function bestiary(ctx: Ctx): Screen {
           if (won && !motion.matches) scene.get()?.summon(q.id);
           next.hidden = false;
           next.focus({ preventScroll: true });
-          next.scrollIntoView({ block: 'nearest' });
+          revealTrial(next);
         } }, portrait(a.id, 44), h('span', null, lore(a.id).name, h('small', null, REALM_NAME[a.from]))));
       answers.append(...buttons);
-      trial.append(count,
-        heading, h('p', { class:'trial-position' }, 'Fighting in ', h('span', { class: 'trial-realm', style: { color: tint(q.realm) } }, glyph(q.realm, 20), REALM_NAME[q.realm])),
+      trial.append(
+        h('div', { class: 'trial-mark' }, heading, h('p', { class: 'trial-position' }, h('span', null, 'Fighting in '),
+          h('span', { class: 'trial-realm', style: { color: tint(q.realm) } }, glyph(q.realm, 20), REALM_NAME[q.realm]))),
         h('p', { class: 'trial-question' }, q.prompt),
         h('div', { class: 'trial-terms' }, h('span', null, 'Full hearts, no veil or guards.', h('br'), 'Practice costs nothing.'), hint),
         answers, verdict, next);
@@ -402,6 +439,8 @@ export function bestiary(ctx: Ctx): Screen {
   paint();
   return { el, title: 'Bestiary', enter: () => { if (ctx.param === 'trial') startTrial(); else reveal(); }, leave: () => {
     document.removeEventListener('keydown', keys);
+    for (const layout of layouts) layout.removeEventListener('change', restoreTrial);
+    cancelAnimationFrame(turn);
     off(); offWallet(); framer.dispose(); offWorld(); world.dispose(); scene.dispose(); bar.dispose();
   } };
 }

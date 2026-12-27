@@ -15,7 +15,7 @@ import { glyph } from '../ui/glyphs';
 import { onPlunder } from '../ui/omens';
 import { claimJob, releaseClaim } from '../core/claims';
 import { cursorTip } from '../ui/tip';
-import { worldView, openSky, paintedSky, keepFramed, PHONE_SIDEWAYS } from '../ui/world';
+import { worldView, openSky, paintedSky, keepFramed, PHONE_UPRIGHT, PHONE_SIDEWAYS } from '../ui/world';
 import { audio } from '../core/audio';
 import { empire, type OwnedStruct, type PlayerState } from '../game/empire';
 import { act, actionBlock, pendingRide } from '../game/actions';
@@ -108,10 +108,12 @@ export function skirmish(ctx: Ctx): Screen {
     h('div', { class: 'row between', style: { marginBottom: '8px' } }, h('h2', { class: 'display', style: { fontSize: '19px' } }, 'The fray'), h('span', { class: 'faint', style: { fontSize: '12px' } }, 'every blow, as the ledger tells it')), fray);
   // the slot is the live region: the war bar is rebuilt inside it, and a node inserted with its own live role is seldom read
   const status = h('div', { class: 'warbar-slot', role: 'status', 'aria-live': 'polite' });
+  const isleWindow = h('div', { class: 'isle-window', 'aria-hidden': 'true' });
+  const stacked = matchMedia(`${PHONE_UPRIGHT}, ${PHONE_SIDEWAYS}`);
   // your side holds your warband and the fray; theirs, their hold; the strike floats between them
   const el = h('div', { class: 'screen' }, h('div', { class: 'stage' }, canvas),
     h('div', { class: 'hud sk-hud' }, bar.el, status,
-      h('div', { class: 'isle-window', 'aria-hidden': 'true' }),
+      isleWindow,
       h('div', { class: 'cols through' }, h('div', { class: 'col-l sk-left' }, ours, frayBox), theirs),
       h('div', { class: 'row strike-row' }, strike)));
 
@@ -222,15 +224,16 @@ export function skirmish(ctx: Ctx): Screen {
   }
   // If the matchup is already pinned above the roster, leave the player's scroll position alone.
   function showMatchup() {
-    const sideways = matchMedia(PHONE_SIDEWAYS).matches;
-    if (world.on || strike.hidden || (!sideways && !el.querySelector<HTMLElement>('.isle-window')?.offsetHeight)) return;
+    if (world.on || strike.hidden || (!stacked.matches && !isleWindow.clientHeight)) return;
     strike.scrollTop = 0;
     const r = strike.getBoundingClientRect();
-    if (r.top >= 0 && r.bottom < innerHeight) return;
+    const bottom = parseFloat(getComputedStyle(strike).getPropertyValue('--safe-bottom')) || 0;
+    if (r.top >= 0 && r.bottom <= innerHeight - bottom) return;
     const behavior = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
-    // Sideways the forecast starts just under the header. Keep both in sight.
-    if (sideways) bar.el.parentElement?.scrollTo({ top: 0, behavior });
-    else strike.scrollIntoView({ block: 'center', behavior });
+    // A short phone needs the full height for the forecast and controls.
+    // On a larger one the panel layer scrolls with room for the header.
+    if (matchMedia(PHONE_SIDEWAYS).matches) bar.el.parentElement?.scrollTo({ top: 0, behavior });
+    else strike.scrollIntoView({ block: isleWindow.clientHeight ? 'center' : 'start', behavior });
   }
   /** Choosing a mark brings a striker that can reach it (the one the warden chose, if it can). */
   function chooseMark(id: string) {
@@ -314,9 +317,9 @@ export function skirmish(ctx: Ctx): Screen {
     const ctl = scene?.get();
     if (!canvas.isConnected) return;
     const sideL = el.querySelector('.sk-left'), row = el.querySelector('.strike-row');
-    const sideways = matchMedia(PHONE_SIDEWAYS).matches;
+    const sideways = stacked.matches && !isleWindow.clientHeight;
     const g = openSky(canvas, {
-      window: el.querySelector('.isle-window'),
+      window: isleWindow,
       tops: [bar.el, status], bottoms: [row, sideways ? document.querySelector('.path:has(.path-pill)') : null],
       sides: sideways ? [status, row, sideL, theirs] : [sideL, theirs],
     });
@@ -966,6 +969,8 @@ export function skirmish(ctx: Ctx): Screen {
     const sig = JSON.stringify([!!p, wallet.active?.playerId, atk, inFight(), mine.map((s) => [s.id, s.health, s.online, s.ambit, s.defenders, list.filter((m) => m.a.id === s.id).length])]);
     if (!changed('ours', sig)) return;
     clear(ours);
+    // The war bar already invites a guest to swear the oath.
+    ours.classList.toggle('guest', !p && !wallet.active?.playerId);
     ours.append(h('h2', { class: 'display', style: { marginBottom: '8px' } }, 'Your warband'));
     if (!mine.length) ours.append(h('p', { class: 'empty' }, !p ? (wallet.active?.playerId ? 'Reading…' : 'No warband yet.')
       : h('span', null, 'No beasts ride with you yet. ', h('a', { href: '/hold' }, 'Summon one at your Hold'), '.')));

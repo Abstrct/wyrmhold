@@ -3,7 +3,7 @@
  * lies about who can reach whom. */
 import { expect } from '../lib/report.mjs';
 import { readTx } from '../lib/ledger.mjs';
-import { openGame, awake, ctl, stage, lookAtStage, visibleText, ALLOW, sleep } from '../lib/game.mjs';
+import { openGame, swear, awake, ctl, stage, lookAtStage, visibleText, ALLOW, sleep } from '../lib/game.mjs';
 import { typeOf, AMBIT_FLAG } from '../lib/world.mjs';
 
 export default async function (t, ctx) {
@@ -362,6 +362,45 @@ export default async function (t, ctx) {
         expect.ok(!(await big()).disabled,'ride available after recovery');
       }
     } finally { faults.failPaths=before; }
+  });
+  await t.test('a short landscape phone keeps the Hold and the strike forecast beside the sky', 'S1', async c => {
+    const viewport = { width: 667, height: 295, mobile: true };
+    const besideSky = selector => `(() => {
+      const e = document.querySelector('${selector}');
+      if (!e) return false;
+      const r = e.getBoundingClientRect();
+      return r.left >= innerWidth * .46 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight + 1 &&
+        r.height >= 40 && e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+    })()`;
+    await openGame(page, ctx.app.url, '#/hold/' + foe.pid, { viewport });
+    await awake(page);
+    await page.waitFor(besideSky('.rites .rite'), { what: 'the raid link beside the Hold' });
+    await page.clickSel('.roster-panel .item');
+    await page.waitFor(besideSky('.hold-back'), { what: 'the chosen beast clear of the sticky rites' });
+    await sleep(700);
+    await page.screenshot(c.evidencePath('short-hold.png'));
+    await page.clickSel('.rites .rite', { text: 'Plan a raid' });
+    await page.waitFor(besideSky('.warbar .btn'), { what: 'the guest war bar beside both islands' });
+    await awake(page);
+    await swear(page, me.pid);
+    await page.waitFor(besideSky('.btn.unleash'), { what: 'the main action above the fold' });
+    await page.setViewport(568, 260, { mobile: true });
+    await page.waitFor(besideSky('.btn.unleash'), { what: 'the main action on a shorter phone' });
+    await page.waitFor("document.querySelectorAll('.sk-roster.col-l .item').length > 1");
+    await page.clickSel('.sk-roster.col-l .item', { index: 1 });
+    await page.waitFor(besideSky('.strike-panel'), { what: 'choosing a mark brings the forecast back' });
+    await sleep(500);
+    expect.ok(await page.eval(besideSky('.fc-details')), 'details are in reach');
+    expect.ok(await page.eval(besideSky('.btn.unleash')), 'the action is still in reach');
+    await page.screenshot(c.evidencePath('short-match.png'));
+    // A tap on a visible control should not scroll it to the viewport centre.
+    const point = await page.eval("const r = document.querySelector('.fc-details').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]");
+    await page.click(...point);
+    await page.waitFor("document.querySelector('.fc-details')?.getAttribute('aria-expanded') === 'true'");
+    await page.screenshot(c.evidencePath('short-odds.png'));
+    await page.setViewport(390, 700, { mobile: true });
+    await page.waitFor("document.querySelector('.isle-window')?.clientHeight >= 160", { what: 'the portrait sky reopens' });
+    expect.noErrors(page.errors(ALLOW));
   });
   ctx.ledger.onBroadcast = prior;
   await page.close();
