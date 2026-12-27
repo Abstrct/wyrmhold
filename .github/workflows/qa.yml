@@ -32,7 +32,7 @@ jobs:
         env:
           QA_CHROME: /usr/bin/google-chrome
       - if: always()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: qa-report
           path: qa/reports/ci
