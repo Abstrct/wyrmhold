@@ -126,14 +126,14 @@ body[data-route="gate"] .path { display: none; }
 .visitors button { text-decoration: underline; color: var(--gold-hi); }
 .gate-foot .visit-atlas { gap: 8px; min-height: 44px; }
 
-@media (max-width: 1200px) {
+@media (max-width: 1400px) {
   .gate .nav { gap: 1vw; }
   .gate .topbar.glass { gap: 1.8vw; }
   .gate .bar-actions { gap: 4px !important; }
   .gate .nav a { font-size: 12.5px; }
   .gate .crest { width: 42px; height: 42px; }
 }
-@media (max-width: 1040px), (max-height: 560px) {
+@media (max-width: 1130px), (max-height: 560px) {
   .screen.gate { --rim: 3vw; }
   .gate .topbar.glass { gap: 10px; }
   .gate .topbar .nav-menu { display: inline-flex; order: 0; gap: 8px; padding: 0 10px; min-width: 40px; min-height: 44px; border: 0; box-shadow: none; background: none; color: #f9de9f; font: 600 14px var(--display); }
@@ -246,4 +246,20 @@ body[data-route="gate"] .path { display: none; }
   .gate .gate-main { padding-top: 24svh; }
   .gate-options { margin-top: 0; }
   .oath-call { min-height: 52px; }
+}
+
+.gate .gate-brood { color: var(--gold-hi); }
+.gate-options .gate-brood svg { color: var(--verdigris); }
+@media (max-width: 1200px), (max-height: 640px) {
+  .gate .gate-options { gap: clamp(6px, 1vw, 12px); }
+  .gate .gate-options > * { font-size: 13px; letter-spacing: 0; gap: 5px; }
+  .gate .gate-options .play-tale::after { margin-left: 0; }
+}
+@media (max-width: 440px), (max-height: 560px) and (orientation: landscape) {
+  .gate .gate-options { gap: 9px; }
+  .gate .gate-options > * { font-size: 12px; }
+  .gate .gate-options > a > svg, .gate .gate-options .play-tale::after { display: none; }
+  .gate .gate-options > a { border-left: 1px solid #bd955d88; padding-left: 9px; }
+  .gate .gate-options .play-tale { font-size: 0; justify-content: center; width: 44px; }
+  .gate .gate-options .play-tale svg { width: 26px; height: 26px; }
 }

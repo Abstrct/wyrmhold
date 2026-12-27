@@ -27,6 +27,13 @@ import type { Screen, Ctx } from './screens/types';
 
 const MAKERS: Record<string, () => Promise<(ctx: Ctx) => Screen>> = {
   '': () => import('./screens/gate').then((m) => m.gate),
+  coven: () => import('./screens/watch').then((m) => m.watch),
+  rookery: () => import('./screens/rookery').then((m) => m.rookery),
+  muster: () => import('./screens/muster').then((m) => m.muster),
+  eyrie: () => import('./screens/eyrie').then((m) => m.eyrie),
+  oaths: () => import('./screens/oaths').then((m) => m.oaths),
+  pacts: () => import('./screens/pacts').then((m) => m.pacts),
+  brood: () => import('./screens/brood').then((m) => m.borrowedBrood),
   hold: () => import('./screens/hold').then((m) => m.hold),
   bestiary: () => import('./screens/bestiary').then((m) => m.bestiary),
   atlas: () => import('./screens/atlas').then((m) => m.atlas),
@@ -44,7 +51,8 @@ let routing = 0;
 /** The screen a route names. An address the sky does not know settles on the Gate; the Codex is the
  * Grimoire's old name, and /prologue is the Gate with the tale told again. */
 function parse(): { name: string; param?: string; path: string } {
-  const [name = '', param] = here().slice(1).split('/');
+  const [name = '', ...parts] = here().slice(1).split('/');
+  const param = name === 'rookery' ? parts.join('/') : parts[0];
   if (name === 'prologue') { mark('/'); return { name: '', param: 'prologue', path: '/' }; }
   if (name === 'codex') mark(param ? `/grimoire/${param}` : '/grimoire');
   if (!Object.hasOwn(MAKERS, name)) { if (name) mark('/'); return { name: '', path: '/' }; }
@@ -92,6 +100,8 @@ async function route() {
 txq.onSettled((j) => {
   // The Atlas follows the accepted flight on the island card. Let it
   // finish the journey before showing the arrival.
+  if (j.source==='eyrie' && document.querySelector('.ey-ticket')) return;
+  if ((j.source === 'oaths' || j.source === 'pacts') && document.body.dataset.route === j.source) return;
   if (j.source === 'atlas' && j.status === 'success' && document.body.dataset.route === 'atlas') return;
   // In battle the move button, flight and live war bar already announce
   // the journey. Once the warden leaves, the herald takes over again.

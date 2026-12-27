@@ -318,3 +318,9 @@
   .hold-summon .row p { font-size: 14px; line-height: 1.2; }
   .hold-summon .summon-list { min-height: 140px; }
 }
+
+.hold-day.day-watch {color:var(--gold-hi);text-decoration:none;min-height:54px;}
+.day-watch .day-name {min-width:0;overflow-wrap:anywhere;}
+.day-watch .day-name small {color:var(--ink-2);line-height:1.2;}
+.day-watch > svg {margin-left:auto;}
+.day-watch:hover .day-name {text-decoration:underline;}

@@ -296,6 +296,7 @@ function mountAlert() {
     const route = document.body.dataset.route;
     // the warden's own Hold already says it in its notices; a Skirmish defending against them is the defence itself
     const quiet = !p || !overhead.length
+      || route === 'muster'
       || (route === 'hold' && (!param || !!wallet.byPlayer(param)))
       || (route === 'skirmish' && (param ? overhead.some((r) => r.owner === param) : p.fleet?.status !== 'away'))
       || !!document.querySelector('.prologue');

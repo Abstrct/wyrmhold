@@ -90,8 +90,9 @@ try {
     assert.equal(await page.eval("document.documentElement.scrollWidth > innerWidth + 1"), false, name);
     assert.doesNotMatch(await page.eval('document.body.innerText'), /\bstructs?\b/i);
   };
-  for (const link of ['', 'hold/' + foe, 'atlas/' + foe, 'skirmish/' + foe, 'leyweave/', 'grimoire/', 'bestiary/', 'bestiary/stone-troll', 'bestiary/trial']) {
-    const name = link.split('/')[0] || 'gate', small = ['atlas', 'bestiary', 'grimoire'].includes(name);
+  for (const link of ['', 'hold/' + foe, 'atlas/' + foe, 'skirmish/' + foe, 'leyweave/', 'grimoire/', 'bestiary/', 'bestiary/stone-troll', 'bestiary/trial',
+    'brood/?challenge=stone','coven/','rookery/','muster/','eyrie/','oaths/','pacts/']) {
+    const name = link.split('/')[0] || 'gate', small = ['atlas', 'bestiary', 'grimoire','brood','rookery','pacts'].includes(name);
     await page.setViewport(small ? 360 : 1280, small ? 740 : 800, { mobile: small });
     await page.goto(url + link);
     await ready(name);

@@ -1,6 +1,7 @@
 /* The Sky Atlas: the newest wardens on the ledger, each isle a real planet, drawn around its
  * coven's wellspring. Ride out signs a real MsgFleetMove. */
 import './atlas.css';
+import { relayEnabled } from '../guild/rookery';
 import { h, clear, toast, keepFocus, confirmBox } from '../core/dom';
 import K from '../world/wyrmkit.js';
 import { mountScene, type Ctx, type Screen } from './types';
@@ -535,6 +536,10 @@ export function atlas(ctx: Ctx): Screen {
           you ? '' : h('div', { class: 'row', style: { marginTop: '8px', gap: '8px' } },
             h('a', { class: 'btn small', href: `/hold/${w.id}`, style: { flex: '1' } }, 'Scry their isle'),
             full || travel || needsIsle ? null : h('button', { type: 'button', class: 'btn small', 'data-key': 'ride-only', style: { flex: '1' }, onclick: () => rideOut(w) }, 'Send warband…')),
+          h('div',{class:'row',style:{flexWrap:'wrap',margin:'8px 0'}},
+            relayEnabled && !you ? h('a',{href:'/rookery/'+w.id, class:'btn small','data-key':'letter'},'Write a letter') : null,
+            relayEnabled && w.planetId ? h('a',{href:'/rookery/'+w.planetId, class:'btn small','data-key':'whispers'},'Isle Whispers') : null,
+            w.guildId ? h('a',{href:'/coven/'+w.id, class:'btn small ghost','data-key':'watch'},'Lantern Watch') : null),
           h('details', { class: 'more', open: marksOpen.has(w.id), ontoggle: (e: Event) => { if ((e.target as HTMLDetailsElement).open) marksOpen.add(w.id); else marksOpen.delete(w.id); } }, h('summary', { 'data-key': 'marks' }, 'Ledger marks'),
             h('dl', { class: 'facts' },
               h('div', null, h('dt', null, 'Warden'), h('dd', { class: 'mono' }, w.id)),

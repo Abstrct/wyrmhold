@@ -217,7 +217,10 @@ export class Page {
       el.scrollIntoView({ block: 'center', inline: 'center' });
       const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height };`);
     if (!box) throw new Error(`no element for ${selector}${text ? ' with text ' + text : ''}`);
-    await this.click(box.x, box.y);
+    if (this.touchInput && this.viewport.mobile) {
+      await this.send('Input.dispatchTouchEvent', {type:'touchStart',touchPoints:[{x:box.x,y:box.y}]});
+      await this.send('Input.dispatchTouchEvent', {type:'touchEnd',touchPoints:[]});
+    } else await this.click(box.x, box.y);
     return box;
   }
   /** Console errors and exceptions since the last goto, minus an allowlist of patterns. */

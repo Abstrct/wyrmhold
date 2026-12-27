@@ -351,7 +351,8 @@ export function bestiary(ctx: Ctx): Screen {
         trial.append(complete, h('p', { class: 'trial-result' }, `${score} of ${rounds.length} correct`));
         const retryMisses = missed.length ? h('button', { class: 'btn trial-retry', type: 'button', onclick: () => startTrial(missed) },
           'Retry ' + (missed.length === 1 ? 'missed mark' : missed.length + ' missed marks')) : null;
-        trial.append(entry, h('div', { class: 'trial-replay' }, retryMisses,
+        trial.append(h('a', { class: 'btn trial-fight', href: '/brood' }, glyph('skirmish', 20), 'Borrow a warband · Free battle'), entry,
+          h('div', { class: 'trial-replay' }, retryMisses,
           h('button', { class: 'btn', type: 'button', onclick: () => startTrial() }, 'Play again')),
           h('h2', { class: 'eyebrow trial-recap-title' }, 'Review your marks'),
           h('ol', { class: 'trial-recap' }, ...rounds.map((r, i) =>

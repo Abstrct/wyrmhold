@@ -217,7 +217,7 @@ export function fallenRefusal(j: TxJob): boolean {
   return /\b(?:struct|beast)(?: \(?\d+-\d+\)?)? (?:is destroyed|has fallen)\b/i.test(j.error || '');
 }
 export function canRetry(j: TxJob, now = Date.now()): boolean {
-  if (j.status !== 'failed' || now - j.updatedAt > AGAIN_MS || fallenRefusal(j)) return false;
+  if (j.reviewed || j.status !== 'failed' || now - j.updatedAt > AGAIN_MS || fallenRefusal(j)) return false;
   // The chant engine handles its own refusals. A manual replay could
   // duplicate a live chant or speak yesterday's work after the day turns.
   if (j.source === 'pow') return false;

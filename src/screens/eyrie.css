@@ -1,0 +1,142 @@
+/* The keeper's price board. The beasts carry their realm colours even when
+ * a coven has no open offers. */
+.eyrie .ey-hero {
+  position: relative; isolation: isolate; padding: 25px clamp(18px,3.4vw,38px);
+  border: 1px solid #dac08b45; background: #101527; overflow: hidden; border-radius: 16px;
+}
+.ey-hero::before {
+  content: ''; position: absolute; inset: 0 0 0 auto; z-index:-1; width:65%;
+  background: linear-gradient(90deg,#101527,transparent 54%), url('/img/awakening.webp') 66% 51% / cover;
+}
+.ey-kicker, .ey-caption { color:var(--muted); font:500 12px/1.35 var(--mono); letter-spacing:.1em; text-transform:uppercase; }
+.ey-kicker { color:var(--gold); display:flex; align-items:center; gap:8px; }
+.ey-hero .display { margin-block:7px; font-size:clamp(32px,4.4vw,48px); }
+.ey-hero p { font:400 19px/1.22 var(--sans); color:var(--ink-2); margin:0; max-width:51%; text-wrap:balance; }
+.ey-tools { display:grid; align-items:center; gap:12px; margin-top:20px; grid-template-columns:minmax(150px,300px) auto 1fr auto; }
+.ey-tools select, .ey-ticket select {
+  width:100%; min-width:0; min-height:46px; background:#161a32; font:500 17px var(--sans);
+  border:1px solid #f2dfbb52; border-radius:8px; padding:8px 12px;
+}
+.ey-vault { display:grid; justify-items:end; margin:0 10px; }
+.ey-vault b { color:var(--gold-hi); font:500 18px var(--sans); }
+.ey-modes { display:flex; padding:3px; border:1px solid #ddbf864d; background:#0a091a; border-radius:10px; }
+.ey-modes button, .ey-filters button { appearance:none; background:transparent; border:0; white-space:nowrap; }
+.ey-modes button { flex:auto; min-height:44px; padding:0 26px; font-size:17px; font-weight:600; border-radius:7px; color:var(--muted); }
+.ey-modes button:hover { color:var(--gold-hi); }
+.ey-modes button[aria-pressed=true] { color:#180f22; background:linear-gradient(#ffe7ae,#e1b866); }
+.ey-filters { display:flex; gap:6px; border-bottom:1px solid #dbc8ad33; margin-top:10px; }
+.ey-filters button { color:var(--muted); display:flex; align-items:center; justify-content:center; min-height:46px; gap:6px; padding:0 16px; border-bottom:2px solid transparent; font:500 17px/1.2 var(--sans); }
+.ey-filters button svg { color:var(--realm); }
+.ey-filters button:is(:hover,[aria-pressed=true]) { color:var(--realm); border-color:currentColor; }
+.ey-state { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:5px 12px; color:var(--muted); min-height:50px; padding-block:12px; }
+.ey-state p { margin:0; }
+.ey-alert, .ey-state .ey-warning { color:var(--ember-ink); }
+.ey-stats { display:flex; align-items:center; gap:6px; font-size:15px; }
+.ey-stats svg { color:var(--verdigris); }
+.ey-cards { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:clamp(10px,1.3vw,18px); }
+.ey-card {
+  position:relative; isolation:isolate; overflow:hidden; display:flex; flex-direction:column;
+  align-items:start; justify-content:space-between; text-align:left; min-height:170px; padding:12px 14px 14px;
+  border-radius:14px; border:1px solid #dbc8ad44; background:#12152c; box-shadow:0 6px 24px #0002;
+}
+.ey-card .beast-portrait {
+  position:absolute; inset:0; width:100% !important; height:auto !important; aspect-ratio:1;
+  top:50%; transform:translateY(-51%); border:0; border-radius:0; z-index:-2; transition:transform .3s ease;
+}
+.ey-card::before {
+  position:absolute; content:''; inset:0; z-index:-1;
+  background:linear-gradient(0deg,#09091b 0%,#09091bdd 21%,#09091b03 68%,#09091b1a);
+}
+.ey-card.resting .beast-portrait { filter:saturate(.65) brightness(.86); }
+.ey-card:hover, .ey-card:focus-visible { border-color:var(--realm); }
+@media (hover:hover) and (prefers-reduced-motion:no-preference) {
+  .ey-card:hover .beast-portrait { transform:translateY(-51%) scale(1.05); }
+}
+.ey-badge { display:flex; align-items:center; gap:5px; border-radius:25px; padding:5px 10px; background:#080817e6; color:var(--ink); font:500 14px/1 var(--sans); }
+.ey-badge svg { flex:none; color:var(--realm); }
+.ey-cardfoot { display:grid; gap:3px; text-shadow:0 2px 6px #000; line-height:1.12; width:100%; }
+.ey-cardfoot b { color:#fff6e6; font:500 21px/1.12 var(--display); }
+.ey-cardfoot > span { color:var(--gold); font-size:17px; font-weight:600; }
+.ey-card.resting .ey-cardfoot > span { color:var(--muted); }
+.ey-veil .ey-ticket { max-width:490px; padding:clamp(22px,3vw,26px) clamp(16px,3vw,26px); }
+.ey-ticket-top { display:flex; align-items:center; gap:16px; padding-bottom:16px; border-bottom:1px solid #eed5a131; color:var(--muted); }
+.ey-ticket-top .beast-portrait { margin-left:5px; flex:none; border-radius:50%; box-shadow:0 0 0 4px #111125,0 0 0 5px #dccf9444; }
+.ey-ticket h2 { font-size:clamp(21px,4.6vw,27px); line-height:1.12; margin:5px 0; }
+.ey-ticket h3 { margin:15px 0; font:400 21px var(--display); color:var(--realm); }
+.ey-ticket p { margin:14px 0; font-size:17px; line-height:1.28; }
+.ey-ticket .ey-warning { color:var(--ember-ink); }
+.ey-ticket .ey-timer { color:var(--muted); font-size:15px; }
+.ey-ticket .ey-link { display:block; color:var(--muted); text-align:center; margin-top:10px; padding-block:8px; }
+.ey-line { display:grid; grid-template-columns:auto 1fr; gap:18px; padding:5px 0; font-size:17px; color:var(--ink-2); }
+.ey-line b { text-align:right; color:var(--gold-hi); font-weight:600; }
+.ey-facts { border-block:1px solid #ffffff14; padding:9px 0; }
+.ey-actions { display:flex; gap:10px; padding-top:10px; margin-inline:5px; }
+.ey-actions > :last-child { flex:auto; }
+.ey-chant { text-align:center; margin-top:18px; color:var(--gold); }
+@media(prefers-reduced-motion:no-preference) {
+  .ey-chant svg { animation:ey-chant 8s linear infinite; }
+  @keyframes ey-chant { to { transform:rotate(360deg); } }
+}
+@media(max-width:940px) {
+  .ey-cards { grid-template-columns:repeat(3,minmax(0,1fr)); }
+  .ey-modes button { padding-inline:18px; }
+}
+@media(max-width:735px) {
+  .eyrie .ey-hero { padding:18px; }
+  .ey-hero p { font-size:17px; }
+  .ey-tools { grid-template-columns:minmax(0,1fr) auto; gap:10px; margin-top:14px; }
+  .ey-vault { justify-items:start; margin:0; }
+  .ey-modes { min-width:144px; }
+  .ey-modes button { padding-inline:10px; }
+  .ey-filters { gap:0; justify-content:space-between; }
+  .ey-filters button { padding-inline:6px; font-size:16px; }
+  .ey-cards { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .ey-card { padding:10px; min-height:160px; }
+  .ey-cardfoot b { font-size:18px; }
+  .ey-cardfoot > span { font-size:16px; }
+}
+@media(max-width:480px) {
+  .ey-filters button { min-width:40px; padding:0 4px; }
+  .ey-filters svg { display:none; }
+  .ey-hero::before { width:75%; background-position:70% 52%; }
+  .ey-hero p { max-width:62%; text-shadow:0 1px 3px #000; }
+  .ey-hero .display { text-shadow:0 1px 4px #0c0b20; }
+  .ey-kicker { font-size:10px; }
+  .ey-tools select { padding:8px; font-size:16px; }
+  .ey-tools .ey-refresh { padding-inline:12px; }
+  .ey-ticket-top .beast-portrait { width:56px !important; height:56px !important; }
+  .ey-card .beast-portrait { width:max(100%,166px) !important; left:50%; transform:translate(-50%,-51%); }
+  .ey-cardfoot b { font-size:16px; }
+  .ey-badge { padding:5px 8px; font-size:13px; }
+}
+@media(max-width:350px) {
+  .ey-filters button { font-size:15px; padding-inline:2px; }
+  .ey-hero .display { font-size:27px; }
+  .ey-tools { gap:6px; }
+  .ey-modes { min-width:118px; }
+  .ey-card { padding:8px; }
+  .ey-cardfoot b { font-size:15px; }
+}
+@media(max-height:510px) and (orientation:landscape) {
+  .eyrie .ey-hero { padding:11px 20px; }
+  .ey-hero .display { font-size:28px; margin:0; }
+  .ey-hero p { max-width:60%; font-size:16px; }
+  .ey-kicker, .ey-hero p { display:none; }
+  .ey-hero::before { width:55%; background-position:70% 43%; }
+  .ey-tools { margin-top:10px; }
+  .ey-filters { margin-top:2px; }
+  .ey-state { min-height:36px; padding-block:6px; }
+  .ey-veil .ey-ticket { display:grid; grid-template-columns: minmax(150px, .9fr) minmax(0, 2fr); max-width:695px; padding:18px 24px; gap:22px; }
+  .ey-ticket-top { flex-direction:column; text-align:center; gap:10px; border:0; padding:10px 0; align-self:center; }
+  .ey-ticket-top .beast-portrait { margin-left:0; }
+  .ey-ticket-top h2 { font-size:20px; background-position:center bottom; }
+  .ey-ticket-top .ey-caption { font-size:11px; }
+  .ey-ticket .ey-body > :first-child { margin-top:0; }
+  .ey-ticket h3 { margin:0 0 6px; font-size:19px; }
+  .ey-ticket p, .ey-ticket .ey-timer { margin:7px 0; font-size:15px; line-height:1.15; }
+  .ey-ticket .field { margin:6px 0; }
+  .ey-ticket .ey-facts { padding-block:4px; }
+  .ey-ticket .ey-line { padding-block:2px; font-size:16px; }
+  .ey-ticket .ey-link { margin-top:2px; padding-block:6px; }
+  .ey-ticket .ey-actions { padding-top:5px; }
+}

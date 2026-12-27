@@ -89,7 +89,7 @@ export function leyweave(ctx: Ctx): Screen {
     h('section', { class: 'ley-sky' },
       h('div', { class: 'stage' }, canvas),
       h('div', { class: 'hud', style: { height: 'auto' } }, bar.el)),
-    h('p', { class: 'ley-story' }, 'A wellspring turns your tithe into mana. It flows through the shrine to every hold in your coven.'),
+    h('p', { class: 'ley-story' }, 'A wellspring turns your tithe into mana. It flows through the shrine to every hold in your coven. ', h('a',{href:'/coven'},'See who needs help'), ' · ', h('a',{href:'/pacts'},'Winter Pacts')),
     h('main', { class: 'ley-main' },
       h('div', { class: 'row between ley-head' }, h('h2', { class: 'display' }, 'Your leyweave'), findWell),
       mine,

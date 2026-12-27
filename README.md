@@ -4,7 +4,7 @@
 
 Wyrmhodl is a sky-realm of floating isles above a sea of cloud. Bind a soulstone, swear to a coven, seek your isle and hatch your Elder Wyrm. Delve wildroot from your isle's marrow and brew it into **alpha**, the first light: it wakes your springs, calls beasts out of the circle, and once brewed can never be stolen. Then read the sky, ride out, and take what other wardens leave unbrewed.
 
-Every warden you meet is a real player, and every rite you speak is sealed with your own soulstone and written into the ledger.
+Wardens in the Sky Atlas are real players. You can learn to fight before taking the oath. Practice battles and stars stay on your device.
 
 ## Play
 
@@ -20,7 +20,9 @@ docker build -t wyrmhold .
 docker run --rm -p 8080:8080 wyrmhold     # http://localhost:8080
 ```
 
-Start with **Warden’s Trial** at `/bestiary/trial` to play five rounds before taking the oath. Read a mark, check its realm and pick the beast whose blow meets the challenge. Each answer uses the Skirmish forecast. Practice stays in the browser and costs nothing.
+Choose **Play a battle** at the Gate to borrow Ysolde’s beasts in **The Borrowed Brood**. Pick a pair of beasts, check who takes the hit, then **Unleash**. Fell the opposing Wyrm in three blows. Keep every beast standing for a second star and lose no hearts for a third. Watch the replay or share a link to the opening position.
+
+Try **Warden’s Trial** at `/bestiary/trial` to play five rounds before taking the oath. Read a mark, check its realm and pick the beast whose blow meets the challenge. Each answer uses the Skirmish forecast. Practice stays in the browser and costs nothing.
 
 The Gate also offers **the Prologue** and a direct path to the oath. **Ysolde**, a grey owl spirit, guides you through thirteen steps from soulstone to first strike. Open the owl and choose *Show me* to find the next control.
 
@@ -33,15 +35,32 @@ In **Skirmish**, choose **Both** to see the two ranks. Check who guards the mark
 | Where | What |
 |---|---|
 | The Gate | the tale, the trial, the oath and recent wardens |
+| The Borrowed Brood | three practice battles, instant replays and challenge links |
 | The Hold | daily progress, beasts and hallows, rites and chants |
 | Bestiary | 22 illustrated entries, summoning previews and practice |
 | Sky Atlas | scout recent isles and star wardens in this browser |
 | Leyweave | the wellsprings, your shrine, your tithes |
 | Skirmish | ride out, mark, unleash, plunder |
+| Lantern Watch | see a coven’s shortages, inspect a shrine and review the effect of a new leyline |
+| Rookery | coven conversation, direct letters, aid beacons and public Isle Whispers |
+| Muster Bell | confirm a raid, answer a call and follow the rider home |
+| Eyrie | compare offers and trade eligible beasts with a keeper |
+| Oath Book | answer invitations, review rank changes and entrust individual duties |
+| Winter Pacts | compare mana rentals, bind a line, extend a pact or end it early |
 | Grimoire | search the old tale, the rites and the laws of war |
 
-Your soulstone stays sealed in your browser. Wyrmhodl only ever asks it to set its seal on a rite.
+Open **Coven** to move between the six halls. A promise to help at the Muster Bell does not send a warband or reserve a place. Renting mana begins the clock immediately. Binding the rented line is a separate decision. Check the change per hold before paying.
+
+Your soulstone signs inside the browser. The Rookery asks separately for sign-in and room access. Direct letters are **not end-to-end encrypted**. The service can read them. Public halls and Isle Whispers can be read by rivals. Mute lasts for this session. Block hides a verified sender’s letters and direct invitations on this browser until you unblock them under Direct letters. Never send recovery words in a letter.
 
 ## For builders
+
+### Connecting the Rookery
+
+Vite includes the development relay. A static build without a relay still supports practice, browsing, and direct ledger operations. It explains why letters are unavailable and limits the Muster Bell to reports it can verify. For sign-in, the coven must publish its messenger and guild API services.
+
+Run `node relay/relay.mjs 8787` behind a trusted HTTPS endpoint. Set `VITE_RELAY_URL` at **build time** to its origin, and set the relay’s `RELAY_ORIGINS` to the exact game origin. Use `VITE_RELAY_URL=/` only if that origin forwards `/__relay/` to the service. A static file host alone cannot do this. The Pages workflow reads the repository variable `VITE_RELAY_URL`. Sign-in credentials pass through the relay. Keep it under your control. The browser keeps its messenger session in memory.
+
+See [the proving ground](qa/README.md) for local playtests with an isolated ledger and messenger.
 
 How Wyrmhodl binds to the network it plays on, where its engine came from, and how to run it against a private chain: `../wyrmhold-forge/BUILDERS.md`, kept beside this folder.

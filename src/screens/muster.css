@@ -1,0 +1,72 @@
+.ms-lead,.ms-quiet { display:flex; align-items:center; gap:clamp(16px,2.8vw,38px); }
+.ms-lead { padding:4px 0 28px; }
+.ms-lead h1 { font-size:clamp(28px,3.8vw,50px); line-height:1.05; margin:7px 0; }
+.ms-lead > button { margin-left:auto; flex:none; }
+.ms-lead p,.ms-grid p { margin:6px 0; color:var(--ink-2); font-size:18px; line-height:1.35; }
+.ms-orb {
+  width:108px; aspect-ratio:1; position:relative; flex:none; display:grid; place-items:center;
+  border-radius:50%; color:#ffdf91; border:1px solid #c7754266; box-shadow:0 0 40px #57372355,inset 0 0 0 7px #0d1224,inset 0 0 0 8px #dbaf604d;
+  background:radial-gradient(#955438,#38282d 54%,#1a1d3a);
+}
+.ms-orb::before,.ms-orb::after { content:''; position:absolute; inset:15%; border:1px solid #ffc65e70; transform:rotate(45deg); }
+.ms-orb::after { transform:none; inset:2%; border-style:dashed; border-radius:50%; }
+.ms-orb.ringing { background:radial-gradient(#ab3a1e,#4f2222 65%,#280918); border-color:#fe9462; }
+@media(prefers-reduced-motion:no-preference) {
+  .ms-orb.ringing svg { transform-origin:50% 10%; animation:ms-toll 5s ease-in-out infinite; }
+  @keyframes ms-toll { 0%,21%,100%{transform:rotate(0)}5%{transform:rotate(23deg)}11%{transform:rotate(-19deg)}17%{transform:rotate(9deg)} }
+}
+.ms-grid { display:grid; grid-template-columns:minmax(0,1fr) minmax(260px,32%); gap:22px; align-items:start; }
+.ms-grid h2 { margin:0 0 12px; font-size:clamp(21px,2.4vw,30px); line-height:1.2; }
+.ms-log,.ms-raid,.ms-quiet { padding:clamp(18px,2.4vw,28px); border-radius:14px; border:1px solid #debe7752; background:linear-gradient(155deg,#1c2843e0,#0c1022de); }
+.ms-front { display:grid; gap:15px; }
+.ms-log h2 { font-size:21px; }
+.ms-log article { border-block-start:1px solid #f9c48536; padding:12px 0; }
+.ms-log p { font-size:17px; }
+.ms-log .btn { margin:10px 0 0; }
+.ms-when { font-size:14px; color:var(--gold); }
+.ms-acts,.ms-facts,.ms-facts span { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.ms-acts { margin-top:20px; }
+.ms-acts .btn { min-height:46px; white-space:normal; text-align:center; }
+.ms-facts { margin:12px 0; }
+.ms-facts span { gap:6px; border:1px solid #fda5685c; border-radius:6px; font-size:16px; color:#ffdbb0; padding:4px 10px; }
+.ms-raid { background:radial-gradient(ellipse at right top,#d5693030,transparent 70%),linear-gradient(145deg,#311e2f,#14152c); border-color:#f48c6566; }
+.ms-raid h2 { margin-top:8px; }
+.ms-raid .eyebrow { color:#ffbb9d; }
+.ms-raid blockquote { font:italic 21px/1.35 var(--serif); border-left:2px solid var(--gold); margin:22px 0; padding-left:14px; }
+@media(max-width:800px) {
+  .ms-grid { grid-template-columns:minmax(0,1fr); }
+  .ms-orb { width:72px; }
+  .ms-orb svg { width:34px; }
+  .ms-lead { flex-wrap:wrap; gap:12px; padding-bottom:18px; }
+  .ms-lead > div:nth-child(2) { flex:1 1 200px; }
+  .ms-quiet { align-items:flex-start; }
+}
+@media(max-width:560px) {
+  .ms-quiet { flex-direction:column; gap:10px; }
+  .ms-lead { display:grid; grid-template-columns:64px 1fr; }
+  .ms-lead > button { grid-column:1/-1; margin:0; min-height:44px; }
+  .ms-orb { width:64px; }
+  .ms-lead p,.ms-grid p { font-size:17px; }
+  .ms-acts .btn { flex:auto; padding-inline:10px; }
+}
+@media(max-height:520px) and (orientation:landscape) {
+  .ms-lead { flex-wrap:nowrap; padding-bottom:12px; }
+  .ms-lead .eyebrow { display:none; }
+  .ms-lead h1 { font-size:24px; margin:0; }
+  .ms-lead p { font-size:15px; margin:2px 0; }
+  .ms-orb { width:58px; }
+  .ms-orb svg { width:30px; }
+  .ms-grid { grid-template-columns:minmax(0,1fr); }
+  .ms-raid { padding:13px; }
+}
+
+@media(max-height:520px) and (orientation:landscape) {
+  .ms-raid {display:grid; grid-template-columns:minmax(0,1fr) auto;column-gap:14px;align-items:center;}
+  .ms-raid > * {grid-column:1;}
+  .ms-raid .ms-acts {display:grid;grid-row:1/5;grid-column:2;margin:0;gap:5px;}
+  .ms-raid .ms-acts .btn {min-height:44px;padding:6px 14px;}
+  .ms-raid h2 {font-size:21px;margin:3px 0;}
+  .ms-facts {margin:5px 0;}
+  .ms-raid p {font-size:16px;}
+  .ms-raid blockquote {margin:8px 0;font-size:17px;}
+}

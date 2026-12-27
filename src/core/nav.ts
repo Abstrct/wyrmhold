@@ -13,30 +13,34 @@ const EVENT = ROUTE_EVENT;
 const PAGED = new Set(['bestiary']);
 
 /** The route the warden is on: '/', '/hold', '/hold/1-1000'. */
+const keys = new Map(Object.entries({ brood:'challenge', rookery:'room', muster:'isle', coven:'watch', eyrie:'coven', oaths:'seal' }));
+const paramKey = (section: string) => keys.get(section) ?? 'warden';
 export function here(): string {
   let p: string;
   try { p = decodeURI(location.pathname); } catch { return '/'; }
   const rel = p.startsWith(BASE) ? p.slice(BASE.length) : p.replace(/^\/+/, '');
   const route = '/' + rel.replace(/\/index(\.html)?$|\.html$/, '').replace(/^index$/, '').replace(/\/+$/, '');
-  const warden = new URLSearchParams(location.search).get('warden');
+  const warden = new URLSearchParams(location.search).get(paramKey(route.slice(1)));
   return warden && route !== '/' && route.split('/').length === 2 ? `${route}/${warden}` : route;
 }
 
 /** The address of a route. A section ('/hold') ends in a slash, as its built page does. */
 export function url(route: string): string {
+  // Older event IDs may end with a slash or contain repeated slashes.
+  if (route.startsWith('/rookery/event-')) return BASE + 'rookery/?room=' + encodeURIComponent(route.slice('/rookery/'.length));
   const parts = route.replace(/^\/+|\/+$/g, '').split('/').filter(Boolean);
   if (!parts.length) return BASE;
   const [section, ...rest] = parts;
   if (!rest.length) return BASE + encodeURIComponent(section) + '/';
   if (PAGED.has(section)) return BASE + parts.map(encodeURIComponent).join('/');
-  return BASE + encodeURIComponent(section) + '/?warden=' + encodeURIComponent(rest.join('/'));
+  return BASE + encodeURIComponent(section) + '/?' + paramKey(section) + '=' + encodeURIComponent(rest.join('/'));
 }
 
 const tell = () => window.dispatchEvent(new Event(EVENT));
 
 /** Go to a route; going where the warden already is does nothing (as a hash did), unless `again`. */
 export function go(route: string, opts: { replace?: boolean; again?: boolean } = {}) {
-  const same = route.replace(/\/+$/, '') === here() || (route === '/' && here() === '/');
+  const same = (route.startsWith('/rookery/event-') ? route : route.replace(/\/+$/, '')) === here() || (route === '/' && here() === '/');
   if (same && !opts.again) return;
   if (!same) history[opts.replace ? 'replaceState' : 'pushState'](null, '', url(route));
   // Phones scroll the document. A new road starts at the top, while
@@ -78,7 +82,8 @@ export function startNav() {
     if (to.origin !== location.origin || !to.pathname.startsWith(BASE) || /\.\w+$/.test(to.pathname)) return;
     if (to.pathname === location.pathname && to.search === location.search && to.hash && !to.hash.startsWith('#/')) return;   // an anchor within the page
     e.preventDefault();
-    const warden = to.searchParams.get('warden');
-    go('/' + decodeURI(to.pathname.slice(BASE.length)).replace(/\/+$/, '') + (warden ? '/' + warden : ''));
+    const path = decodeURI(to.pathname.slice(BASE.length)).replace(/\/+$/, '');
+    const param = to.searchParams.get(paramKey(path));
+    go('/' + path + (param ? '/' + param : ''));
   });
 }

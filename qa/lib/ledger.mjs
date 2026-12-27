@@ -216,6 +216,9 @@ export class Ledger {
     if (ma) return this.guildApi(ma[1], ma[2] + (q.toString() ? '?' + q.toString() : ''), method, body, res);
     if (seg[0] === 'structs') {
       const [, kind, id] = seg;
+      const empty={provider:'Provider',agreement:'Agreement',guild_rank_permission:'guild_rank_permission_records',
+        permission:'permissionRecords',guild_membership_application:'GuildMembershipApplication','fleet-depot':'depots'}[kind];
+      if (empty && (!id || id==='object')) return json(res,200,{[empty]:[],pagination:{next_key:null,total:'0'}});
       // The chart seeks to the first needed key. Keys sort as bytes ("5-10"
       // precedes "5-2") and a page starts at the key itself, inclusively.
       if (!id && ['planet', 'fleet', 'struct', 'struct_attribute'].includes(kind)) {
@@ -365,6 +368,7 @@ export class Ledger {
       return ok({ player_id: pid, playerId: pid, username: b.username, address: b.address });
     }
     if (rest === 'api/auth/check-username' || /^api\/username\//.test(rest)) return ok({ available: true });
+    if (rest === 'api/guild/'+gid+'/members/count') return ok({count:String([...this.world.players.values()].filter(x=>x.Player.guildId===gid).length)});
     if (rest === 'api/timestamp') return ok({ unix_timestamp: Math.floor(Date.now() / 1000) });
     if (rest === 'api/auth/login' && method === 'POST') return this.guildLogin(gid, body, res);
     // everything below needs the session the sign-in set (the relay's jar carries the cookie)

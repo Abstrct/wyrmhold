@@ -34,7 +34,7 @@ export async function startApp({ port, lcdUrl, wsUrl, env = {} } = {}) {
 }
 
 async function tryStart(port, { lcdUrl, wsUrl, env }) {
-  const e = { ...process.env, VITE_LCD_URL: lcdUrl, VITE_RPC_WS_URL: wsUrl, VITE_GRASS_URL: 'off', VITE_RELAY_URL: 'off', VITE_DEFAULT_GUILD: '0-1', BROWSER: 'none', ...env };
+  const e = { ...process.env, WYRM_QA_SERVER: '1', VITE_LCD_URL: lcdUrl, VITE_RPC_WS_URL: wsUrl, VITE_GRASS_URL: 'off', VITE_RELAY_URL: 'off', VITE_DEFAULT_GUILD: '0-1', BROWSER: 'none', ...env };
   // its own process group, so stopping it takes vite with it, not only the npx wrapper
   const proc = spawn('npx', ['vite', '--port', String(port), '--strictPort', '--host', '127.0.0.1', '--clearScreen', 'false'], { cwd: ROOT, env: e, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
   let out = '';

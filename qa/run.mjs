@@ -27,6 +27,14 @@ export const SUITES = [
   ['smoke', 'Smoke & stability', 'Every screen boots clean, draws a sky, throws nothing'],
   ['hold', 'The Hold', 'Roster ↔ isle parity, every beast selectable, card and rites, summoning'],
   ['raids', 'Raids on your hold', 'Who struck and what was taken, by name: the Chronicle, While you were away, the Defend alert'],
+  ['brood', 'The Borrowed Brood', 'Three practice battles, replays and rotation without an oath'],
+  ['watch', 'Lantern Watch', 'Scout the coven and review mana aid'],
+  ['rookery', 'The Rookery', 'Letters, beacons and Isle Whispers'],
+  ['muster', 'Muster Bell', 'Join the watch and check the current raid'],
+  ['eyrie', 'The Eyrie', 'Exchange beasts with a coven keeper'],
+  ['oaths', 'Oath Book', 'Ranks, invitations and permissions'],
+  ['pacts', 'Winter Pacts', 'Compare and review mana leases'],
+  ['halls', 'Roads to the coven', 'Practice and every hall by desktop, tablet and phone'],
   ['bestiary', 'Bestiary', 'Every rune shows its beast and sheet'],
   ['skirmish', 'Skirmish', 'Both warbands drawn, reach and odds, the raid stepper'],
   ['atlas', 'Sky Atlas & Leyweave & Grimoire', 'Lists, search, cards, wells, sections'],
@@ -52,6 +60,7 @@ const blockMs = Number(opt('--blockMs', 1000));
 const grep = opt('--grep', null);
 // the browser under test: Chrome (the default, over CDP) or Firefox (over WebDriver BiDi)
 const browserKind = opt('--browser', 'chrome');
+const touch = flag('--touch');
 const wanted = args.filter((a) => !a.startsWith('--'));
 const unknown = wanted.filter((w) => !SUITES.some(([n]) => n === w));
 if (unknown.length) { console.error('unknown suite(s): ' + unknown.join(', ')); process.exit(2); }
@@ -72,7 +81,7 @@ process.once('uncaughtExceptionMonitor', (error) => {
 const ledger = new Ledger(null);
 await ledger.start({ blockMs });
 const app = appUrlOpt ? { url: appUrlOpt.replace(/\/?$/, '/'), stop: async () => {} } : await startApp({ lcdUrl: ledger.lcdUrl, wsUrl: ledger.wsUrl });
-const browser = browserKind === 'firefox' ? await launchFirefox({ headed }) : await launchChrome({ headed, gpu });
+const browser = browserKind === 'webkit' ? await (await import('./lib/webkit.mjs')).launchWebKit({headed,mobile:touch}) : browserKind === 'firefox' ? await launchFirefox({ headed }) : await launchChrome({ headed, gpu });
 browser.kind ||= browserKind;
 console.log(`proving ground · ledger ${ledger.lcdUrl} · game ${app.url} · ${browser.version} · report ${out}`);
 
@@ -84,7 +93,7 @@ for (const [name, pillar] of chosen) {
   const sky = standardSky(ledger.lcdUrl);
   sky.w.anyAddressPlayer = sky.me.pid;
   ledger.reset(sky.w);
-  const ctx = { browser, app, ledger, sky, report, out, net, worldLib, async newPage(o) { return browser.newPage(o); } };
+  const ctx = { browser, app, ledger, sky, report, out, net, worldLib, async newPage(o) { const page = await browser.newPage(o); page.touchInput = touch; return page; } };
   const suite = report.suite(name, pillar);
   if (grep) { const re = new RegExp(grep, 'i'), all = suite.test.bind(suite); suite.test = (n, sev, fn) => (re.test(n) ? all(n, sev, fn) : Promise.resolve('skip')); }
   try { const mod = await import(join(HERE, 'suites', name + '.mjs')); await mod.default(suite, ctx); }

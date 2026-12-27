@@ -31,11 +31,22 @@ export interface Page {
 const term = ([name, text]: [string, string]) => ({ name, text });
 const pick = (...names: string[]) => THINGS.filter(([n]) => names.includes(n)).map(term);
 
+export const HALLS = [
+  ['/coven','Lantern Watch','ward','Find the wardens of a coven, see where mana runs short and send help to their shrine.'],
+  ['/rookery','Rookery','skies','Trade letters, ask for help and follow the whispers on an isle.'],
+  ['/muster','Muster Bell','raid','See who is under attack, gather your coven and ride to the raider’s isle.'],
+  ['/eyrie','Eyrie','summon','Browse beasts for sale and see what the keepers will pay for yours.'],
+  ['/oaths','Oath Book','oath','Welcome a warden, entrust duties and see who speaks for the coven.'],
+  ['/pacts','Winter Pacts','mana','Compare temporary supplies of mana and tend your agreements.'],
+] as const;
+
 export const PLACES: Item[] = [
   { href: '/', name: 'The Gate', text: 'the tale, the oath, and the wardens abroad' },
   { href: '/hold', name: 'The Hold', text: 'your isle, your beasts and hallows, your rites and chants' },
   { href: '/bestiary', name: 'Bestiary', text: 'every beast and hallow on the summoning dais' },
+  { href: '/brood', name: 'The Borrowed Brood', text: 'practice a battle with Ysolde’s beasts' },
   { href: '/atlas', name: 'Sky Atlas', text: 'every warden’s isle, around their coven’s crystal' },
+  { href: '/coven', name: 'Coven', text: 'wardens, letters, raids and pacts' },
   { href: '/leyweave', name: 'Leyweave', text: 'the wellsprings, your shrine, your tithes' },
   { href: '/skirmish', name: 'Skirmish', text: 'ride out, mark, unleash, plunder' },
   { href: '/grimoire', name: 'Grimoire', text: 'the old tale, the rites, the laws of war' },
@@ -70,6 +81,20 @@ const home: Page = {
 };
 
 const sections: Page[] = [
+  ...HALLS.map(([route, heading, , description]) => ({
+    route, title: heading + ' — The Coven · ' + NAME, heading, lede:description, description,
+    card: { key:'leyweave', eyebrow:NAME, heading, tagline:'The Coven', alt:'Lanterns glow in the sky between isles.' },
+    parts:[{heading:'The halls',items:HALLS.filter(([path])=>path!==route).map(([href,name,,text])=>({href,name,text}))},elsewhere('/coven')],
+  })),
+  {
+    route: '/brood',
+    title: `The Borrowed Brood — a practice battle · ${NAME}`,
+    description: 'Borrow a warband from Ysolde. Break a guard, weather a counterattack and fell a Wyrm in three short practice battles. No oath required.',
+    card: { key: 'skirmish', eyebrow: NAME, heading: 'The Borrowed Brood', tagline: 'Three fights. No oath.', alt: 'Two isles ready for battle above the clouds.' },
+    heading: 'The Borrowed Brood',
+    lede: 'Ysolde lends you a warband for three battles in a dream.',
+    parts: [{ paras: ['Choose a blow, watch who guards the mark and try a different tactic. No live rites or rewards.'] }, elsewhere('/brood')],
+  },
   {
     route: '/hold',
     title: `The Hold — your isle, your Elder Wyrm, your beasts · ${NAME}`,

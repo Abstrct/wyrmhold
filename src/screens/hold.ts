@@ -2,6 +2,8 @@
  * every button signs a real transaction through the rite queue. `/hold/<playerId>` watches
  * another warden's hold, read-only. */
 import './hold.css';
+import { flight, onBirds, openBeacons, openRallies, relayEnabled } from '../guild/rookery';
+import { manaText } from '../game/watch';
 import { h, clear, toast, heraldTray, confirmBox, keepFocus, holdFocus } from '../core/dom';
 import K from '../world/wyrmkit.js';
 import { mountScene, type Ctx, type Screen } from './types';
@@ -422,12 +424,37 @@ export function hold(ctx: Ctx): Screen {
     }
   }
 
+  /** One useful lead. Room notices point to a fresh reading, never an order. */
+  function watchToday(p: PlayerState) {
+    if (!p.guildId || p.restored) return null;
+    const session=flight();
+    const listening=session?.player===p.playerId && session.host.guild===p.guildId;
+    const calls=listening ? openBeacons() : [];
+    const answered=calls.find(b=>b.player===p.playerId && b.station===p.substationId);
+    const need=p.load+p.structsLoad-p.capacity-p.connectionCapacity;
+    const lead=(title:string,hint:string,href:string)=>h('a',{class:'hold-day day-watch',href,'data-key':'day-watch'},
+      portrait('ysolde',32),h('span',{class:'day-name'},title,h('small',null,hint)),icon(ICON.arrow,14));
+    if (listening) {
+      const danger=openRallies().find(r=>r.member===p.playerId);
+      if(danger)return lead('The bell rang for you','Check the raider’s last position','/muster/'+danger.planet);
+    }
+    if (answered)return lead(need>0n?'Your beacon is lit':'Your mana has returned',
+      need>0n?'Read the replies in the hall':'Check your shrine and lower the beacon','/rookery/event-'+answered.eventId);
+    if(need>0n && p.substationId)return lead('Short by '+manaText(need)+' mana',
+      relayEnabled?'Check the shortage and ask for help':'See what your shrine can share',
+      relayEnabled?'/rookery/beacon':'/coven/'+p.playerId);
+    const call=calls.find(b=>b.player!==p.playerId);
+    if(call)return lead('A beacon in the coven','Check the shrine and see who needs mana','/coven/'+call.player);
+    const raid=listening && openRallies()[0];
+    return raid?lead('Your coven calls for aid','See who answered the Muster Bell','/muster/'+raid.planet):null;
+  }
+
   /** Daily progress comes only from the warden's record. Opening either row inspects the
    * hallow or previews a summoning, leaving the actual rite to its own controls. */
   function showDay(p: PlayerState) {
     const here = [...p.structs.values()].filter((s) => !s.destroyed && s.locationId === p.planetId);
     if (!here.some((s) => s.typeId === 14 || s.typeId === 15) && !pathHas('wyrm')) return false;
-    const days = h('div', { class: 'hold-days' });
+    const days = h('div', { class: 'hold-days' },watchToday(p));
     for (const type of [14, 15]) {
       const s = here.find((x) => x.typeId === type);
       const r = s ? rigDay(p, s) : null;
@@ -930,7 +957,7 @@ export function hold(ctx: Ctx): Screen {
   const short = matchMedia('(max-height: 780px)');
   const media = [stacked, narrow, short, compact];
   for (const mq of media) mq.addEventListener('change', paint);
-  const offs = [empire.onChange(paint), wallet.onChange(paint), txq.onChange(updateSwitches), onLanded, () => clearTimeout(slowCheck), () => clearTimeout(turnTimer), () => guideSize?.disconnect(), () => arrival?.dispose(),
+  const offs = [onBirds(()=>{ if(!disposed && !sel && ownHold())keepFocus(el,()=>paintCard(player())); }), empire.onChange(paint), wallet.onChange(paint), txq.onChange(updateSwitches), onLanded, () => clearTimeout(slowCheck), () => clearTimeout(turnTimer), () => guideSize?.disconnect(), () => arrival?.dispose(),
     () => { heraldSize?.disconnect(); document.body.style.removeProperty('--after-omens'); },
     () => media.forEach((mq) => mq.removeEventListener('change', paint))];
   paint();

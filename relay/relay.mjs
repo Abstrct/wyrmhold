@@ -315,6 +315,7 @@ async function matrixLogin(p) {
   if (!g?.services?.matrix) throw fail(`Guild ${p.guildId} publishes no Matrix homeserver`);
   if (!g.services.guild_api) throw fail(`Guild ${p.guildId} publishes no guild API`);
   const hs = g.services.matrix;
+  if (hs !== p.homeserver) throw fail('The advertised messenger changed');
   const apiBase = g.services.guild_api.replace(/\/api$/, '');
   step('metadata');
   const meta = await authMetadata(hs);
@@ -335,7 +336,12 @@ async function matrixLogin(p) {
     scope: `urn:matrix:org.matrix.msc2967.client:api:* urn:matrix:org.matrix.msc2967.client:device:${deviceId}`,
     state, code_challenge: challenge, code_challenge_method: 'S256', response_mode: 'query',
   }).toString();
-  const isCallback = (u) => u.startsWith(REDIRECT_URI);
+  const expected = new URL(REDIRECT_URI);
+  const isCallback = (u) => {
+    const target = new URL(u);
+    return target.origin === expected.origin && target.pathname === expected.pathname &&
+      !target.username && !target.password && !target.hash;
+  };
   step('authorize');
   let r = await jarFetch(jar, auth.toString(), {}, { stopAt: isCallback, allow });
   // MAS sends us to the guild webapp to log in: /?oidc=<request id>
@@ -368,7 +374,7 @@ async function matrixLogin(p) {
   if (!r.stopped) throw fail('The sign-in did not come back with a code (status ' + r.status + ')');
   const cb = new URL(r.url);
   if (cb.searchParams.get('error')) throw fail(clip(cb.searchParams.get('error_description') || cb.searchParams.get('error')));
-  if (cb.searchParams.get('state') !== state) throw fail('State mismatch');
+  if (cb.searchParams.get('state') !== state || !cb.searchParams.get('code')) throw fail('Authorization response mismatch');
   step('token');
   const tok = await fetchJson(meta.token_endpoint, {
     method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
@@ -377,9 +383,10 @@ async function matrixLogin(p) {
   if (typeof tok.body?.access_token !== 'string') throw fail('Token exchange failed: ' + clip(tok.body?.error_description || tok.status));
   step('whoami');
   const who = await fetchJson(`${hs}/_matrix/client/v3/account/whoami`, { headers: { authorization: `Bearer ${tok.body.access_token}` } }, { allow: (h) => h === hostOf(hs) });
+  if (who.status !== 200 || who.body?.user_id !== '@' + p.playerId + ':' + new URL(hs).host) throw fail('Warden mismatch');
   return {
-    homeserver: hs, user_id: typeof who.body?.user_id === 'string' ? who.body.user_id : null, device_id: deviceId, client_id: clientId, token_endpoint: meta.token_endpoint,
-    access_token: tok.body.access_token, refresh_token: typeof tok.body.refresh_token === 'string' ? tok.body.refresh_token : null,
+    homeserver: hs, user_id: who.body.user_id, device_id: deviceId,
+    access_token: tok.body.access_token,
     expires_at: Number(tok.body.expires_in) > 0 ? Date.now() + Number(tok.body.expires_in) * 1000 : null, steps,
   };
 }
@@ -697,8 +704,10 @@ export function relayMiddleware() {
       if (url.pathname === '/__relay/matrix/login' && req.method === 'POST') {
         let p;
         try { p = JSON.parse(await readBody(req)); } catch { return send(res, 400, { error: 'bad JSON' }); }
-        for (const k of ['guildId', 'address', 'pubkey', 'signature', 'unix_timestamp']) if (!p?.[k]) return send(res, 400, { error: `missing ${k}` });
-        if (!/^\d+-\d+$/.test(String(p.guildId))) return send(res, 400, { error: 'bad guildId' });
+        for (const k of ['guildId', 'playerId', 'homeserver', 'address', 'pubkey', 'signature', 'unix_timestamp']) if (!p?.[k]) return send(res, 400, { error: `missing ${k}` });
+        if (p.consent !== true || !/^0-[1-9]\d{0,19}$/.test(p.guildId) || !/^1-[1-9]\d{0,19}$/.test(p.playerId))
+          return send(res, 400, { error: 'Missing consent or invalid player' });
+        res.setHeader('cache-control', 'no-store');
         try { return send(res, 200, await matrixLogin(p)); } catch (e) { return send(res, 502, { error: clip(e.message || e), steps: e.steps || [] }); }
       }
       return send(res, 404, { error: 'no such relay route' });

@@ -35,6 +35,6 @@ export default defineConfig({
     rollupOptions: { output: { codeSplitting: { groups: [{ name: 'three', test: /[\\/]node_modules[\\/]three[\\/]/ }] } } },
   },
   worker: { format: 'es' },
-  server: { port: 5191, host: true, cors: false, headers },
+  server: { ...(process.env.WYRM_QA_SERVER ? { hmr:false } : {}), port: 5191, host: true, cors: false, headers },
   preview: { port: 5191, cors: false, headers },
 });

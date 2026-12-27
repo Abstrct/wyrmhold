@@ -384,3 +384,4 @@ body.has-pill .folio .beast-cols .folio-index[aria-label] li:last-child { margin
 @media (prefers-reduced-motion: reduce) {
   .folio:not(.in-trial) canvas.awake + .folio-gesture { animation:none; opacity:1; }
 }
+.folio .trial-fight { width: 100%; margin-bottom: 8px; }

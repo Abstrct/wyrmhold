@@ -22,6 +22,13 @@ export const THINGS: [string, string][] = [
   ['Coven', 'Wardens sworn together. A coven lends its leyline to the newly sworn, and its wellspring pours mana for all who tithe.'],
   ['Wellspring · Ley Shrine · Leyline', 'Alpha tithed to a wellspring becomes mana; leylines carry it to shrines; holds drink from a shrine.'],
   ['Starfall · Skies · Wilds · Deeps', 'The four realms of every isle: the high dark, the open air, the land and the waters.'],
+  ['Borrowed Brood', 'Ysolde lends you her beasts for three battles in a dream. Keep them all unwounded to earn three stars. The beasts wake whole, and nothing leaves your hoard.'],
+  ['Lantern Watch', 'Read the mana of a hold and its shrine. A beacon asks for help. Every warden connected to the shrine shares the mana of a new leyline.'],
+  ['Rookery', 'Send letters through a connected hall. Check the audience before writing. Anyone can read Isle Whispers, including a raider.'],
+  ['Muster Bell', 'Rally the coven when a warband arrives. A volunteer still needs to ride out. A promise alone holds no place in the enemy sky.'],
+  ['Coven marks', 'Each coven mints its own currency. The Eyrie keeper names the marks you need to trade a beast. Check the coven seal before you buy.'],
+  ['Rank', 'The first rank stands highest. A duty through rank five reaches the first five ranks. A personal grant lasts until withdrawn.'],
+  ['Winter pact', 'Rent a leyline for a fixed number of bells. Its pledge is paid in full at the start. Remember to bind the line and check the cost of ending early.'],
   ['Soulstone', 'Your name in the sky, sealed in this browser. Its twenty-four soul-words are the only way back to your warden.'],
 ];
 

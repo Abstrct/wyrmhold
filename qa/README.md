@@ -6,8 +6,8 @@
 > framework exists so that the next one is caught before a player ever sees it.
 
 The proving ground is a self-contained test rig in `qa/`. It needs nothing the repo does not already have:
-Node 22+ and a Chrome on the machine. It starts a **mock ledger** it fully controls, serves the game against
-it, drives **headless Chrome with software WebGL** over the DevTools protocol, and runs eighteen suites that
+Node 24 and a Chrome on the machine. It starts a **mock ledger** it fully controls, serves the game against
+it, drives **headless Chrome with software WebGL** over the DevTools protocol, and runs the suites that
 together cover what a studio's QA department covers: art, logic, stability, every screen, player journeys,
 clarity, accessibility, devices, resilience and performance. Every run writes a report with evidence.
 
@@ -24,6 +24,21 @@ node qa/run.mjs chart --gpu                  # 400 isles, 3,992 figures, picking
 node qa/run.mjs --browser firefox            # the same suites in Firefox (see "Firefox" below)
 node qa/browsers.mjs                         # Chrome and Firefox side by side: load, frames, CPU, memory, chant speed
 ```
+
+### Practice and the coven
+
+```bash
+node qa/brood-logic.mjs
+node qa/rookery-frames.mjs
+node qa/run.mjs brood watch rookery muster eyrie oaths pacts halls
+node qa/run.mjs --gpu --touch brood watch rookery muster eyrie oaths pacts halls
+```
+
+The first two checks cover the battle decision tree and the letter formats. The journeys use disposable keys, an isolated ledger and a local messenger. No external letters, purchases or invitations are sent. The Eyrie cancels a live worker, then uses a known proof for the signed sale. The halls suite walks from the Gate through every destination and checks the share link without changing your clipboard. Chrome’s `--touch` sends touch input to mobile viewports for selector clicks.
+
+For WebKit, use a local Playwright installation with its WebKit browser. Set `QA_PLAYWRIGHT_PATH` to the absolute path of its `index.mjs` if it lives outside this checkout. Run `node qa/run.mjs --browser webkit --touch brood watch rookery muster eyrie oaths pacts halls`. Omit `--touch` for a desktop context. This adapter covers the listed journeys. It does not emulate a physical iPhone.
+
+If a display cannot produce native frames even on a blank page, the optional environment flags `QA_TIMER_FRAMES=1 QA_NO_AUDIO=1 QA_STILL_SKY=1 QA_GEOMETRY_ONLY=1` isolate input and layout. These use timers, disable sound and 3D and check overflow in place of screenshots. The report labels these runs. They cannot verify native animation, image quality or performance.
 
 Reports land in `qa/reports/<timestamp>/` as `report.md`, `report.json` and an `evidence/` folder of
 screenshots. The exit code is non-zero when any S0 or S1 check fails.
@@ -284,7 +299,7 @@ The asset census (triangles and meshes per beast) and the draw census for every 
 ## 5. Running it in CI
 
 `.github/workflows/qa.yml` runs the quick gate (`assets logic smoke hold`) on every push and pull request
-and the whole ground with `--net` nightly, uploading `qa/reports/ci` as an artifact. `node qa/run.mjs`
+alongside the mobile checks, battle rules, letter formats and coven journeys. It runs the whole ground with `--net` nightly, uploading `qa/reports/ci` as an artifact. `node qa/run.mjs`
 needs Chrome (`QA_CHROME=/path/to/chrome` if it is not in a standard place); GitHub's Ubuntu runners
 have it at `/usr/bin/google-chrome`. Under software WebGL a full run takes about 105 minutes, most of it
 shader compilation; the quick gate about 20.

@@ -38,7 +38,7 @@ export const ICON = { close: 'M6 6l12 12M18 6L6 18', arrow: 'M5 12h14M13 6l6 6-6
 /** The roads, grouped by what they are for: play, the economy of mana, and learning. */
 const ROADS: [string, string, string][][] = [
   [['/hold', 'The Hold', 'Your isle and beasts'], ['/atlas', 'Sky Atlas', 'Every isle in the sky: find one to raid'], ['/skirmish', 'Skirmish', 'Fight and plunder']],
-  [['/leyweave', 'Leyweave', 'Mana: tithe alpha for more']],
+  [['/coven', 'Coven', 'The Watch, letters and the Muster Bell'], ['/leyweave', 'Leyweave', 'Mana: tithe alpha for more']],
   [['/bestiary', 'Bestiary', 'Every beast and hallow'], ['/grimoire', 'Grimoire', 'The lore and the glossary']],
 ];
 

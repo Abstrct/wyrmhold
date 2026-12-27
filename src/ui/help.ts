@@ -40,6 +40,8 @@ export function openHelp() {
     } else goTo('/hold');
   };
   const tools = h('div', { class: 'help-tools' },
+    h('a', { class: 'btn small ghost', href: '/brood', onclick: close }, glyph('skirmish', 18), 'Practice battle'),
+    h('a', { class: 'btn small ghost', href: '/coven', onclick: close }, glyph('ward', 18), 'Coven'),
     h('button', { type: 'button', class: 'btn small ghost help-tour', onclick: tour }, glyph('home', 18), 'Tour the Hold'),
     h('button', { type: 'button', class: 'btn small ghost help-guide', onclick: () => { resetPath(); close(); } },
       portrait('ysolde', 26), 'Warden’s Path'),

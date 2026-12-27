@@ -181,7 +181,7 @@ export function toast(text: string, kind: Kind = '', ms = 3600, action?: { label
  * answer is the bright button and holds the focus, and the rite is the quiet one: for a choice that loses
  * something for good. With `ok` null the box only tells, and the safe answer is the only one. Escape
  * always answers safe (main.ts looks for data-dismiss). */
-export function confirmBox(title: string, text: string | string[], ok: string | null = 'Confirm', tone: 'player' | 'enemy' = 'enemy', o: { stay?: string; safeFirst?: boolean } = {}): Promise<boolean> {
+export function confirmBox(title: string, text: string | string[], ok: string | null = 'Confirm', tone: 'player' | 'enemy' = 'enemy', o: { stay?: string; safeFirst?: boolean; literal?: boolean } = {}): Promise<boolean> {
   return new Promise((resolve) => {
     const done = (v: boolean) => { veil.remove(); resolve(v); };
     const bright = !!o.safeFirst || ok == null;
@@ -189,11 +189,14 @@ export function confirmBox(title: string, text: string | string[], ok: string | 
     const go = ok == null ? null : h('button', { type: 'button', class: bright ? 'btn ghost' : `btn ${tone === 'enemy' ? 'ember' : 'gold'}`, onclick: () => done(true) }, speak(ok));
     const veil = h('div', { class: 'veil' },
       h('section', { class: 'scroll oath', role: 'dialog', 'aria-modal': 'true', 'aria-label': speak(title) },
-        h('h2', null, speak(title)), ...(Array.isArray(text) ? text : [text]).map((t) => h('p', null, speak(t))),
+        h('h2', null, speak(title)), ...(Array.isArray(text) ? text : [text]).map((t) => h('p', o.literal ? { 'data-raw':'' } : null, o.literal ? t : speak(t))),
         h('div', { class: 'row end' }, ...(bright ? [go, stay] : [stay, go]))));
     document.body.append(veil);
     // Escape and navigation both remove the veil. Settle an unanswered
     // question safely even if a route change removed its entire screen.
     holdFocus(veil, stay, () => resolve(false));
+    // A long receipt opens on the signer and terms. Focus stays on the
+    // safe answer, even when the controls are below the fold.
+    if (o.literal && veil.firstElementChild) veil.firstElementChild.scrollTop=0;
   });
 }

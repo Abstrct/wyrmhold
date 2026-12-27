@@ -63,7 +63,7 @@ export function gate(ctx: Ctx): Screen {
     if (head) welcome.append(h('b', null, head), rest);
     if (news) welcome.append(' ', h('span', { class: 'gate-news' }, news));
   };
-  const practice = h('small', null, 'Free practice · No oath');
+  const practice = h('small', null, 'Free practice');
   const label = () => {
     enter.replaceChildren(h('span', null, sworn() ? 'Enter your Hold' : wallet.unlocked ? 'Finish the oath' : 'Swear the oath'));
     practice.hidden = sworn();
@@ -117,7 +117,9 @@ export function gate(ctx: Ctx): Screen {
         h('div', { class: 'gate-options' },
           h('button', { class: 'play-tale', type: 'button', onclick: tell }, icon('M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM10 8l6 4-6 4Z', 21), 'Prologue'),
           h('a', { href: '/bestiary/trial', title: 'Practice in the Bestiary. No oath needed.' },
-            glyph('skirmish', 24), h('span', null, 'Warden’s Trial', practice))))),
+            glyph('bestiary', 21), h('span', null, 'Warden’s Trial', practice)),
+          h('a', { href: '/brood', class: 'gate-brood', title: 'The Borrowed Brood · A practice battle with Ysolde' },
+            glyph('skirmish', 23), h('span', null, 'Play a battle', h('small', null, 'No oath')))))),
     h('footer', { class: 'gate-foot' },
       h('div', { class: 'visitors-heading' }, dot, 'Wardens abroad', count), roster, atlas));
 

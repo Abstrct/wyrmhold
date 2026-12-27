@@ -58,6 +58,8 @@ export interface TxJob {
   notBefore?: number;
   /** The address the job was queued for; a different key at that index never signs it. */
   signer?: string;
+  /** This rite requires the in-memory preflight from the tab that reviewed it. */
+  reviewed?: boolean;
   /** The account sequence this job was last signed at, and when it went pending. */
   signedSeq?: string;
   /** The last height its signed tx could be included at (0 or missing: an older record, without one). */
@@ -70,6 +72,8 @@ export interface TxJob {
 }
 
 export interface EnqueueOpts {
+  /** Recheck a reviewed quote before each signature. A refusal ends the job. */
+  beforeSign?: () => Promise<void>;
   account?: number; label?: string; lane?: Lane; chargeCost?: number; playerId?: string;
   source?: string; memo?: string; maxAttempts?: number; front?: boolean; spend?: Spend;
 }
@@ -86,6 +90,7 @@ export type ChargeOf = (playerId: string) => number | null;
 class TxQueue {
   jobs: TxJob[] = [];
   paused = false;
+  private checks = new WeakMap<TxJob, () => Promise<void>>();
   private listeners = new Set<Fn>();
   private doneL = new Set<DoneFn>();
   private seq = new Map<number, { accountNumber: bigint; sequence: bigint }>();
@@ -175,6 +180,13 @@ class TxQueue {
       ...(o.spend ? { spend: o.spend } : {}),
     };
     job.signer = acct?.address;
+    if (o.beforeSign) {
+      if (this.paused) throw new Error('Resume your rites before making this commitment.');
+      if (!leader.isLeader || !wallet.unlocked) throw new Error('Review this rite in the tab holding your unsealed soulstone.');
+      job.reviewed = true;
+      job.maxAttempts = 1;
+      this.checks.set(job, o.beforeSign);
+    }
     this.op({ op: 'add', job, front: !!o.front });
     return job;
   }
@@ -210,7 +222,7 @@ class TxQueue {
   retry(id: string) {
     const j = this.jobs.find((x) => x.id === id);
     if (!j || !['failed', 'cancelled'].includes(j.status)) return;
-    this.op({ op: 'retry', id });
+    if (!j.reviewed) this.op({ op: 'retry', id });
   }
 
   move(id: string, delta: number) { this.op({ op: 'move', id, delta }); }
@@ -291,6 +303,22 @@ class TxQueue {
     return null;
   }
 
+  private async reviewed(j: TxJob): Promise<boolean> {
+    const check = this.checks.get(j);
+    try {
+      if (!check) throw new Error('This rite needs a fresh review. Return to the coven to begin again.');
+      await check();
+      if (Date.now() - j.createdAt > 60_000 || this.paused) throw new Error('This review expired. Check the terms again.');
+      if (!leader.isLeader || !wallet.unlocked || wallet.active?.playerId !== j.playerId || wallet.activeIndex !== j.account || wallet.active?.address !== j.signer || !this.jobs.includes(j)) {
+        throw new Error('Your soulstone changed. Review this rite again.');
+      }
+      return true;
+    } catch (e) {
+      this.fail(j, e instanceof Error ? e.message : 'This rite needs a fresh review.');
+      return false;
+    }
+  }
+
   private async send(j: TxJob) {
     this.set(j, { status: 'signing', waitReason: undefined, attempts: j.attempts + 1 });
     let sent = false;
@@ -325,6 +353,7 @@ class TxQueue {
       // Proofs are judged at the inclusion height, but simulation runs a block behind and would
       // refuse a proof that is valid next block. Their gas is small and fixed; skip the dry run.
       if (!j.msgs.some((m) => PROOF_MSGS.has(msgName(m.typeUrl)))) try {
+        if (j.reviewed && !(await this.reviewed(j))) return;
         const used = await simulate(signTx(key, j.msgs, { chainId: cid, ...s }, fee0, j.memo, timeoutHeight));
         gas = Math.max(200_000, Math.ceil(used * GAS_MULTIPLIER));
       } catch (e) {
@@ -334,6 +363,7 @@ class TxQueue {
         // The ante handler or the message itself refused: the same reason the real tx would fail with.
         throw new ChainTxError(-2, 'simulate', stripCosmosTail(msg.replace(/^.*?message index: \d+: /, '').replace(/: unknown request$/, '')));
       }
+      if (j.reviewed && !(await this.reviewed(j))) return;
       const bytes = signTx(key, j.msgs, { chainId: cid, ...s }, { ...fee0, gas }, j.memo, timeoutHeight);
       const hash = toHex(sha256(bytes)).toUpperCase();
       this.set(j, { hash, signedSeq: s.sequence.toString(), timeoutHeight });
@@ -423,6 +453,7 @@ class TxQueue {
   }
 
   private set(j: TxJob, patch: Partial<TxJob>) {
+    if (patch.status === 'pending' || patch.status === 'failed') this.checks.delete(j);
     Object.assign(j, patch, { updatedAt: Date.now() });
     this.emit();
   }
@@ -465,7 +496,7 @@ function applyOp(jobs: TxJob[], o: QueueOp) {
   if (i < 0) return;
   const j = jobs[i];
   if (o.op === 'cancel' && ['queued', 'waiting'].includes(j.status)) Object.assign(j, { status: 'cancelled', error: 'Cancelled', updatedAt: now });
-  if (o.op === 'retry' && ['failed', 'cancelled'].includes(j.status)) Object.assign(j, { status: 'queued', attempts: 0, error: undefined, code: undefined, hash: undefined, notBefore: undefined, signedSeq: undefined, timeoutHeight: undefined, updatedAt: now });
+  if (o.op === 'retry' && !j.reviewed && ['failed', 'cancelled'].includes(j.status)) Object.assign(j, { status: 'queued', attempts: 0, error: undefined, code: undefined, hash: undefined, notBefore: undefined, signedSeq: undefined, timeoutHeight: undefined, updatedAt: now });
   if (o.op === 'move') { const k = i + o.delta; if (k >= 0 && k < jobs.length) [jobs[i], jobs[k]] = [jobs[k], jobs[i]]; }
 }
 

@@ -834,7 +834,7 @@ export function skirmish(ctx: Ctx): Screen {
     // a wounded Wyrm at home: no rite heals it, and the warden should know before riding on it
     const wounded = myW && alive(myW) && myW.health < myW.type!.maxHealth && !inFight() ? `Your Elder Wyrm has ${myW.health} of ${myW.type!.maxHealth} hearts. ${NO_MENDING}` : undefined;
     if (!p) {
-      if (!wallet.active?.playerId) lines.push({ title: 'You have no warband yet', line: 'Swear the oath: your Elder Wyrm hatches, and your warband with it.', tone: 'calm', act: ['Swear the oath', ctx.oath, true] });
+      if (!wallet.active?.playerId) lines.push({ title: 'Borrow a warband', line: 'Try a free battle with Ysolde’s beasts. Swear the oath to raid for real.', tone: 'calm', act: ['Play a battle', () => ctx.go('/brood'), true] });
       else {
         // a ledger that stays silent is said plainly, with a way to ask again
         if (!readingSince || readingFor !== wallet.active.playerId) { readingFor = wallet.active.playerId; readingSince = Date.now(); clearTimeout(slowCheck); slowCheck = window.setTimeout(() => paint(), 15500); }
@@ -911,7 +911,7 @@ export function skirmish(ctx: Ctx): Screen {
       stepper,
       h('div', { class: 'wb-main' },
         h('div', { class: 'wb-text' },
-          h('p', { class: 'wb-title' }, L.title),
+          h('p', { class: 'wb-title' }, L.title, defending() ? [' · ', h('a',{href:'/muster'},'Muster Bell')] : null),
           h('p', { class: 'wb-line' }, L.line),
           incoming && !won ? h('p', { class: 'wb-incoming' }, glyph('skirmish', 14), incoming.shot) : null,
           L.wyrm && alive(L.wyrm) ? h('p', { class: 'wb-wyrm' }, h('span', { class: 'k' }, 'Their Elder Wyrm'),
@@ -923,6 +923,7 @@ export function skirmish(ctx: Ctx): Screen {
           wg ? h('p', { class: 'wb-guardme' }, glyph('ward', 14), h('span', null, 'Your Elder Wyrm stands unguarded.'),
             h('button', { type: 'button', class: 'btn small', disabled: guarding, onclick: () => guardWyrm(wg, myW!) }, guarding ? 'Setting the guard…' : `Guard it with your ${beastName(wg.typeId)}`, h('span', { class: 'cost' }, `${wg.type!.defendChangeCharge} breath`)),
             !inFight() && !unguardedOk ? h('button', { type: 'button', class: 'btn small ghost', onclick: () => { unguardedOk = true; sigs.warbar = ''; rideOut(); } }, 'Ride out unguarded') : null) : null),
+        !p && !wallet.active?.playerId ? h('button', { class: 'btn small', type: 'button', onclick: ctx.oath }, 'Swear the oath') : null,
         L.act ? h('button', { type: 'button', class: L.act[2] ? 'btn gold' : 'btn small', 'data-tut': L.act[0] === 'Ride home' ? 'home' : null, onclick: L.act[1] }, L.act[0]) : null)));
   }
 
