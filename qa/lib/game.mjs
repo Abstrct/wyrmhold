@@ -25,7 +25,12 @@ export async function openGame(page, appUrl, route = '#/', { storage = QUIET, vi
   await freshOrigin(page,appUrl,{ storage, viewport, media });
   await page.goto(appUrl + route);
   if (waitBoot) await page.waitFor(`!document.getElementById('boot') || document.getElementById('boot').classList.contains('gone')`, { what: 'the boot veil to lift', timeout: 60000 });
-  if (sworn) await swear(page, playerId);
+  if (sworn) {
+    // Don't open the fixture's key store during initial shader compilation.
+    // The browser may not service IndexedDB until that frame has finished.
+    if (waitBoot) await awake(page);
+    await swear(page, playerId);
+  }
   return page;
 }
 
@@ -49,16 +54,20 @@ export async function withReducedMotion(page, url, route, options, inspect) {
   }
 }
 
+// Binding a warden can rebuild the whole stage. On a software renderer that
+// first frame can block the browser long enough to miss one DevTools reply.
+const FIRST_FRAME_MS = 180_000;
+
 /** Give the browser a soulstone bound to a warden the mock ledger maps every address to. */
 export async function swear(page, playerId) {
   await page.eval(`const { wallet } = await import('/src/wallet/wallet.ts'); if (wallet.state === 'empty') await wallet.createInstant(); await wallet.resolvePlayers(); return wallet.active && wallet.active.playerId;`);
-  await page.waitFor(`(await import('/src/game/empire.ts')).empire.commander${playerId ? ` && (await import('/src/game/empire.ts')).empire.commander.playerId === ${JSON.stringify(playerId)}` : ''}`, { what: 'the sworn warden to be read', timeout: 60000 });
+  await page.waitFor(`(await import('/src/game/empire.ts')).empire.commander${playerId ? ` && (await import('/src/game/empire.ts')).empire.commander.playerId === ${JSON.stringify(playerId)}` : ''}`, { what: 'the sworn warden to be read', timeout: FIRST_FRAME_MS });
 }
 
 export async function go(page, route) { await page.eval(`location.hash = ${JSON.stringify(route)}`); await sleep(150); await page.waitFor(`document.body.dataset.route && document.querySelector('#app .screen')`, { what: 'the screen to mount' }); }
 
 /** Wait for the first frame of every stage on the screen, or for the no-WebGL notice. */
-export async function awake(page, { timeout = 180000 } = {}) {
+export async function awake(page, { timeout = FIRST_FRAME_MS } = {}) {
   try {
     return await page.waitFor(`(() => { const cs = [...document.querySelectorAll('#app .stage canvas')]; if (!cs.length) return 'none'; return cs.every((c) => c.classList.contains('awake') || c.parentElement.classList.contains('no-world')) ? 'awake' : false; })()`, { what: 'the sky to wake', timeout });
   } catch (e) {

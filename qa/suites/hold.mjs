@@ -123,6 +123,10 @@ export default async function (t, ctx) {
   });
 
   await t.test('a phone puts all five rites within reach and browses the filtered roster beside the sky', 'S1', async (c) => {
+    if (!await page.eval("document.body?.dataset.route==='hold'")) await openHold();
+    // Software rendering can take longer than a receipt's normal lifetime just
+    // to capture the screenshot. Keep the fixtures until the finally block.
+    const receipt = (text) => page.eval(`(await import('/src/core/dom.ts')).toast(${JSON.stringify(text)}, 'receipt', 600_000);`);
     const reachable = (selector) => page.eval(`const a = [...document.querySelectorAll(${JSON.stringify(selector)})]; return a.filter((e) => {
       const r = e.getBoundingClientRect();
       return r.width >= 44 && r.height >= 44 && r.top >= 0 && r.bottom <= innerHeight && e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
@@ -131,7 +135,7 @@ export default async function (t, ctx) {
       await page.setViewport(390, 844, { mobile: true }); await sleep(700);
       await page.eval('window.scrollTo(0,0)');
       expect.eq(await reachable('nav.rites .rite'), 5, 'every rite fits on first view');
-      await page.eval(`(await import('/src/core/dom.ts')).toast('Awaken Root Delver — done.', 'receipt', 10000);`);
+      await receipt('Awaken Root Delver — done.');
       expect.ok(await page.eval("document.querySelector('#heralds').getBoundingClientRect().top >= document.querySelector('.topbar').getBoundingClientRect().bottom"), 'a receipt leaves the meters usable');
       await page.eval(`[...document.querySelectorAll('.roster-panel .chip')].find((x) => x.textContent.startsWith('Skies')).click()`);
       const names = await page.eval(`[...document.querySelectorAll('.roster-panel .item .nm')].map((x) => x.textContent)`);
@@ -142,26 +146,35 @@ export default async function (t, ctx) {
       await sleep(1200);
       await page.screenshot(c.evidencePath('phone-browse.png'));
       await page.eval(`document.querySelector('.isle-window').scrollIntoView({block:'start'})`);
-      await page.waitFor("document.querySelector('.isle-window').getBoundingClientRect().top <= 1 && document.querySelector('#heralds').getBoundingClientRect().top <= 16", { what: 'receipts rise into the space left by the offscreen meters', timeout: 3000 });
+      await page.waitFor("document.querySelector('.isle-window').getBoundingClientRect().top <= 1 && document.querySelector('#heralds').getBoundingClientRect().top <= 16", { what: 'receipts rise into the space left by the offscreen meters' });
       expect.eq(await reachable('nav.rites .rite'), 5, 'the receipt clears the rites');
       // With room for one receipt above the strip, a second arriving
       // without any further scroll must move the stack below it.
       await page.eval("window.scrollBy(0, document.querySelector('nav.rites').getBoundingClientRect().top - 100)");
-      await page.waitFor("document.querySelector('#heralds').getBoundingClientRect().bottom < document.querySelector('nav.rites').getBoundingClientRect().top", { what: 'space for one receipt' });
-      await page.eval(`(await import('/src/core/dom.ts')).toast('A sheaf of wildroot came up.', 'receipt', 10000);`);
-      await page.waitFor("document.querySelector('#heralds').getBoundingClientRect().top > document.querySelector('nav.rites').getBoundingClientRect().bottom", { what: 'a growing stack clears the rites', timeout: 3000 });
+      await page.waitFor("document.querySelectorAll('#heralds .receipt').length === 1 && document.querySelector('#heralds').getBoundingClientRect().bottom < document.querySelector('nav.rites').getBoundingClientRect().top", { what: 'one receipt above the rites' });
+      await receipt('A sheaf of wildroot came up.');
+      await page.waitFor("document.querySelectorAll('#heralds .receipt').length === 2 && document.querySelector('#heralds').getBoundingClientRect().top > document.querySelector('nav.rites').getBoundingClientRect().bottom", { what: 'both receipts below the rites' });
+      expect.eq(await reachable('nav.rites .rite'), 5, 'both receipts clear all five rites');
       await page.eval(`document.querySelector('.hold-back').click(); window.scrollTo(0, document.documentElement.scrollHeight)`); await sleep(300);
       expect.eq(await reachable('nav.rites .rite'), 5, 'the rites are still reachable below the roster');
     } finally {
       await page.eval(`(await import('/src/core/dom.ts')).dismissReceipts()`);
       await page.eval(`document.querySelector('.roster-panel .chip').click(); window.scrollTo(0,0)`);
-      await page.setViewport(1280, 800); await sleep(500);
+      await page.setViewport(1280, 800);
     }
   });
 
   await t.test('the summoning dialog lists every kind in four groups, marks the next step, and explains refusals', 'S1', async (c) => {
     if (!await page.eval("document.body?.dataset.route==='hold'")) await openHold();
-    await page.clickSel('nav.rites .rite', { text: 'Summon' });
+    // The phone layout physically moves the buttons above the columns.
+    // Wait for the desktop position to receive pointer events before clicking.
+    await page.waitFor(`(() => {
+      const button = document.querySelector('.cols + nav.rites [data-tut=summon]');
+      if (!button) return false;
+      const r = button.getBoundingClientRect();
+      return button.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+    })()`, { what: 'the desktop Summon button to be reachable' });
+    await page.clickSel('nav.rites [data-tut=summon]');
     await page.waitFor(`document.querySelector('.veil [role=dialog][aria-label=Summon]')`, { what: 'the Summon dialog' });
     const d = await page.eval(`const v = document.querySelector('.veil [role=dialog]'); return { groups: [...v.querySelectorAll('.summon-group .label')].map((l) => l.textContent), cards: [...v.querySelectorAll('.card-btn')].map((b) => ({ name: b.querySelector('b').textContent, disabled: b.disabled, why: b.querySelector('.why') ? b.querySelector('.why').textContent : '', rec: !!b.querySelector('.rec-tag'), text: b.innerText })), head: v.innerText.slice(0, 400) }`);
     expect.eq(d.groups.length, 4, 'four groups', d.groups);
