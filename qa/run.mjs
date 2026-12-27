@@ -61,8 +61,14 @@ mkdirSync(out, { recursive: true });
 // a stray error in the rig itself is noted in the report, never allowed to end the run unreported
 const strays = [];
 process.on('unhandledRejection', (e) => { strays.push(String(e && e.stack || e).slice(0, 400)); console.error('  rig   unhandled: ' + String(e && e.message || e)); });
-process.on('uncaughtException', (e) => { strays.push(String(e && e.stack || e).slice(0, 400)); console.error('  rig   uncaught: ' + String(e && e.message || e)); });
 const report = new Report(out);
+// Record a fatal startup error without suppressing Node's exit. The mock ledger's
+// open listeners and clock would otherwise keep a broken job alive until timeout.
+process.once('uncaughtExceptionMonitor', (error) => {
+  report.add({ suite: 'runner', pillar: 'QA runner', name: 'Uncaught error', severity: 'S0', status: 'fail',
+    message: String(error?.message || error), details: [error?.stack || ''], ms: Date.now() - report.started });
+  report.write({ suites: chosen.map(([name]) => name) });
+});
 const ledger = new Ledger(null);
 await ledger.start({ blockMs });
 const app = appUrlOpt ? { url: appUrlOpt.replace(/\/?$/, '/'), stop: async () => {} } : await startApp({ lcdUrl: ledger.lcdUrl, wsUrl: ledger.wsUrl });

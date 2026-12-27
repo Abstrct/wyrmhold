@@ -2,6 +2,7 @@
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -42,10 +43,14 @@ async function tryStart(port, { lcdUrl, wsUrl, env }) {
   const url = `http://127.0.0.1:${port}/`;
   const killGroup = (sig) => { try { process.kill(-proc.pid, sig); } catch { try { proc.kill(sig); } catch { /* gone */ } } };
   let ready = false;
-  for (let i = 0; i < 300 && !ready; i++) {
+  const deadline = Date.now() + 30_000;
+  while (!ready && Date.now() < deadline) {
     if (proc.exitCode != null) return { error: out.slice(-800) };
-    // another run's server may answer on this port: only our own Vite's banner makes it ours
-    if (out.includes(`:${port}/`)) { try { const r = await fetch(url); if (r.ok) ready = true; } catch { /* not yet */ } }
+    // Vite bolds the port in CI even on a pipe. Match our own banner before probing
+    // so a concurrent run answering on this port cannot be mistaken for ours.
+    if (stripVTControlCharacters(out).includes(url)) {
+      try { const r = await fetch(url, { signal: AbortSignal.timeout(3000) }); if (r.ok) ready = true; } catch { /* not yet */ }
+    }
     if (!ready) await sleep(100);
   }
   if (!ready) { killGroup('SIGKILL'); return { error: 'no answer on ' + url + ': ' + out.slice(-400) }; }
