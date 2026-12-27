@@ -1,7 +1,7 @@
 /* Accessibility & input: a warden who cannot see the sky, or cannot use a mouse, must still play.
  * Landmarks, names, keyboard roads through the roster and dialogs, live regions, reduced motion. */
 import { expect } from '../lib/report.mjs';
-import { openGame, awake, go, stage, ROUTES, ALLOW, sleep } from '../lib/game.mjs';
+import { openGame, awake, go, stage, ROUTES, ALLOW, sleep, withReducedMotion } from '../lib/game.mjs';
 
 export default async function (t, ctx) {
   const page = await ctx.newPage();
@@ -63,16 +63,56 @@ export default async function (t, ctx) {
     const dup = await page.eval(`[...document.querySelectorAll('#heralds .herald')].filter((h) => /Same word/.test(h.textContent)).length`);
     expect.eq(dup, 1, 'the same word twice is one herald with a count');
   });
+  await t.test('a focused message waits, survives a rush of news, then releases its action once', 'S2', async () => {
+    await page.eval(`const { toast } = await import('/src/core/dom.ts');
+      window.replies = 0;
+      const answer = { label: 'Watch', run: () => {
+        window.replies++;
+        toast('Riders approach.', 'warn', 4000, answer);
+      }};
+      window.moreNews = () => toast('Riders approach.', 'warn', 4000, answer);
+      toast('Riders approach.', 'warn', 300, answer);
+      document.querySelector('#heralds .herald:last-child button').focus();
+      for (let i = 0; i < 4; i++) toast('A new visitor ' + i);
+      return true;`);
+    await sleep(720);
+    expect.eq(await page.eval('document.activeElement.textContent'), 'Watch', 'action remains focused');
+    await page.key('Enter');
+    await sleep(400);
+    const state = await page.eval(`window.moreNews();
+      const riders = [...document.querySelectorAll('.herald')].filter(x => /Riders approach/.test(x.textContent));
+      const result = [window.replies, riders.length, riders[0]?.querySelector('.herald-n')?.textContent];
+      for (const b of document.querySelectorAll('.herald-close')) b.click();
+      return result;`);
+    expect.eq(state.join('/'), '1/1/×2', 'replacement from action can still stack');
+    expect.eq(await page.eval("document.querySelectorAll('.herald').length"), 0, 'dismissible');
+  });
   /* A blind playtester (2026-10-13): chants finishing, a beast waking, the first wildroot and alpha were never
    * spoken, while "Delving chant — the chant is heard" came every few seconds. Each is now told once, plainly,
    * through the same herald main.ts gives every settled rite. */
   await t.test('things that finish on their own are told once and plainly; “the chant is heard” is gone', 'S2', async () => {
     const me = ctx.sky.me.pid;
-    const settle = (id, type, label) => page.eval(`const { txq } = await import('/src/wallet/queue.ts'); const j = { id: ${JSON.stringify(id)}, source: 'pow', status: 'success', msgs: [{ typeUrl: '/structs.structs.${type}', value: {} }], playerId: ${JSON.stringify(me)}, label: ${JSON.stringify(label)}, account: 0, attempts: 1, maxAttempts: 2, createdAt: Date.now(), updatedAt: Date.now() }; txq.doneL.forEach((f) => f(j)); return true`);
-    // a delve lands twice in a moment, as it does on a fast sky: one herald, no count, no repeat
-    await settle('qa-delve-1', 'MsgStructOreMinerComplete', 'Delving chant · Root Delver · chant of 7');
-    await settle('qa-delve-2', 'MsgStructOreMinerComplete', 'Delving chant · Root Delver · chant of 8');
-    await settle('qa-brew-1', 'MsgStructOreRefineryComplete', 'Brewing chant · Dawn Cauldron · chant of 7');
+    const settle = (id, type, label, events=[]) => page.eval(`const { txq } = await import('/src/wallet/queue.ts');
+      const j = { id: ${JSON.stringify(id)}, source: 'pow', status: 'success',
+        msgs: [{ typeUrl: '/structs.structs.${type}', value: {} }], playerId: ${JSON.stringify(me)},
+        events: ${JSON.stringify(events)}, label: ${JSON.stringify(label)}, account: 0, attempts: 1,
+        maxAttempts: 2, createdAt: Date.now(), updatedAt: Date.now() };
+      txq.doneL.forEach((f) => f(j)); return true`);
+    const mine = 'MsgStructOreMinerComplete', refine = 'MsgStructOreRefineryComplete';
+    const credit = (kind, step, paid) => [ctx.ledger.work.productionEvent(me,kind,'credited',step,paid)];
+    const label = 'Delving chant · Root Delver';
+    await settle('qa-no-receipt', mine, label);
+    const notice = await page.eval("document.querySelector('#heralds').textContent");
+    expect.ok(/Check today’s work/.test(notice) && !/sheaf of wildroot came up/.test(notice), 'no inferred payout', notice);
+    const prior = credit('mine', 2, false);
+    prior[0].data.window.deadline -= 86400;
+    await settle('qa-yesterday', mine, label, prior);
+    expect.ok(await page.eval("/Day 2 of 3 is done/.test(document.querySelector('#heralds').textContent)"), 'yesterday credited');
+    // A rapid repeat should not duplicate a receipt or hide the next day's payout.
+    const reward = credit('mine', 3, true);
+    await settle('qa-delve-1', mine, label, reward);
+    await settle('qa-delve-2', mine, label, reward);
+    await settle('qa-brew-1', refine, 'Brewing chant · Dawn Cauldron', credit('refine', 6, true));
     await sleep(300);
     const h = await page.eval(`[...document.querySelectorAll('#heralds .herald')].map((x) => x.textContent)`);
     expect.eq(h.filter((x) => /A sheaf of wildroot came up/.test(x)).length, 1, 'a delve is told once', h);
@@ -99,12 +139,18 @@ export default async function (t, ctx) {
     await page.waitFor(`!!(${theirs})`, { what: 'Grimwald in the warden list', timeout: 25000 });
     await page.eval(`${theirs}.click()`);
     await page.waitFor(`/Their Elder Wyrm/.test(document.querySelector('[aria-label="Scouting"]') ? document.querySelector('[aria-label="Scouting"]').innerText : '')`, { what: 'the scouting block', timeout: 20000 });
-    // open "Ledger marks" and step on to Raid this hold by keyboard
+    // Open the optional ledger details, then walk back through each
+    // secondary action to the main route into battle by keyboard.
     await page.eval(`document.querySelector('[aria-label="Chosen isle"] summary').focus()`);
-    await page.key('Enter'); await page.key('Tab');
+    await page.key('Enter');
+    for (const action of ['Send warband','Scry their isle']) {
+      await page.key('Tab',{modifiers:8});
+      expect.includes(await page.eval("document.activeElement.innerText"),action,'reverse tab order');
+    }
+    await page.key('Tab',{modifiers:8});
     const at = await page.eval(`(() => { const card = document.querySelector('[aria-label="Chosen isle"]'); window.__qaKeep = { a: document.activeElement, card, marks: card.querySelector('details') }; return { text: document.activeElement.textContent.trim(), open: window.__qaKeep.marks.open }; })()`);
     expect.ok(at.open, 'Enter opens Ledger marks');
-    expect.includes(at.text, 'Raid this hold', 'Tab from Ledger marks reaches Raid this hold');
+    expect.includes(at.text, 'Raid this hold', 'Shift+Tab from Ledger marks reaches Raid this hold');
     await countChanges();
     try {
       // the ledger moves: their Wyrm is struck, and both wardens are read again and again
@@ -153,11 +199,58 @@ export default async function (t, ctx) {
     }
     expect.noErrors(page.errors(ALLOW), 'console');
   });
-  await t.test('reduced motion: every screen still boots, draws and stays finite', 'S1', async () => {
-    await openGame(page, ctx.app.url, '#/hold', { sworn: true, playerId: ctx.sky.me.pid, media: { 'prefers-reduced-motion': 'reduce' } });
-    for (const r of ['#/hold', '#/skirmish/' + ctx.sky.foe.pid, '#/atlas', '#/bestiary/7']) { await go(page, r); await awake(page); await sleep(500); const st = await stage(page); expect.ok(st && st.finite, r + ' finite'); }
-    expect.noErrors(page.errors(ALLOW), 'console');
-    await page.emulateMedia({});
+  await t.test('reduced motion: skies draw, rest between changes and wake for input and new data', 'S1', async () => {
+    await withReducedMotion(page, ctx.app.url, '#/hold', { sworn:true, playerId:ctx.sky.me.pid }, async view => {
+      // Count real render passes. The test helper stage() explicitly draws
+      // a frame and therefore cannot tell whether a sky is sleeping.
+      const idle = () => view.eval(`
+        const st = window.__wyrmStage, info = st.renderer.info.render;
+        let quiet = 0;
+        for (let i = 0; i < 60 && quiet < 8; i++) {
+          const n = info.frame;
+          await new Promise(requestAnimationFrame);
+          quiet = info.frame === n ? quiet + 1 : 0;
+        }
+        return quiet === 8 && st.ready() && st === window.__wyrmStage;`);
+      const wakes = (act) => view.eval(`
+        const st = window.__wyrmStage, k = st.canvas.__wyrmCtl;
+        const n = st.renderer.info.render.frame;
+        ${act}
+        await new Promise(requestAnimationFrame);
+        await new Promise(requestAnimationFrame);
+        return st.renderer.info.render.frame > n;`);
+      for (const [name, route] of [
+        ['hold', '#/hold'], ['skirmish', '#/skirmish/' + ctx.sky.foe.pid], ['atlas', '#/atlas'],
+        ['leyweave', '#/leyweave'], ['bestiary', '#/bestiary/7']
+      ]) {
+        if (name !== 'hold') await go(view, route);
+        // The wallet can replace an already drawn guest scene.
+        if (name === 'hold') await view.waitFor("document.querySelectorAll('.roster-panel .item').length > 5", { what: 'the roster' });
+        if (name === 'skirmish') await view.waitFor(`document.querySelector('[data-key^="ours:"]') && !!document.querySelector('[data-key^="theirs:"]')`, { what: 'both warbands' });
+        await view.waitFor(`document.body.dataset.route === '${name}' && !!document.querySelector('.stage canvas.awake')`, { what: name + ' awake', timeout: 90000 });
+        const st = await stage(view);
+        expect.ok(st?.finite && st.calls > 0, name + ' draws with a finite camera');
+        expect.ok(await view.eval('window.__wyrmStage.motion.matches'), 'reduced motion is active');
+        expect.ok(await idle(), name + ' stops drawing after it settles');
+        if (name === 'hold') expect.ok(await wakes('k.setWard(k.census().ward ? 0 : 1);'), 'a late ward update redraws');
+        if (name === 'skirmish') expect.ok(await wakes(`
+          const { units, theirsFocus } = k.census();
+          k.mark('t', theirsFocus ? null : units.at(-1));`), 'changing a battle mark redraws');
+        if (name === 'bestiary') expect.ok(await wakes('k.show(10);'), 'changing the model redraws');
+      }
+      expect.ok(await idle(), 'a model change settles');
+      const x = await view.eval('document.querySelector(".world-btn").focus(); return window.__wyrmStage.camera.position.x');
+      await view.key('ArrowRight');
+      await view.waitFor(`Math.abs(window.__wyrmStage.camera.position.x - (${x})) > .1`, { what: 'a key turns the sleeping camera' });
+      expect.ok(await idle(), 'the camera settles again');
+      if (view.kind !== 'firefox') {
+        await view.emulateMedia({ 'prefers-reduced-motion': 'no-preference' });
+        await view.waitFor('window.__wyrmStage.grade.uniforms.uTime.value > 0', { what: 'motion resumes on the live scene' });
+        await view.emulateMedia({ 'prefers-reduced-motion': 'reduce' });
+        expect.ok(await idle(), 'the live scene rests when reduced motion returns');
+      }
+      expect.noErrors(view.errors(ALLOW), 'console');
+    });
   });
   await t.test('touch: a tap on a beast on the isle picks it (pointer events reach the sky)', 'S1', async (c) => {
     await openGame(page, ctx.app.url, '#/hold', { sworn: true, playerId: ctx.sky.me.pid });
@@ -173,8 +266,13 @@ export default async function (t, ctx) {
   await t.test('touch: two fingers pinch to zoom the sky; a pinch never picks a beast, a tap still does', 'S1', async (c) => {
     await openGame(page, ctx.app.url, '#/hold', { sworn: true, playerId: ctx.sky.me.pid, viewport: { width: 390, height: 844, mobile: true } });
     await awake(page); await page.waitFor(`document.querySelectorAll('.roster-panel .item').length > 5`, { what: 'the roster' }); await sleep(2500);
-    // the open sky: a point on the canvas that no panel covers
-    const sky = await page.eval(`(() => { const c = document.querySelector('#app .stage canvas'); const r = c.getBoundingClientRect(); for (let y = 140; y < 420; y += 20) for (let x = 120; x < 270; x += 30) if (document.elementFromPoint(x, y) === c) return { x, y }; return null; })()`);
+    // Both fingers must start on the sky in both directions, clear of notices.
+    const sky = await page.eval(`(() => {
+      const c = document.querySelector('#app .stage canvas');
+      const r = document.querySelector('.isle-window').getBoundingClientRect();
+      const x = r.left + r.width / 2, y = r.top + r.height / 2;
+      return [-100, -30, 0, 30, 100].every(dx => document.elementFromPoint(x + dx, y) === c) ? { x, y } : null;
+    })()`);
     expect.ok(sky, 'some open sky to pinch on');
     const dist = () => page.eval(`(() => { const st = window.__wyrmStage, k = document.querySelector('#app .stage canvas').__wyrmCtl; const c = st.camera.position; return Math.hypot(c.x, c.y, c.z); })()`);
     const pinchTo = async (from, to) => {
@@ -229,6 +327,47 @@ export default async function (t, ctx) {
       await page.screenshot(c.evidencePath('show-me-focus.png'));
       expect.noErrors(page.errors(ALLOW), 'console');
     } finally { w.anyAddressPlayer = ctx.sky.me.pid; }
+  });
+  await t.test('the focused World button turns, tilts and zooms the camera without turning book pages', 'S2', async c => {
+    await openGame(page,ctx.app.url,'#/bestiary/kraken',{viewport:{width:1280,height:800}});
+    await awake(page);
+    await page.waitFor("!!document.querySelector('.world-btn')");
+    await page.eval("document.querySelector('.world-btn').focus()");
+    await page.key('Enter');
+    await page.waitFor("document.body.classList.contains('world-view')");
+    // The opening move uses animation time, which can lag the wall clock while
+    // the first shader programs compile. Wait for the camera itself to settle.
+    const position = () => page.eval(`
+      const p=window.__wyrmStage.camera.position, previous=p.clone();
+      let still=0;
+      for(let i=0;i<240 && still<5;i++){
+        await new Promise(requestAnimationFrame);
+        still=p.distanceTo(previous)<.006 ? still+1 : 0;
+        previous.copy(p);
+      }
+      return p.toArray();
+    `);
+    const home = await position();
+    await page.key('ArrowLeft');
+    await page.key('ArrowUp');
+    await page.waitFor("!document.querySelector('.world-home').hidden");
+    expect.ok(await page.eval("document.querySelector('.world-keys').getClientRects().length===0"),'the keyboard hint clears the view when turning');
+    const raised = await position();
+    expect.ok(Math.abs(raised[0]-home[0])>0.5 && raised[1]>home[1]+1, 'turned and raised the eye', JSON.stringify({home,raised}));
+    await page.key('-',{code:'Minus'});
+    const farther = await position();
+    expect.ok(Math.hypot(...farther)>Math.hypot(...raised)*1.08,'zoomed out');
+    await page.key('=',{code:'Equal'});
+    expect.ok(Math.abs(Math.hypot(...await position())-Math.hypot(...raised))<1,'zoomed back in');
+    await page.screenshot(c.evidencePath('world-keys.png'));
+    await page.clickSel('.world-home');
+    await page.waitFor("document.activeElement===document.querySelector('.world-btn')");
+    const back = await position();
+    expect.ok(home.every((x,i)=>Math.abs(back[i]-x)<.6),'returned to the original frame',JSON.stringify({home,back}));
+    await page.key('Escape');
+    await page.waitFor("!document.body.classList.contains('world-view')");
+    expect.eq(await page.eval('location.pathname'),'/bestiary/kraken','kept the open page');
+    expect.noErrors(page.errors(ALLOW));
   });
   await page.close();
 }

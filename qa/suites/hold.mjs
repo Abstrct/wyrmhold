@@ -2,7 +2,7 @@
  * item must be selectable without harm; the card must say true things; rites and the summoning
  * dialog must open and speak plainly. The Ghoul Archer report lives here as a permanent regression. */
 import { expect } from '../lib/report.mjs';
-import { openGame, awake, ctl, stage, lookAtStage, visibleText, ALLOW, sleep } from '../lib/game.mjs';
+import { openGame, go, awake, ctl, stage, lookAtStage, visibleText, ALLOW, sleep } from '../lib/game.mjs';
 import { TYPES, ST } from '../lib/world.mjs';
 
 export default async function (t, ctx) {
@@ -75,8 +75,9 @@ export default async function (t, ctx) {
     await check(me.beasts[9], ['Wilds realm', 'Ghoul Archer', 'Awake', 'Mana draw', '75', 'Starfall, Skies', 'None']);
     await check(me.beasts[2], ['Comet Sprite', 'Slumbering', 'Awaken']);
     await check(me.beasts[5], ['Shade Owl', 'Veiled', 'Veil', 'Drop veil']);
-    const building = await check(me.beasts[6], ['Storm Gryphon', 'Being summoned', 'Summoning', 'Incantations']);
-    expect.ok(!/Raid with it/.test(building) || true, 'a half-summoned beast');
+    await check(me.beasts[6], ['Storm Gryphon', 'Being summoned', 'Summoning', 'Incantations']);
+    expect.ok(await page.eval(`!document.querySelector('[aria-label="Chosen beast"] a[href*="/skirmish"]')`),
+      'a half-summoned beast cannot enter a raid');
     await check(me.beasts[8], ['Stone Troll', 'On guard', 'Stone-skin', 'Stand down']);
     const hallow = await check(me.hallows[0], ['Hallow', 'Root Delver', 'Slumber']);
     expect.ok(!/Strikes into|Ward-craft|Raid with it/.test(hallow), 'a hallow has no reach, ward-craft or raid button');
@@ -107,7 +108,59 @@ export default async function (t, ctx) {
     for (const r of ['Summon', 'Seek Isle', 'Ride Out', 'Skirmish', 'Bestiary']) expect.ok(rites.includes(r), `rite ${r}`, rites);
   });
 
+  await t.test('Today separates ground from stores and opens each hallow without speaking a rite', 'S1', async () => {
+    const count = () => page.eval(`(await import('/src/wallet/queue.ts')).txq.jobs.filter((j) => j.msgs.some((m) => /MsgStruct(Activate|BuildInitiate)$/.test(m.typeUrl))).length`);
+    const before = await count();
+    for (const [name, quantity] of [['Root Delver', '3 sheaves in the ground'], ['Dawn Cauldron', '2 sheaves in store']]) {
+      const row = `[...document.querySelectorAll('.hold-day')].find((x) => x.textContent.includes(${JSON.stringify(name)}))`;
+      expect.includes(await page.eval(`${row}?.innerText`), quantity, name + ' names the right amount');
+      await page.eval(`${row}.click()`);
+      expect.eq(await page.eval(`document.querySelector('.hold-name h3').textContent`), name, 'the corresponding hallow opens');
+      expect.eq(await page.eval(`document.querySelector('.roster-panel .item[aria-pressed=true] .nm').textContent`), name, 'the roster agrees');
+      await page.eval(`document.querySelector('.hold-back').click()`);
+    }
+    expect.eq(await count(), before, 'inspection alone sends no rite');
+  });
+
+  await t.test('a phone puts all five rites within reach and browses the filtered roster beside the sky', 'S1', async (c) => {
+    const reachable = (selector) => page.eval(`const a = [...document.querySelectorAll(${JSON.stringify(selector)})]; return a.filter((e) => {
+      const r = e.getBoundingClientRect();
+      return r.width >= 44 && r.height >= 44 && r.top >= 0 && r.bottom <= innerHeight && e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+    }).length;`);
+    try {
+      await page.setViewport(390, 844, { mobile: true }); await sleep(700);
+      await page.eval('window.scrollTo(0,0)');
+      expect.eq(await reachable('nav.rites .rite'), 5, 'every rite fits on first view');
+      await page.eval(`(await import('/src/core/dom.ts')).toast('Awaken Root Delver — done.', 'receipt', 10000);`);
+      expect.ok(await page.eval("document.querySelector('#heralds').getBoundingClientRect().top >= document.querySelector('.topbar').getBoundingClientRect().bottom"), 'a receipt leaves the meters usable');
+      await page.eval(`[...document.querySelectorAll('.roster-panel .chip')].find((x) => x.textContent.startsWith('Skies')).click()`);
+      const names = await page.eval(`[...document.querySelectorAll('.roster-panel .item .nm')].map((x) => x.textContent)`);
+      await page.eval(`document.querySelector('.roster-panel .item').click()`); await sleep(300);
+      expect.eq(await reachable('.hold-step'), 2, 'both browse buttons are on screen');
+      const previous = () => page.eval(`document.querySelector('.hold-step').click(); return document.querySelector('.hold-name h3').textContent`);
+      expect.eq(await previous(), names.at(-1), 'previous wraps inside the chosen realm');
+      await sleep(1200);
+      await page.screenshot(c.evidencePath('phone-browse.png'));
+      await page.eval(`document.querySelector('.isle-window').scrollIntoView({block:'start'})`);
+      await page.waitFor("document.querySelector('.isle-window').getBoundingClientRect().top <= 1 && document.querySelector('#heralds').getBoundingClientRect().top <= 16", { what: 'receipts rise into the space left by the offscreen meters', timeout: 3000 });
+      expect.eq(await reachable('nav.rites .rite'), 5, 'the receipt clears the rites');
+      // With room for one receipt above the strip, a second arriving
+      // without any further scroll must move the stack below it.
+      await page.eval("window.scrollBy(0, document.querySelector('nav.rites').getBoundingClientRect().top - 100)");
+      await page.waitFor("document.querySelector('#heralds').getBoundingClientRect().bottom < document.querySelector('nav.rites').getBoundingClientRect().top", { what: 'space for one receipt' });
+      await page.eval(`(await import('/src/core/dom.ts')).toast('A sheaf of wildroot came up.', 'receipt', 10000);`);
+      await page.waitFor("document.querySelector('#heralds').getBoundingClientRect().top > document.querySelector('nav.rites').getBoundingClientRect().bottom", { what: 'a growing stack clears the rites', timeout: 3000 });
+      await page.eval(`document.querySelector('.hold-back').click(); window.scrollTo(0, document.documentElement.scrollHeight)`); await sleep(300);
+      expect.eq(await reachable('nav.rites .rite'), 5, 'the rites are still reachable below the roster');
+    } finally {
+      await page.eval(`(await import('/src/core/dom.ts')).dismissReceipts()`);
+      await page.eval(`document.querySelector('.roster-panel .chip').click(); window.scrollTo(0,0)`);
+      await page.setViewport(1280, 800); await sleep(500);
+    }
+  });
+
   await t.test('the summoning dialog lists every kind in four groups, marks the next step, and explains refusals', 'S1', async (c) => {
+    if (!await page.eval("document.body?.dataset.route==='hold'")) await openHold();
     await page.clickSel('nav.rites .rite', { text: 'Summon' });
     await page.waitFor(`document.querySelector('.veil [role=dialog][aria-label=Summon]')`, { what: 'the Summon dialog' });
     const d = await page.eval(`const v = document.querySelector('.veil [role=dialog]'); return { groups: [...v.querySelectorAll('.summon-group .label')].map((l) => l.textContent), cards: [...v.querySelectorAll('.card-btn')].map((b) => ({ name: b.querySelector('b').textContent, disabled: b.disabled, why: b.querySelector('.why') ? b.querySelector('.why').textContent : '', rec: !!b.querySelector('.rec-tag'), text: b.innerText })), head: v.innerText.slice(0, 400) }`);
@@ -115,7 +168,15 @@ export default async function (t, ctx) {
     expect.eq(d.cards.length, 21, 'every kind but the Elder Wyrm');
     expect.includes(d.head, 'Spare mana', 'spare mana is said');
     for (const card of d.cards) { expect.ok(/mana/.test(card.text) && /breath/.test(card.text) && /chant/.test(card.text), `card ${card.name} says mana, breath and chant`); if (card.disabled) expect.ok(card.why.length > 8 && !/\b\d+-\d+\b/.test(card.why), `${card.name} is refused with a plain reason: ${card.why}`); }
+    await sleep(400);
     await page.screenshot(c.evidencePath('summon.png'));
+    await page.eval(`document.querySelector('.hold-summons button:last-child').click()`);
+    const war = await page.eval(`const heading = document.activeElement, list = document.querySelector('.summon-list'); return {
+      title: heading.textContent, offset: heading.getBoundingClientRect().top - list.getBoundingClientRect().top,
+      card: heading.nextElementSibling.querySelector('.card-btn').innerText };`);
+    expect.includes(war.title, 'Beasts of war', 'a jump moves focus into the right group');
+    expect.lte(Math.abs(war.offset), 3, 'the chosen group is visible');
+    expect.includes(war.card, 'Strikes into', 'combat reach is shown before summoning');
     await page.key('Escape');
     await sleep(200);
     const stillOpen = await page.eval(`!!document.querySelector('.veil')`);
@@ -168,6 +229,8 @@ export default async function (t, ctx) {
     expect.ok(/Back to your own/.test(text), 'a way back');
     const rites = await page.eval(`[...document.querySelectorAll('nav.rites .rite')].map((r) => r.querySelector('b').textContent)`);
     expect.ok(!rites.includes('Summon'), 'no Summon on another’s hold', rites);
+    expect.eq((text.match(/Plan a raid/gi) || []).length,1,'one way to plan a raid');
+    expect.ok(/sheaves? of wildroot lie open to plunder/i.test(text),'the prize is still visible',text);
     await page.eval(`document.querySelector('.roster-panel .item').click()`);
     await sleep(300);
     const card = await page.eval(`document.querySelector('[aria-label="Chosen beast"]').innerText`);
@@ -199,6 +262,32 @@ export default async function (t, ctx) {
     const text = await visibleText(page);
     expect.ok(/holds no isle|no isle/i.test(text), 'the Hold says there is no isle', text.slice(0, 500));
     expect.noErrors(page.errors(ALLOW), 'console');
+  });
+
+  await t.test('a new warden follows a raid link back to their first isle without issuing an order', 'S1', async c => {
+    const { w, foe, fresh } = ctx.sky;
+    const previous = w.anyAddressPlayer;
+    const sent = ctx.ledger.broadcasts;
+    try {
+      w.anyAddressPlayer = fresh.pid;
+      await openGame(page, ctx.app.url, '#/skirmish/' + foe.pid, { sworn:true, playerId:fresh.pid });
+      await awake(page);
+      await page.waitFor(`/warband needs a home/.test(document.querySelector('.warbar-slot').innerText)`);
+      expect.ok(await page.eval("document.querySelector('.strike-panel').hidden"), 'a direct link cannot lead a homeless Wyrm into a raid');
+      await page.screenshot(c.evidencePath('first-raid.png'));
+      await page.clickSel('.warbar-slot button', { text:'Go to your Hold' });
+      await page.waitFor(`/Find your first isle/.test(document.body.innerText)`);
+      await go(page, '#/atlas/' + foe.pid);
+      await awake(page);
+      const card = '[aria-label="Chosen isle"]';
+      await page.waitFor(`/Find your first isle/.test(document.querySelector('${card}')?.textContent)`);
+      expect.ok(!await page.eval(`document.querySelector('[data-key="ride-only"]') != null`), 'no second road into a raid');
+      await page.clickSel(card + ' a', { text:'Find your first isle' });
+      await page.waitFor("document.querySelector('.hold-screen [data-tut=seek]')");
+      expect.eq(await page.eval("(await import('/src/wallet/queue.ts')).txq.jobs.length"), 0, 'no order');
+      expect.eq(ctx.ledger.broadcasts, sent, 'no broadcast');
+      expect.noErrors(page.errors(ALLOW), 'console');
+    } finally { w.anyAddressPlayer = previous; }
   });
 
   // 2026-10-13 playtest: one click on Seek Isle on a spent isle threw away a Dawn Cauldron, a Ward Lantern
@@ -258,6 +347,211 @@ export default async function (t, ctx) {
     await page.waitFor(`/Stone Troll/.test(document.querySelector('[aria-label="Chosen beast"]').innerText)`, { what: 'the Stone Troll’s card' });
     const card = await page.eval(`document.querySelector('[aria-label="Chosen beast"]').innerText`);
     expect.ok(/Wounds never mend/.test(card) && /summoned anew at full hearts/.test(card), 'the card tells the truth about wounds', card.slice(0, 500));
+  });
+
+  await t.test('late visitors cannot follow a move or resurrect a departed raider in Skirmish', 'S1', async () => {
+    const w = ctx.sky.w, { addWarden, grantIsle, raid, removeWarden } = ctx.worldLib;
+    const home = addWarden(w, { name: 'Skylar', guildId: ctx.sky.guilds.hearth.id, beasts: [[1]] });
+    const foe = addWarden(w, { name: 'Rusk', guildId: ctx.sky.guilds.mire.id, beasts: [[1]] });
+    const was = w.anyAddressPlayer;
+    w.anyAddressPlayer = home.pid;
+    const before = ctx.ledger.broadcasts;
+    try {
+      await openGame(page,ctx.app.url,'#/hold',{sworn:true,playerId:home.pid});
+      await awake(page);
+      // Hold only the completed visitor response. The rest of the world
+      // keeps moving, including the next reading of the same warden.
+      await page.eval(`
+        window.realm = (await import('/src/game/empire.ts')).empire;
+        const real = window.fetch;
+        window.deferVisitors = () => {
+          window.delayed = 0;
+          const gate = new Promise(resolve => window.resumeVisitors = resolve);
+          window.fetch = async (...args) => {
+            const response = await real(...args);
+            if (response.url.includes('/fleet/list/location/') || response.url.endsWith('/fleet/${foe.fleetId}')) {
+              window.delayed++;
+              await gate;
+            }
+            return response;
+          };
+        };
+      `);
+      const enter = async () => {
+        await page.eval('deferVisitors()');
+        raid(w,foe.pid,home.pid);
+        await page.eval('realm.refresh()');
+        await page.waitFor('window.delayed > 0', {what:'an older visitor list in flight'});
+      };
+      const release = async (id) => {
+        await page.eval('realm.refresh()');
+        await page.waitFor(`realm.commander.planetId === '${id}' && !realm.commander.planet?.Planet.locationListStart`, {what:'a new empty sky before the older list'});
+        await page.eval('resumeVisitors()');
+        await sleep(300);
+      };
+      await enter();
+      const next = grantIsle(w,home.pid);
+      w.fleets.get(home.fleetId).locationId = next;
+      await release(next);
+      expect.ok(!await page.eval("/Raiders hang over/.test(document.querySelector('.hold-omens').innerText)"),'no visitor on the new island');
+      await go(page,'#/grimoire');
+      await page.waitFor("document.body.dataset.route === 'grimoire'");
+      expect.ok(await page.eval("document.querySelector('.raid-alert')?.hidden"),'no old Defend banner on another page');
+      await go(page,'#/skirmish');
+      await awake(page);
+      await enter();
+      Object.assign(w.fleets.get(foe.fleetId), { status:'onStation',locationId:foe.planetId });
+      Object.assign(w.planets.get(next).Planet,{ locationListStart:'',locationListCount:'0' });
+      await release(next);
+      expect.ok(await page.eval(`!realm.players.has('${foe.pid}') && /Choose a hold to raid/.test(document.querySelector('.warbar').innerText)`), 'no retired opponent selected');
+      expect.eq(ctx.ledger.broadcasts,before,'late visitors sent no orders');
+      expect.noErrors(page.errors(ALLOW));
+    } finally {
+      w.anyAddressPlayer = was;
+      await page.goto(ctx.app.url + 'qa/blank.html');
+      removeWarden(w,home.pid); removeWarden(w,foe.pid);
+      w.planets.delete(home.planetId);
+    }
+  });
+
+  await t.test('a daily wake shared by the notice, card and Chronicle waits for a single order', 'S1', async (c) => {
+    const w = ctx.sky.w;
+    const ward = ctx.worldLib.addWarden(w, { name: 'Ember', guildId: ctx.sky.guilds.hearth.id, beasts: [[1]], hallows: [[14, ST.offline], [15, ST.offline]], planetOre: 5, ore: 1 });
+    const was = w.anyAddressPlayer;
+    w.anyAddressPlayer = ward.pid;
+    try {
+      await openGame(page, ctx.app.url, '#/hold', { sworn: true, playerId: ward.pid, viewport: { width: 1440, height: 900 } });
+      await awake(page);
+      await page.waitFor("!!document.querySelector('.hold-omens button[data-tut=delve]')");
+      const before = ctx.ledger.broadcasts;
+      await page.eval(`
+        window.queue = (await import('/src/wallet/queue.ts')).txq;
+        queue.setPaused(true);
+        document.querySelector('.roster-panel [data-key="${ward.hallows[0].Struct.id}"]').click();
+        window.wake = () => document.querySelector('.hold-omens button[data-tut=delve]');
+        window.awaken = () => document.querySelector('.hold-card button[data-tut=delve]');
+        wake().click();
+        awaken().click();
+        wake().click();
+      `);
+      const state = await page.eval(`
+        const {canRetry} = await import('/src/game/actions.ts');
+        window.previous = {...queue.active[0], status:'failed'};
+        const brew = document.querySelector('.hold-omens button[data-switch="${ward.hallows[1].Struct.id}"]');
+        return [queue.active.length, wake().disabled, awaken().disabled, canRetry(previous), !brew.disabled];
+      `);
+      expect.same(state, [1,true,true,false,true], 'a pending wake blocks only that hallow');
+      await sleep(1100);
+      await page.screenshot(c.evidencePath('delver-pending.png'));
+      const again = await page.eval(`
+        const {canRetry} = await import('/src/game/actions.ts');
+        queue.cancel(queue.active[0].id);
+        const available = [!wake().disabled,!awaken().disabled,canRetry(previous)];
+        awaken().click();
+        wake().click();
+        const count = queue.active.length;
+        for (const j of queue.active) queue.cancel(j.id);
+        return [...available,count];
+      `);
+      expect.same(again, [true,true,true,1], 'cancellation releases both controls and the card can lead');
+      expect.eq(ctx.ledger.broadcasts, before, 'a cancelled wake sends nothing');
+      expect.noErrors(page.errors(ALLOW));
+    } finally {
+      w.anyAddressPlayer = was;
+      await page.goto(ctx.app.url + 'qa/blank.html');
+      ctx.worldLib.removeWarden(w, ward.pid);
+    }
+  });
+
+  await t.test('Hatch anew waits for acceptance, stays quiet while sealed and ignores double taps', 'S1', async () => {
+    const w = ctx.sky.w;
+    const ward = ctx.worldLib.addWarden(w, { name: 'Kite', guildId: ctx.sky.guilds.hearth.id, beasts: [[1, ST.fallen]], planetOre: 5 });
+    const was = w.anyAddressPlayer;
+    const simulate = ctx.ledger.onSimulate;
+    w.anyAddressPlayer = ward.pid;
+    try {
+      await openGame(page, ctx.app.url, '#/hold', { sworn: true, playerId: ward.pid });
+      await awake(page);
+      await page.waitFor("/Hatch anew/.test(document.querySelector('.hold-omens').innerText)");
+      const before = ctx.ledger.broadcasts;
+      const state = await page.eval(`
+        const {wallet} = await import('/src/wallet/wallet.ts');
+        window.queue = (await import('/src/wallet/queue.ts')).txq;
+        queue.setPaused(true);
+        window.hatch = () => document.querySelector('.hold-omens button[data-switch=hatch]');
+        window.egg = () => /An egg is laid/.test(document.getElementById('heralds')?.textContent || '');
+        Object.defineProperty(wallet,'unlocked',{value:false, configurable:true});
+        try { hatch().click(); } finally { delete wallet.unlocked; }
+        const blocked = [queue.active.length,egg(),/sealed/.test(document.getElementById('heralds')?.textContent)];
+        hatch().click();
+        hatch().click();
+        return [...blocked,queue.active.length,hatch().disabled,egg()];
+      `);
+      expect.same(state, [0,false,true,1,true,false], 'no premature egg for a sealed or waiting request');
+      ctx.ledger.onSimulate = () => 'This circle is already taken';
+      await page.eval("queue.setPaused(false)");
+      await page.waitFor('queue.jobs.some(j => j.status === "failed") && hatch() && !hatch().disabled', { what: 'Hatch anew after refusal', timeout: 18000 });
+      expect.ok(!await page.eval('egg()'), 'no egg on rejection');
+      ctx.ledger.onSimulate = simulate;
+      await page.eval('hatch().click(); hatch().click()');
+      await page.waitFor('egg() && queue.jobs.some(j => j.status === "success")', { what: 'egg after accepting the summoning', timeout: 24000 });
+      expect.eq(ctx.ledger.broadcasts, before + 1, 'the first tap alone ordered the egg');
+      await page.waitFor(`(await import('/src/game/empire.ts')).empire.commander.readAt >= queue.jobs.find(j => j.status === 'success').updatedAt`, {what:'fresh reading after hatching'});
+      expect.noErrors(page.errors([...ALLOW, /400 \(Bad Request\).*\/cosmos\/tx\/v1beta1\/simulate/]));
+    } finally {
+      ctx.ledger.onSimulate = simulate;
+      w.anyAddressPlayer = was;
+      await page.goto(ctx.app.url + 'qa/blank.html');
+      ctx.worldLib.removeWarden(w, ward.pid);
+    }
+  });
+
+  await t.test('selling a guard removes its retry and leaves other orders intact', 'S1', async () => {
+    const w = ctx.sky.w;
+    const ward = ctx.worldLib.addWarden(w, { name: 'Bran', guildId: ctx.sky.guilds.hearth.id, beasts: [[1],[9],[13]] });
+    const was = w.anyAddressPlayer, simulate = ctx.ledger.onSimulate;
+    const first = ward.beasts[1].Struct, other = ward.beasts[2].Struct;
+    const foe = ctx.sky.foe, target = foe.beasts[0].Struct.id;
+    const before = ctx.ledger.broadcasts;
+    w.anyAddressPlayer = ward.pid;
+    try {
+      await openGame(page,ctx.app.url,'#/hold',{ sworn:true,playerId:ward.pid });
+      await awake(page);
+      ctx.ledger.onSimulate = () => 'The guard cannot take this post';
+      await page.eval(`
+        const {empire} = await import('/src/game/empire.ts');
+        empire.watch('${foe.pid}');
+        window.queue = (await import('/src/wallet/queue.ts')).txq;
+        document.querySelector('.roster-panel [data-key="${first.id}"]').click();
+        [...document.querySelectorAll('.hold-card button')].find(b => b.textContent.startsWith('Guard')).click();
+        document.querySelector('[aria-label=Guard] .choice').click();
+      `);
+      await page.waitFor(`(await import('/src/game/empire.ts')).empire.ownerOf('${target}') && document.querySelector('.chron button')`, {what:'fresh guard retry'});
+      const checks = () => page.eval(`
+        const {canRetry} = await import('/src/game/actions.ts');
+        const j = queue.jobs.find(j=>j.status==='failed');
+        const retry = (type,value) => canRetry({...j,msgs:[{typeUrl:'/structs.structs.MsgStruct'+type,value}]});
+        const move = structId => retry('Move',{structId});
+        const attack = (operatingStructId,...targetStructId) => retry('Attack',{operatingStructId,targetStructId});
+        return [canRetry(j), move('${first.id}'), move('${other.id}'), attack('${first.id}','${target}'),
+          attack('${other.id}','${target}'), attack('${other.id}','${target}','5-9999999'), move('${target}')];
+      `);
+      expect.same(await checks(), [true,true,true,true,true,false,false], 'only current allies and whole attacks can be repeated');
+      await page.eval('window.oldRetry=document.querySelector(".chron button"); queue.setPaused(true)');
+      w.fleets.get(ward.fleetId)[first.operatingAmbit][Number(first.slot)] = '';
+      w.structs.delete(first.id);
+      ctx.ledger.emitTx([{ type:'EventStructAttribute', key:'structAttributeRecord', data:{attributeId:'1-'+first.id,value:'256'} }]);
+      await page.waitFor(`!document.querySelector('.roster-panel [data-key="${first.id}"]') && !document.querySelector('.chron button')`, {what:'sale retires both guard and retry',timeout:10000});
+      expect.same(await checks(), [false,false,true,false,true,false,false], 'valid allies keep their orders');
+      expect.eq(await page.eval('oldRetry.click(); return queue.active.length'),0,'a stale button cannot issue a ghost order');
+      expect.eq(ctx.ledger.broadcasts,before,'no repeat was sent');
+      expect.noErrors(page.errors([...ALLOW,/400 \(Bad Request\).*\/cosmos\/tx\/v1beta1\/simulate/]));
+    } finally {
+      ctx.ledger.onSimulate = simulate;
+      w.anyAddressPlayer = was;
+      await page.goto(ctx.app.url + 'qa/blank.html');
+      ctx.worldLib.removeWarden(w,ward.pid);
+    }
   });
 
   await t.test('when the warden’s own Elder Wyrm falls, Ysolde says so kindly and points to Hatch anew, with no cheer in the same breath', 'S1', async (c) => {

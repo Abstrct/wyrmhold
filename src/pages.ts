@@ -2,9 +2,9 @@
  * link card carries, and the plain words a reader sees before the world wakes. The build writes one
  * HTML page for each (seo/seo.ts) and the router names the tab from the same list, so a page found
  * in a search reads the same once it is open. Everything here is in the realm's tongue. */
-import { STRUCT_TYPES, typeOf } from './data/catalogue';
-import { BEASTS, REALMS, REALM_NAME, WARD_CRAFT, fmtMana, homeOf, lore, reachOf, slugOf } from './lore';
-import { TALE, THINGS, RITES, laws } from './grimoire';
+import { STRUCT_TYPES, typeOf } from './data/catalogue.ts';
+import { BEASTS, REALMS, REALM_NAME, WARD_CRAFT, fmtMana, homeOf, lore, reachOf, slugOf } from './lore.ts';
+import { TALE, THINGS, RITES, laws } from './grimoire.ts';
 
 export const NAME = 'Wyrmhodl';
 
@@ -97,6 +97,15 @@ const sections: Page[] = [
       ...GROUPS.map(([heading, test]) => ({ heading, items: IDS.filter(test).map(beastItem) })).filter((p) => p.items.length),
       elsewhere('/bestiary'),
     ],
+  },
+  {
+    route: '/bestiary/trial',
+    title: `Warden’s Trial — practice in the Bestiary · ${NAME}`,
+    description: 'Learn which beasts can reach a mark in the four realms. Try your hand in the Bestiary before you swear an oath.',
+    card: { key: 'bestiary', eyebrow: NAME, heading: 'Warden’s Trial', tagline: 'Know your beasts.', alt: 'The Elder Wyrm on the summoning dais.' },
+    heading: 'Warden’s Trial',
+    lede: 'Study your mark and choose a beast that can strike it.',
+    parts: [{ paras: ['This is practice. No rite is sealed and no beast can be lost.'] }, elsewhere('/bestiary/trial')],
   },
   {
     route: '/atlas',

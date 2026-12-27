@@ -5,7 +5,6 @@
  * (wrapped light, a rim from the key, wind in the leaves). Each scene picks a mood from MOODS. */
 import * as T from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
@@ -62,23 +61,23 @@ export var MOODS = {
     grade: { shadow: [0.36, 0.40, 0.62], high: [1.0, 0.86, 0.66], split: 0.16, sat: 1.08, contrast: 1.06, vig: 0.42 }
   },
   hold: {
-    sunDir: [0.55, 0.22, -0.8], sun: 0xffbd8a, sunI: 3.0, sunSize: 0.9995, glow: 0.9,
+    sunDir: [0.52, 0.46, -0.74], sun: 0xffbd8a, sunI: 3.0, sunSize: 0.9995, glow: 0.9,
     zenith: 0x070b24, upper: 0x18245a, lower: 0x6a4a8a, horizon: 0xf09a7a, below: 0x4a3a72,
     cirrus: 0.45, stars: 0.8, aurora: 0.25,
-    seaLit: 0xe8b4c2, seaShade: 0x262a6e, seaDeep: 0x0c0e2c, seaY: -46, mottle: 0.36,
-    fog: 0x5e4f8e, fogD: 0.0046, hemiSky: 0x93a2ff, hemiGround: 0x35284a, hemiI: 1.15,
-    rim: 0xffc29a, rimI: 0.85, fill: 0x7a8cff, fillI: 0.6,
-    bloom: 0.7, bloomR: 0.5, bloomT: 0.84, exposure: 1.02,
+    seaLit: 0xd59dae, seaShade: 0x262766, seaDeep: 0x0c0e2c, seaY: -46, mottle: 0.36,
+    fog: 0x524974, fogD: .00245, hemiSky: 0xb0c4ff, hemiGround: 0x6c4466, hemiI: 1.55,
+    rim: 0xffc29a, rimI: 0.85, fill: 0xffe7cb, fillI: 1.56,
+    bloom: 0.47, bloomR: 0.48, bloomT: 0.98, exposure: 1.02,
     grade: { shadow: [0.3, 0.36, 0.7], high: [1.0, 0.86, 0.68], split: 0.2, sat: 1.14, contrast: 1.1, vig: 0.44 }
   },
   circle: {
     sunDir: [-0.4, 0.5, -0.75], sun: 0xbfc8ff, sunI: 1.6, sunSize: 0.9996, glow: 0.55,
     zenith: 0x04050f, upper: 0x0f0f30, lower: 0x2a1f5e, horizon: 0x5a3a86, below: 0x1e1840,
     cirrus: 0.25, stars: 1.3, aurora: 1.1, auroraY: 40, aurora1: 0x45f0c0, aurora2: 0x9a6bff,
-    seaLit: 0x9a8ad8, seaShade: 0x2a2660, seaDeep: 0x0d0c24, seaY: -34,
+    seaLit: 0x8a88be, seaShade: 0x272858, seaDeep: 0x0c1129, seaY: -34,
     fog: 0x221c4a, fogD: 0.007, hemiSky: 0x7a7aff, hemiGround: 0x22183a, hemiI: 0.75,
     rim: 0x8fe8ff, rimI: 0.6, fill: 0x9a6bff, fillI: 0.5,
-    bloom: 0.7, bloomR: 0.55, bloomT: 0.86, exposure: 1.05,
+    bloom: 0.4, bloomR: 0.43, bloomT: 1.04, exposure: 1.04,
     grade: { shadow: [0.32, 0.36, 0.7], high: [1.0, 0.9, 0.74], split: 0.14, sat: 1.1, contrast: 1.08, vig: 0.5 }
   },
   atlas: {
@@ -87,28 +86,28 @@ export var MOODS = {
     cirrus: 0.15, stars: 1.6, aurora: 0.7, aurora1: 0x5fd3b5, aurora2: 0x9a6bff, nebula: 1.0,
     seaLit: 0x4c4a94, seaShade: 0x15133a, seaDeep: 0x06061a, seaY: -120, mottle: 0.4,
     fog: 0x120f30, fogD: 0.0014, hemiSky: 0x9a9aff, hemiGround: 0x2a2048, hemiI: 1.7,
-    rim: 0xa8c8ff, rimI: 1.0, fill: 0x9a6bff, fillI: 0.5,
-    bloom: 0.95, bloomR: 0.65, bloomT: 0.7, exposure: 1.08,
+    rim: 0xa8c8ff, rimI: 1.0, fill: 0xffd7aa, fillI: 1.72,
+    bloom: 0.65, bloomR: 0.65, bloomT: 0.7, exposure: 1.08,
     grade: { shadow: [0.3, 0.34, 0.7], high: [1.0, 0.9, 0.76], split: 0.12, sat: 1.1, contrast: 1.08, vig: 0.5 }
   },
   skirmish: {
-    sunDir: [0.05, 0.11, -1.0], sun: 0xff9a5a, sunI: 3.6, sunSize: 0.9990, glow: 1.25,
+    sunDir: [0.16, 0.28, -1.0], sun: 0xffba7a, sunI: 3.2, sunSize: 0.9994, glow: .66,
     zenith: 0x120a26, upper: 0x3a1a4a, lower: 0xa0405a, horizon: 0xff8a4a, below: 0x6a2a48,
     cirrus: 0.7, stars: 0.35, aurora: 0.0,
-    seaLit: 0xffb08a, seaShade: 0x5a2a5a, seaDeep: 0x2a0f2a, seaY: -40,
-    fog: 0x8a4058, fogD: 0.0045, hemiSky: 0xff9a8a, hemiGround: 0x3a1a2a, hemiI: 0.95,
-    rim: 0xffa060, rimI: 1.1, fill: 0x7a6aff, fillI: 0.45,
-    bloom: 0.85, bloomR: 0.55, bloomT: 0.8, exposure: 1.0,
+    seaLit: 0xee986f, seaShade: 0x3c224d, seaDeep: 0x2a0f2a, seaY: -40,
+    fog: 0x754971, fogD: .0021, hemiSky: 0xffddc3, hemiGround: 0x48436c, hemiI: 1.56,
+    rim: 0xffa060, rimI: 1.1, fill: 0xd2dfff, fillI: 1.93,
+    bloom: 0.45, bloomR: 0.49, bloomT: 1.04, exposure: 1.0,
     grade: { shadow: [0.42, 0.32, 0.56], high: [1.0, 0.82, 0.62], split: 0.18, sat: 1.1, contrast: 1.08, vig: 0.46 }
   },
   leyweave: {
     sunDir: [-0.2, 0.6, -0.78], sun: 0xc8f2ff, sunI: 2.3, sunSize: 0.9996, glow: 0.5,
     zenith: 0x02040c, upper: 0x071426, lower: 0x123048, horizon: 0x2a6274, below: 0x0a1a2a,
     cirrus: 0.2, stars: 1.5, aurora: 1.05, auroraY: 30, aurora1: 0x5fd3b5, aurora2: 0xe8c872,
-    seaLit: 0x5f9eac, seaShade: 0x10283f, seaDeep: 0x040b14, seaY: -32, mottle: 0.36,
-    fog: 0x123448, fogD: 0.0042, hemiSky: 0x7ad8ff, hemiGround: 0x12202e, hemiI: 1.0,
-    rim: 0x8ff0ff, rimI: 1.0, fill: 0xe8c872, fillI: 0.35,
-    bloom: 0.95, bloomR: 0.6, bloomT: 0.74, exposure: 1.05,
+    seaLit: 0x31788a, seaShade: 0x0b1b36, seaDeep: 0x040b14, seaY: -32, mottle: 0.36,
+    fog: 0x15314b, fogD: .0025, hemiSky: 0x98dcff, hemiGround: 0x294065, hemiI: 1.79,
+    rim: 0x8ff0ff, rimI: 1.0, fill: 0xffeabd, fillI: 1.86,
+    bloom: .57, bloomR: 0.47, bloomT: .96, exposure: 1.05,
     grade: { shadow: [0.26, 0.38, 0.62], high: [1.0, 0.9, 0.74], split: 0.18, sat: 1.12, contrast: 1.12, vig: 0.52 }
   }
 };
@@ -254,7 +253,7 @@ function patchStd(mat, o) {
     ].join('\n'));
   };
   // rim and sway strengths are uniforms, so materials that differ only in them share one program
-  mat.customProgramCacheKey = function () { return 'wyrm' + (o.sway ? 's' : '') + (o.glow ? 'g' : '') + (o.veins ? 'v' : '') + (o.grain ? 'n' : '') + (o.masonry ? 'm' : '') + (o.scales ? 'k' : ''); };
+  mat.customProgramCacheKey = function () { return 'wyrm' + (o.glow ? 'g' : '') + (o.veins ? 'v' : '') + (o.grain ? 'n' : '') + (o.masonry ? 'm' : '') + (o.scales ? 'k' : ''); };
   return mat;
 }
 /* M(color, {r roughness, m metal, e emissive, ei, t transparent, o opacity, ds double, vc vertex
@@ -279,6 +278,8 @@ export function G(color, o) {
     blending: o.add ? T.AdditiveBlending : T.NormalBlending, depthWrite: o.add ? false : (o.dw != null ? o.dw : true),
     side: o.ds ? T.DoubleSide : T.FrontSide, fog: o.fog != null ? o.fog : !o.add, vertexColors: !!o.vc
   });
+  // Additive light never writes depth. Both faces can contribute in one draw.
+  if (o.add && o.ds) mat.forceSinglePass = true;
   return mat;
 }
 export function mesh(geo, mat, x, y, z) {
@@ -368,7 +369,7 @@ export function runeTexture(color) {
 export function runeDisc(radius, color, opacity, i) {
   var m = new T.Mesh(new T.PlaneGeometry(radius * 2, radius * 2), new T.MeshBasicMaterial({
     map: runeTexture(color || '#e8c872'), color: new T.Color(1, 1, 1).multiplyScalar(i || 1.8), transparent: true, opacity: opacity == null ? 0.9 : opacity,
-    blending: T.AdditiveBlending, depthWrite: false, side: T.DoubleSide, fog: false
+    blending: T.AdditiveBlending, depthWrite: false, side: T.DoubleSide, forceSinglePass: true, fog: false
   }));
   m.rotation.x = -Math.PI / 2;
   return m;
@@ -408,6 +409,12 @@ export function cloudAtlas() {
       if (depth > 0) crown(r, sx, sy, sr, 2 + Math.floor(r() * 2), depth - 1);
     }
   }
+  // A parallel sun casts the same ray from every pixel.
+  var dx = [], dy = [];
+  for (var step = 1; step <= 10; step++) {
+    dx.push(Math.round(-step * 1.2 * K));
+    dy.push(Math.round(-step * 4.2 * K));
+  }
   for (var v = 0; v < 8; v++) {
     var r = rng(900 + v * 17), nz = makeNoise(40 + v);
     D.fill(0);
@@ -421,6 +428,7 @@ export function cloudAtlas() {
     }
     for (var py = 0; py < S; py++) for (var px = 0; px < S; px++) {
       var u = px / S, w = py / S, i = py * S + px;
+      if (!D[i]) continue;
       var edge = smooth(0, 0.06, u) * smooth(1, 0.94, u) * smooth(0, 0.05, w);
       var bot = smooth(flatB + 0.025, flatB - 0.04, w);
       D[i] = D[i] * (0.78 + 0.4 * nz(u * 7, w * 7, 3)) * edge * bot;
@@ -431,13 +439,16 @@ export function cloudAtlas() {
     for (py = 0; py < S; py++) for (px = 0; px < S; px++) {
       i = py * S + px;
       var acc = 0;
-      for (var s = 1; s <= 10; s++) { var sx = Math.round(px - s * 1.2 * K), sy = Math.round(py - s * 4.2 * K); if (sx < 0 || sy < 0) break; acc += D[sy * S + sx] * (1 - s * 0.06); }
+      for (var s = 1; s <= 10; s++) { var sx = px + dx[s-1], sy = py + dy[s-1]; if (sx < 0 || sy < 0) break; acc += D[sy * S + sx] * (1 - s * 0.06); }
       L[i] = Math.exp(-acc * 0.1);
     }
     blur(L, Math.round(6 * K)); blur(L, Math.round(4 * K));
     for (py = 0; py < S; py++) for (px = 0; px < S; px++) {
       i = py * S + px;
       u = px / S; w = py / S;
+      // The strongest wisp adds .07, below the first .1 of opacity.
+      // Transparent canvas pixels begin clear, so empty sky needs no ink.
+      if (!D[i]) continue;
       // a wisp-torn rim: high-frequency noise nudges the threshold where the cover thins
       var wisp = (nz(u * 30, w * 30, 2) - 0.5) * 0.14;
       var a = smooth(0.1, 0.3, D[i] + wisp * (1 - smooth(0.2, 0.5, D[i])));
@@ -477,7 +488,7 @@ var GradeShader = {
     tDiffuse: { value: null }, uTime: { value: 0 }, uRes: { value: new T.Vector2(1, 1) },
     uShadow: { value: new T.Vector3(0.36, 0.4, 0.62) }, uHigh: { value: new T.Vector3(1, 0.86, 0.66) },
     uSplit: { value: 0.15 }, uSat: { value: 1.06 }, uContrast: { value: 1.05 }, uVig: { value: 0.4 },
-    uGrain: { value: 0.035 }, uCA: { value: 0.0025 }
+    uGrain: { value: 0.017 }, uCA: { value: 0.0006 }
   },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
   fragmentShader: [
@@ -549,6 +560,32 @@ export function holdTextureHooks(renderer) {
   };
 }
 
+/* Free a model when it leaves the scene, even if the renderer will live for hours. Each beast owns
+ * its materials and buffers, but the sprite quad and texture atlas are shared across models. */
+export function releaseModel(root, retain) {
+  var resources = new Set();
+  root.traverse(function (o) {
+    if (o.geometry && (!o.isSprite || root.isScene)) resources.add(o.geometry);
+    if (o.isInstancedMesh) resources.add(o);
+    if (o.shadow) resources.add(o.shadow);
+    if (Array.isArray(o.material)) o.material.forEach(function (m) { resources.add(m); });
+    else if (o.material) resources.add(o.material);
+  });
+  resources.forEach(function (r) {
+    if (!r.isMaterial || !retain?.(r)) r.dispose();
+  });
+}
+
+// Bloom spreads over many pixels. Cap its blur buffers independently of the crisp scene on HiDPI
+// screens. Changing UnrealBloomPass.resolution alone doesn't resize any of its eleven buffers.
+class SkyBloom extends UnrealBloomPass {
+  setSize(w, h) {
+    var k = Math.min(1, Math.sqrt(this.budget / (w * h)));
+    this.resolution.set(Math.round(w * k), Math.round(h * k));
+    super.setSize(this.resolution.x, this.resolution.y);
+  }
+}
+
 export function Stage(canvas, o) {
   o = o || {};
   var md = o.mood || mood('gate');
@@ -556,11 +593,16 @@ export function Stage(canvas, o) {
   // unpack state the old one left set (image flips) makes three's empty 3D textures fail to upload
   if (canvas.__wyrmOwner) { try { var old = canvas.getContext('webgl2'); if (old) { old.pixelStorei(old.UNPACK_FLIP_Y_WEBGL, false); old.pixelStorei(old.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); } } catch (e) { /* a fresh context then */ } }
   var renderer = new T.WebGLRenderer({ canvas: canvas, antialias: false, powerPreference: 'high-performance' });
+  // Three reads three driver logs per program on first use. The public
+  // build only needs logs on failure. Keep full diagnostics in dev and QA.
+  const checked = import.meta.env?.PROD && import.meta.env.MODE === 'production' ? new WeakSet() : null;
+  if (checked) renderer.debug.checkShaderErrors = false;
   var releaseHooks = holdTextureHooks(renderer);
-  // phones and small screens start lighter: fewer samples, a smaller shadow map, a lower pixel ratio
+  // Cap the actual number of pixels too: 2x Retina at desktop size can otherwise allocate
+  // hundreds of megabytes of HDR targets before the first slow frame can ask for fewer.
   var light = lightTier();
-  var maxPR = Math.min(window.devicePixelRatio || 1, light ? 1.5 : 2), pr = Math.min(maxPR, light ? 1.25 : 1.75);
-  renderer.setPixelRatio(pr);
+  var maxPR, minPR, pr = 0, pixelRatio = { value: 1 };
+  var limit = renderer.capabilities.maxTextureSize;
   renderer.outputColorSpace = T.SRGBColorSpace;
   renderer.toneMapping = T.ACESFilmicToneMapping;
   renderer.toneMappingExposure = md.exposure || 1;
@@ -572,14 +614,24 @@ export function Stage(canvas, o) {
   var camera = new T.PerspectiveCamera(o.fov || 40, 1, 0.5, 6000);
   var host = canvas.parentElement || canvas;
 
-  var rt = new T.WebGLRenderTarget(2, 2, { type: T.HalfFloatType, samples: light ? 2 : 4 });
-  var composer = new EffectComposer(renderer, rt);
-  composer.addPass(new RenderPass(scene, camera));
-  composer.addPass(new ShaderPass(SanitizeShader));
+  // Only the scene needs multisampling and depth. The full-screen passes ping-pong between
+  // two ordinary colour buffers without a depth resolve and an MSAA resolve on every pass.
+  var hdr = renderer.extensions.has('EXT_color_buffer_float') || renderer.extensions.has('EXT_color_buffer_half_float');
+  var type = hdr ? T.HalfFloatType : T.UnsignedByteType;
+  var gl = renderer.getContext();
+  var samples = gl.getInternalformatParameter(gl.RENDERBUFFER, hdr ? gl.RGBA16F : gl.RGBA8, gl.SAMPLES);
+  var rt = new T.WebGLRenderTarget(2, 2, { type: type, samples: Math.min(samples?.[0] || 0, light ? 2 : 4), resolveDepthBuffer: false });
+  var composer = new EffectComposer(renderer, new T.WebGLRenderTarget(2, 2, { type: type, depthBuffer: false }));
+  // The first pass reads the scene target directly. Its input must not be rebound to a composer buffer.
+  var sanitize = new ShaderPass(SanitizeShader, 'unused');
+  sanitize.uniforms.tDiffuse.value = rt.texture;
+  composer.addPass(sanitize);
   var rays = new ShaderPass(RaysShader);
   rays.enabled = !!md.rays;
   composer.addPass(rays);
-  var bloom = new UnrealBloomPass(new T.Vector2(256, 256), md.bloom, md.bloomR, md.bloomT);
+  var bloom = new SkyBloom(new T.Vector2(256, 256), md.bloom, md.bloomR, md.bloomT);
+  bloom.budget = light ? 450000 : 1500000;
+  bloom.enabled = hdr;
   composer.addPass(bloom);
   composer.addPass(new OutputPass());
   var grade = new ShaderPass(GradeShader);
@@ -591,31 +643,39 @@ export function Stage(canvas, o) {
   }
   setGrade(md.grade);
 
-  var W = 2, H = 2;
+  var W = 0, H = 0;
   function size(w, h, ratio) {
-    W = w; H = h;
-    if (ratio) { pr = ratio; }
-    renderer.setPixelRatio(pr); composer.setPixelRatio(pr);
-    renderer.setSize(w, h, false); composer.setSize(w, h);
-    bloom.resolution.set(w * pr * 0.5, h * pr * 0.5);
-    grade.uniforms.uRes.value.set(w * pr, h * pr);
+    if (w === W && h === H && ratio === pr) return;
+    W = w; H = h; pr = pixelRatio.value = ratio;
+    // Keep the composer in physical pixels. Fractional ratios otherwise give the composer
+    // fractional viewport sizes and resize each render target twice on orientation changes.
+    renderer.setDrawingBufferSize(w, h, pr);
+    rt.setSize(canvas.width, canvas.height);
+    composer.setSize(canvas.width, canvas.height);
+    grade.uniforms.uRes.value.set(canvas.width, canvas.height);
     camera.aspect = w / h; camera.updateProjectionMatrix();
+    wake();
   }
-  function resize() { size(host.clientWidth || 960, host.clientHeight || 600); }
+  function resize() {
+    var w = host.clientWidth || 960, h = host.clientHeight || 600;
+    maxPR = Math.min(window.devicePixelRatio || 1, light ? 1.5 : 1.75, Math.sqrt((light ? 1100000 : 3200000) / (w * h)), limit / Math.max(w, h));
+    minPR = Math.min(maxPR, 0.75, Math.sqrt(1200000 / (w * h)));
+    size(w, h, clamp(pr || (light ? 1.25 : 1.75), minPR, maxPR));
+  }
   var ro = (typeof ResizeObserver !== 'undefined') ? new ResizeObserver(resize) : null;
   if (ro) ro.observe(host); else window.addEventListener('resize', resize);
-  resize();
 
-  var updaters = [], raf = 0, alive = true, last = performance.now(), start = last, woke = false;
+  var updaters = [], raf = 0, alive = true, last = performance.now(), elapsed = 0, woke = false;
+  var motion = matchMedia('(prefers-reduced-motion: reduce)');
   // the page paints a twilight veil behind the canvas; the scene fades in once its first frame is drawn
   canvas.classList.remove('awake');
-  var keyDir = md.sunV.clone(), slow = 0, fast = 0;
+  var keyDir = md.sunV.clone(), sampleTime = 0, sampleFrames = 0, headroom = 0;
   var sunP = new T.Vector3(), camDir = new T.Vector3();
   function renderFrame() {
     // a stage that was let go never draws again. three's dispose forgets what it uploaded but keeps the GL
     // textures (cached by image source), so a late frame re-allocates them ("glTexStorage2D: Texture is
     // immutable"), on a context that may already belong to the next stage on this canvas
-    if (!alive) return;
+    if (!alive || lost) return;
     U.uKeyView.value.copy(keyDir).transformDirection(camera.matrixWorldInverse);
     if (rays.enabled) {
       camera.getWorldDirection(camDir);
@@ -627,64 +687,227 @@ export function Stage(canvas, o) {
       rays.uniforms.uThreshold.value = md.raysT || 0.6;
       rays.uniforms.uAspect.value = camera.aspect;
     }
+    var prev = renderer.getRenderTarget();
+    renderer.setRenderTarget(rt);
+    renderer.render(scene, camera);
+    renderer.setRenderTarget(prev);
     composer.render();
+    if (warm===2 && retired.length) clearRetired();
   }
-  // warm the shaders off the main thread before the first frame, so the page (and its veil) stays
-  // alive while they compile; a slow or missing compileAsync falls back to compiling on first draw
-  var warm = 0;
+  // Poll parallel shader compilation on this stage's own frame loop. compileAsync's
+  // independent timer can keep querying deleted programs after a sudden scene change.
+  var warm = 0, deadline = 0, lost = false;
+  const retired = [];
+  // Submit all new programs together before the first draw requests any
+  // uniforms. With a parallel compiler this avoids waiting on each link.
+  function prepare(node) {
+    if (!alive || warm!==2 || lost) return;
+    const prev=renderer.getRenderTarget();
+    try { renderer.setRenderTarget(rt); renderer.compile(node,camera,scene); }
+    finally { renderer.setRenderTarget(prev); }
+  }
+  // Three drops a linked program when its final material is disposed.
+  // The Atlas alternates between dozens of identical kinds of materials
+  // and an almost empty chart. Keep one small material per linked program
+  // for that visit only. Geometry, sprites and texture maps always leave.
+  const styles = o.keepStyles ? new Map() : null;
+  function keepStyle(m) {
+    if (m.map || m.isShaderMaterial || m.isSpriteMaterial || styles.size>=48) return false;
+    // Optional renderer hint only. Dispose normally if unavailable.
+    const program=renderer.properties?.get?.(m)?.currentProgram;
+    if (!program || styles.has(program)) return false;
+    styles.set(program,m);
+    return true;
+  }
+  function forgetStyles() {
+    if (!styles) return;
+    for (const m of styles.values()) m.dispose();
+    styles.clear();
+  }
+  function pendingShaders() {
+    return renderer.info.programs?.some(p => p.program && p.isReady?.() === false);
+  }
+  // An island can leave between prepare() and its first draw. On parallel
+  // drivers even a link never drawn can still have a completion query in
+  // flight. Retain just the last material using it, never the whole island.
+  const linking = new Map();
+  function pendingLastUse(m) {
+    if (!alive || lost) return false;
+    const programs=renderer.properties?.get?.(m)?.programs;
+    if (programs) for (const p of programs.values()) {
+      if (p.usedTimes===1 && p.program && p.isReady?.()===false) return true;
+    }
+    return false;
+  }
+  function finishLater(m) {
+    if (!pendingLastUse(m)) return false;
+    linking.set(m,performance.now()+2200);
+    wake();
+    return true;
+  }
+  function drainLinks(now) {
+    for (const [m,until] of linking) {
+      if (now<until && pendingLastUse(m)) continue;
+      linking.delete(m);
+      m.dispose();
+    }
+    if (linking.size && motion.matches) wake();
+  }
+  // Let the first image reach the browser before checking. Link status
+  // is cheap once complete, and a scene swap may introduce more programs.
+  function checkLinks() {
+    for (const p of renderer.info.programs) {
+      const program = p.program;
+      if (!program || checked.has(program) || p.isReady?.() === false) continue;
+      checked.add(program);
+      if (gl.getProgramParameter(program, gl.LINK_STATUS) === false) {
+        const logs = (gl.getAttachedShaders(program) || []).map(s => gl.getShaderInfoLog(s));
+        console.error('[wyrmhold] shader link failed', p.name || p.id, gl.getProgramInfoLog(program), ...logs);
+      }
+    }
+  }
+  // A fast index change can retire a model while its first draw is still
+  // compiling. Keep that material alive until the driver's query completes.
+  function retire(model, afterDraw=false) {
+    // During a scene swap the new materials will share many of the old
+    // programs. Hold at most one outgoing model through the next draw so
+    // the driver doesn't delete and immediately link those programs again.
+    if (warm===1 || (afterDraw && warm===2 && !lost && !retired.length)) retired.push(model);
+    else releaseModel(model,finishLater);
+  }
+  function clearRetired() {
+    for (const obj of retired) releaseModel(obj,m=>(styles && keepStyle(m)) || finishLater(m));
+    retired.length=0;
+  }
+  function releaseDrawResources() {
+    clearRetired();
+    drainLinks(Infinity);
+    forgetStyles();
+    releaseModel(scene);
+    composer.passes.forEach(pass=>pass.dispose());
+    composer.dispose();
+    rt.dispose();
+    releaseHooks();
+  }
+  // Mobile browsers can reclaim the context in a background tab. Keep the panels available,
+  // then let Three rebuild its resources from the still-live scene when the tab returns.
+  function contextLost() {
+    lost = true; woke = false;
+    canvas.classList.remove('awake');
+    host.classList.add('no-world');
+    // Clear disposal callbacks while their original context is lost.
+    // Otherwise the next island switch tries to delete old vertex arrays
+    // from the new context. The CPU data and live scene graph survive.
+    releaseDrawResources();
+  }
+  function contextRestored() {
+    releaseHooks = holdTextureHooks(renderer);
+    lost = false; warm = 0;
+    host.classList.remove('no-world');
+    wake();
+  }
+  canvas.addEventListener('webglcontextlost', contextLost);
+  canvas.addEventListener('webglcontextrestored', contextRestored);
+  // With reduced motion the scene rests between changes. Allow the camera,
+  // its followers and the labels (which wait for 'awake') to settle in turn.
+  // A brief effect can call wake again while it has work left.
+  var framesLeft = 0;
+  function wake() {
+    if (!alive || lost || document.hidden) return;
+    framesLeft = 3;
+    if (!raf) {
+      last = performance.now(); // time asleep doesn't count toward frame pacing
+      raf = requestAnimationFrame(frame);
+    }
+  }
+  function visibility() {
+    if (document.hidden) { cancelAnimationFrame(raf); raf = 0; }
+    else wake();
+  }
+  document.addEventListener('visibilitychange', visibility);
+  motion.addEventListener('change', wake);
   function frame(now) {
-    if (!alive) return;
-    raf = requestAnimationFrame(frame);
+    raf = 0;
+    if (!alive || lost || document.hidden) return;
+    if (warm === 2 && motion.matches) framesLeft--;
+    if (warm < 2 || !motion.matches || framesLeft > 0) raf = requestAnimationFrame(frame);
     if (warm < 2) {
       if (warm === 0) {
         warm = 1;
-        var done = function () { warm = 2; };
+        deadline = now + 4000;
         // compile for the target the scene really draws into: a program's colour space and tone mapping
         // follow the render target, so warming against the screen would build every shader twice
-        try { var prevRT = renderer.getRenderTarget(); renderer.setRenderTarget(rt); var p = renderer.compileAsync && renderer.compileAsync(scene, camera); renderer.setRenderTarget(prevRT); if (p && p.then) { p.then(done, done); setTimeout(done, 4000); } else done(); } catch (e) { renderer.setRenderTarget(null); done(); }
+        var prevRT = renderer.getRenderTarget();
+        try { renderer.setRenderTarget(rt); renderer.compile(scene, camera); }
+        finally { renderer.setRenderTarget(prevRT); }
       }
+      // Read the current program list each time. A swap may have disposed an old beast.
+      if (now >= deadline || !pendingShaders()) { warm = 2; clearRetired(); }
       last = now; return;
     }
-    var dtr = (now - last) / 1000, dt = Math.min(dtr, 0.05); last = now;
-    var t = (now - start) / 1000;
-    U.uTime.value = t; grade.uniforms.uTime.value = t;
-    for (var i = 0; i < updaters.length; i++) updaters[i](t, dt);
+    if (woke && checked) checkLinks();
+    if (linking.size) drainLinks(now);
+    var dtr = (now - last) / 1000, dt = clamp(dtr, 0, 0.05); last = now;
+    // The ambient clock runs the cloudscape, creatures and wind. The separate frame step
+    // still delivers combat results and input under reduced motion.
+    if (!motion.matches) elapsed += dt;
+    U.uTime.value = elapsed; grade.uniforms.uTime.value = elapsed;
+    for (var i = 0; i < updaters.length; i++) updaters[i](elapsed, dt);
     renderFrame();
-    if (!woke) { woke = true; requestAnimationFrame(function () { if (alive) canvas.classList.add('awake'); }); }
-    // keep the frame rate: shed resolution when frames run long, win it back when they're quick
-    if (dtr > 0.028) { slow++; fast = 0; } else if (dtr < 0.018) { fast++; slow = 0; }
-    if (slow > 45 && pr > 1) { slow = 0; size(W, H, Math.max(1, pr - 0.25)); }
-    if (fast > 240 && pr < Math.min(maxPR, light ? 1.5 : 1.75)) { fast = 0; size(W, H, Math.min(maxPR, pr + 0.25)); }
+    if (!woke) { woke = true; requestAnimationFrame(function () { if (alive && !lost) canvas.classList.add('awake'); }); }
+    // A slow device needs help within seconds, even at 8 fps. Judge windows of frames
+    // instead of consecutive misses. Ignore tab changes and wait longer to raise quality.
+    if (dtr > 0 && dtr < 0.5) { sampleTime += dtr; sampleFrames++; }
+    if (sampleTime >= 1.25 && sampleFrames >= 6) {
+      var mean = sampleTime / sampleFrames;
+      headroom = mean < 0.018 ? headroom + 1 : 0;
+      if (mean > 0.026 && pr > minPR) size(W, H, Math.max(minPR, pr - 0.25));
+      else if (headroom >= 4 && pr < maxPR) { headroom = 0; size(W, H, Math.min(maxPR, pr + 0.25)); }
+      sampleTime = sampleFrames = 0;
+    }
   }
-  raf = requestAnimationFrame(frame);
+  resize();
   U.uRim.value.set(md.rim); U.uRimI.value = md.rimI;
 
   var st = {
-    light: light,
+    light: light, pixelRatio: pixelRatio, motion: motion,
     renderer: renderer, scene: scene, camera: camera, canvas: canvas, mood: md, composer: composer, bloom: bloom, grade: grade,
-    add: function (fn) { updaters.push(fn); return fn; },
+    wake: wake,
+    add: function (fn) { updaters.push(fn); wake(); return fn; },
     remove: function (fn) { var i = updaters.indexOf(fn); if (i >= 0) updaters.splice(i, 1); },
-    renderFrame: renderFrame,
-    ready: function () { return alive && warm === 2; },
-    resizeTo: function (w, h, ratio) { size(w, h, ratio); },
-    setGrade: setGrade,
-    setKey: function (v) { keyDir.copy(v).normalize(); },
+    renderFrame: renderFrame, retire: retire, prepare: prepare,
+    ready: function () { return alive && !lost && warm === 2; },
+    resizeTo: function (w, h, ratio) { size(w, h, ratio || pr); },
+    setGrade: function (g) { setGrade(g); wake(); },
+    setKey: function (v) { keyDir.copy(v).normalize(); wake(); },
     dispose: function () {
+      if (!alive) return;
       alive = false; cancelAnimationFrame(raf);
+      document.removeEventListener('visibilitychange', visibility);
+      motion.removeEventListener('change', wake);
+      canvas.removeEventListener('webglcontextlost', contextLost);
+      canvas.removeEventListener('webglcontextrestored', contextRestored);
       // the canvas sleeps until the next stage on it draws its first frame
       canvas.classList.remove('awake');
       if (ro) ro.disconnect(); else window.removeEventListener('resize', resize);
-      scene.traverse(function (ob) {
-        if (ob.geometry) ob.geometry.dispose();
-        if (ob.material) (Array.isArray(ob.material) ? ob.material : [ob.material]).forEach(function (m) { m.dispose(); });
-      });
-      composer.dispose && composer.dispose(); rt.dispose();
-      releaseHooks();
-      renderer.dispose();
-      // Release the GPU context once this canvas has left the page (browsers cap live contexts and
-      // drop the oldest, which would be the guide's portrait). A screen that rebuilds its scene on
-      // the same canvas hands it to a newer stage first, and that stage keeps the context.
-      setTimeout(function () { if (canvas.__wyrmOwner === st && !canvas.isConnected) renderer.forceContextLoss(); }, 2500);
+      // Some drivers finish parallel links asynchronously after deleteProgram.
+      // Stop updates immediately. Drain live links before dropping materials,
+      // with a deadline even if this tab has lost its GPU context.
+      const gl=renderer.getContext();
+      const until=performance.now()+2200;
+      function releaseStage() {
+        if (warm && !gl.isContextLost() && performance.now()<until && pendingShaders()) {
+          setTimeout(releaseStage,32);
+          return;
+        }
+        releaseDrawResources();
+        renderer.dispose();
+        // The next stage can inherit the canvas and its context.
+        setTimeout(function () {
+          if (canvas.__wyrmOwner===st && !canvas.isConnected) renderer.forceContextLoss();
+        }, 350);
+      }
+      releaseStage();
     }
   };
   canvas.__wyrmOwner = st;
@@ -800,7 +1023,7 @@ export function sky(stage, md) {
   sg.setAttribute('tint', new T.BufferAttribute(tint, 1));
   var smat = new T.ShaderMaterial({
     transparent: true, depthWrite: false, blending: T.AdditiveBlending, fog: false,
-    uniforms: { time: U.uTime, pr: { value: stage.renderer.getPixelRatio() }, amt: { value: md.stars }, sunDir: { value: md.sunV.clone() } },
+    uniforms: { time: U.uTime, pr: stage.pixelRatio, amt: { value: md.stars }, sunDir: { value: md.sunV.clone() } },
     vertexShader: [
       'attribute float size; attribute float phase; attribute float tint; uniform float time; uniform float pr; uniform float amt; uniform vec3 sunDir;',
       'varying float vA; varying vec3 vC;',
@@ -868,7 +1091,9 @@ export function cloudSea(stage, md, o) {
   md = md || stage.mood; o = o || {};
   var C = function (h) { return new T.Color(h); };
   var mat = new T.ShaderMaterial({
-    fog: false,
+    // Fade the painted sea into the real sky before the edge of its square
+    // plane. The distant rim is most visible at a rider's low camera angle.
+    fog: false, transparent: true,
     uniforms: {
       time: U.uTime, lit: { value: C(md.seaLit) }, shade: { value: C(md.seaShade) }, deep: { value: C(md.seaDeep) },
       haze: { value: C(md.below).lerp(C(md.horizon), 0.45) }, hazeHi: { value: C(md.horizon) }, sunCol: { value: C(md.sun) }, sunDir: { value: md.sunV.clone() },
@@ -880,35 +1105,61 @@ export function cloudSea(stage, md, o) {
       'uniform float scale; uniform float near; uniform float far; uniform float mottle;',
       'varying vec3 vW;',
       NOISE_GLSL,
-      'float billow(vec2 p){ float s = 0.0, a = 0.5; for (int i = 0; i < 4; i++){ s += a * abs(vn(p) * 2.0 - 1.0); p = p * 2.07 + vec2(3.1, 7.7); a *= 0.5; } return s; }',
-      'float field(vec2 p, float detail){ vec2 q = vec2(fbm3(p * 0.3 + time * 0.003), fbm3(p * 0.3 + 4.3 - time * 0.002)); vec2 w = p + q * 0.75 + vec2(time * 0.008, time * 0.003); float base = fbm3(w * 0.45); float puff = 1.0 - billow(w * 1.1); float heap = 1.0 - billow(w * 2.7 + 5.3); return base * 0.5 + mix(0.32, puff * 0.78 + heap * 0.22, detail) * 0.66 - 0.06; }',
-      'void main(){',
-      '  vec2 p = vW.xz * scale;',
-      '  float dist = length(vW.xz - cameraPosition.xz);',
-      '  float detail = 1.0 - smoothstep(250.0, 1400.0, dist);',
-      '  float e = 0.035 + dist * 0.00009;',
-      '  float d0 = field(p, detail);',
-      '  float dx = field(p + vec2(e, 0.0), detail);',
-      '  float dz = field(p + vec2(0.0, e), detail);',
-      '  vec3 n = normalize(vec3((d0 - dx) / e * 0.75, 1.0, (d0 - dz) / e * 0.75));',
-      '  float lam = clamp(dot(n, sunDir) * 0.55 + 0.45, 0.0, 1.0);',
-      '  float ao = smoothstep(0.22, 0.72, d0);',
-      '  float top = ao;',
-      '  vec3 col = mix(shade, lit, lam * (0.25 + 0.75 * ao));',
-      '  col *= 0.78 + 0.28 * ao;',
-      '  col = mix(mix(deep, shade, 0.6), col, smoothstep(0.06, 0.3, d0));',
-      '  float cs = smoothstep(0.3, 0.68, fbm3(p * 0.055 + vec2(time * 0.0016, -time * 0.0011)));',
-      '  col *= 1.0 - mottle * (1.0 - cs);',
-      '  float lining = pow(clamp(1.0 - n.y, 0.0, 1.0), 1.4) * max(dot(normalize(n.xz + 1e-4), normalize(sunDir.xz + 1e-4)), 0.0);',
-      '  col += sunCol * lining * 0.45 * ao;',
-      '  vec3 V = normalize(cameraPosition - vW);',
-      '  float fwd = pow(max(dot(-V, sunDir), 0.0), 5.0);',
-      '  float edge = smoothstep(0.38, 0.5, d0) * (1.0 - smoothstep(0.5, 0.7, d0));',
-      '  col += sunCol * (fwd * 0.22 * top + edge * fwd * 0.45);',
-      '  float az = dot(normalize(vW.xz - cameraPosition.xz), normalize(sunDir.xz)) * 0.5 + 0.5;',
+      // Value noise and its slope. Rotated octaves give the cloud tops
+      // varied shapes. Shade one field instead of resampling it on both axes.
+      `
+      vec3 swell(vec2 p) {
+        vec2 i=floor(p), f=fract(p), u=f*f*(3.-2.*f);
+        vec2 a=vec2(h21(i), h21(i+vec2(1,0)));
+        vec2 b=vec2(h21(i+vec2(0,1)), h21(i+1.));
+        vec2 x=mix(a,b,u.y);
+        vec2 grad=vec2(x.y-x.x, mix(b.x-a.x,b.y-a.y,u.x));
+        return vec3(mix(x.x,x.y,u.x),6.*f*(1.-f)*grad);
+      }
+      void main(){
+        vec2 p = vW.xz * scale;
+        float dist = length(vW.xz - cameraPosition.xz);
+        mat2 turn=mat2(.8,.6,-.6,.8), basis=turn;
+        vec2 wind=vec2(time*.008, time*.003);
+        vec2 q=vec2(fbm3(p*.72+wind*.35), fbm3(p*.72+4.3-wind*.3));
+        vec2 w=turn*(p+q*.48+wind);
+        float cover=fbm3(w*.64+3.4);
+        float d0=cover*.4;
+        vec2 slope=vec2(0.);
+        float a=.41;
+        float footprint=length(fwidth(p))*1.87;
+        w=w*1.87+4.7;
+        for(int i=0;i<5;++i){
+          vec3 s=swell(w);
+          float d=s.x*2.-1.;
+          float ridge=sqrt(d*d+.071);
+          float detail=1.-smoothstep(.065,.36,footprint);
+          d0+=a*mix(.54,1.-ridge,detail);
+          slope+=a*detail*d/ridge*(s.yz*basis);
+          w=turn*w*2.09+vec2(9.1,4.47);
+          // Attenuate fine slopes before they sparkle on a phone.
+          basis=1.19*turn*basis;
+          a*=.46;
+          footprint*=2.09;
+        }
+        vec3 n=normalize(vec3(slope.x,.86,slope.y));
+        float lam=smoothstep(-.48,.97,dot(n,sunDir));
+        float ao=smoothstep(.16,.79,d0);
+        float light=(.116+.52*lam)*(.54+.46*ao);
+        vec3 col=mix(mix(deep,shade,.84),lit,light);
+        col*=1.-mottle*(1.-cover);
+        float lining=(1.-n.y)*smoothstep(.12,.9,dot(n,sunDir));
+        col+=sunCol*lining*.21*ao;
+        vec3 V=normalize(cameraPosition-vW);
+        float down=smoothstep(.16,.89,V.y);
+        float fwd=pow(max(dot(-V,sunDir),0.),5.);
+        float az=dot(normalize(vW.xz-cameraPosition.xz+1e-5),normalize(sunDir.xz))*.5+.5;
+        col += sunCol*fwd*(.22+.21*ao);
+        col = mix(col,shade,down*.28);
+      `,
       '  col = mix(col, haze, smoothstep(near, far, dist));',
       '  col = mix(col, hazeHi * (0.85 + 0.3 * pow(az, 3.0)), smoothstep(far * 0.9, far * 2.6, dist));',
-      '  gl_FragColor = vec4(col, 1.0);',
+      '  gl_FragColor = vec4(col, 1.0 - smoothstep(1800.0, 3750.0, dist));',
       '  #include <tonemapping_fragment>',
       '  #include <colorspace_fragment>',
       '}'
@@ -1012,7 +1263,7 @@ export function cloudBank(stage, puffs, md, seaY) {
   stage.scene.add(m);
   var cam = stage.camera, v = new T.Vector3(), depth = new Float32Array(n), frameN = 0;
   stage.add(function () {
-    if ((frameN++ % 8) !== 0) return;
+    if (!stage.motion.matches && (frameN++ % 8) !== 0) return;
     for (var i = 0; i < n; i++) { var p = puffs[i]; v.set(p.x, p.y, p.z); depth[i] = v.distanceToSquared(cam.position); }
     order.sort(function (a, b) { return depth[b] - depth[a]; });
     write();
@@ -1141,7 +1392,7 @@ export function motes(stage, o) {
   g.setAttribute('seed', new T.BufferAttribute(seed, 1));
   var mat = new T.ShaderMaterial({
     transparent: true, depthWrite: false, blending: T.AdditiveBlending,
-    uniforms: { time: U.uTime, color: { value: new T.Color(o.color || 0xffe08a).multiplyScalar(o.i || 2.2) }, h: { value: o.h || 20 }, pr: { value: stage.renderer.getPixelRatio() }, size: { value: o.size || 6 } },
+    uniforms: { time: U.uTime, color: { value: new T.Color(o.color || 0xffe08a).multiplyScalar(o.i || 2.2) }, h: { value: o.h || 20 }, pr: stage.pixelRatio, size: { value: o.size || 6 } },
     vertexShader: 'attribute float seed; uniform float time; uniform float h; uniform float pr; uniform float size; varying float vA; void main(){ vec3 p = position; p.y = position.y + mod(time * 0.45 + seed, h) - h * 0.5; p.x += sin(time * 0.5 + seed) * 0.9; p.z += cos(time * 0.4 + seed * 1.3) * 0.9; float life = mod(time * 0.45 + seed, h) / h; vA = (0.45 + 0.55 * sin(time * 2.6 + seed * 7.0)) * smoothstep(0.0, 0.15, life) * smoothstep(1.0, 0.7, life); vec4 mv = modelViewMatrix * vec4(p, 1.0); gl_PointSize = size * pr * (30.0 / -mv.z); gl_Position = projectionMatrix * mv; }',
     fragmentShader: 'uniform vec3 color; varying float vA; void main(){ float d = length(gl_PointCoord - 0.5); float a = smoothstep(0.5, 0.0, d); a *= a * vA; gl_FragColor = vec4(color * a, a); }'
   });

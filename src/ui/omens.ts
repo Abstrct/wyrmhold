@@ -30,35 +30,52 @@ function isleOf(planetId?: string) { for (const p of empire.players.values()) if
 
 /** A great banner across the sky for the moments that matter. Banners never stack: one that comes while
  * another is up waits its turn, and cuts the one before it short (but never before it can be read). */
-const banners: [string, string, 'gold' | 'ember', boolean][] = [];
-let showing: { el: HTMLElement; at: number; timer: number } | null = null;
+type Banner = { title: string; line: string; tone: 'gold' | 'ember'; quiet?: boolean; hatch?: boolean };
+const banners: Banner[] = [];
+let showing: { banner: Banner; el: HTMLElement; at: number; timer: number; fading: boolean } | null = null;
 /** The banners' voice: one region that stays, so a screen reader hears each banner (a region inserted with its
  * words already in it is seldom read). `quiet` for a banner whose caller speaks its own line. */
 let bannerVoice: HTMLElement | null = null;
-function speakBanner(text: string) {
+function speakBanner(text: string, el: HTMLElement) {
   if (!bannerVoice || !bannerVoice.isConnected) { bannerVoice = h('div', { class: 'sr-only', role: 'status', 'aria-live': 'assertive', 'data-voice': 'banner' }); document.body.append(bannerVoice); }
   const v = bannerVoice;
   v.textContent = '';
-  setTimeout(() => { v.textContent = text; }, 60);
+  setTimeout(() => { if (el.isConnected) v.textContent = text; }, 60);
 }
-export function proclaim(title: string, line: string, tone: 'gold' | 'ember', opts: { quiet?: boolean } = {}) {
-  banners.push([title, line, tone, !!opts.quiet]);
+export function proclaim(title: string, line: string, tone: 'gold' | 'ember', opts: { quiet?: boolean; hatch?: boolean } = {}) {
+  const banner = { title, line, tone, ...opts };
+  banners.push(banner);
   if (!showing) nextBanner();
-  else { clearTimeout(showing.timer); const s = showing; s.timer = window.setTimeout(() => endBanner(s.el), Math.max(0, s.at + 2400 - Date.now())); }
+  else if (!showing.fading) {
+    clearTimeout(showing.timer);
+    showing.timer = window.setTimeout(endBanner, Math.max(0, showing.at + 2400 - Date.now()));
+  }
+  // The hatch belongs to a single visit. Leaving that Hold can withdraw
+  // its announcement without cancelling a raid report in the same queue.
+  return () => {
+    if (showing?.banner === banner) { clearTimeout(showing.timer); nextBanner(); }
+    else {
+      const index = banners.indexOf(banner);
+      if (index >= 0) banners.splice(index, 1);
+    }
+  };
 }
 function nextBanner() {
+  showing?.el.remove();
   const b = banners.shift();
   if (!b) { showing = null; return; }
-  const [title, line, tone, quiet] = b;
-  const el = h('div', { class: `proclaim ${tone}`, 'aria-hidden': 'true' }, h('p', { class: 'proclaim-title' }, title), h('p', { class: 'proclaim-line' }, line));
-  if (!quiet) speakBanner(`${title}. ${line}`);
+  const { title, line, tone, quiet, hatch } = b;
+  const el = h('div', { class: `proclaim ${tone}${hatch ? ' hatch' : ''}`, 'aria-hidden': 'true' }, h('p', { class: 'proclaim-title' }, title), h('p', { class: 'proclaim-line' }, line));
+  if (!quiet) speakBanner(`${title}. ${line}`, el);
   document.body.append(el);
   requestAnimationFrame(() => el.classList.add('on'));
-  showing = { el, at: Date.now(), timer: window.setTimeout(() => endBanner(el), banners.length ? 2400 : 5200) };
+  showing = { banner: b, el, at: Date.now(), fading: false, timer: window.setTimeout(endBanner, banners.length ? 2400 : 5200) };
 }
-function endBanner(el: HTMLElement) {
-  el.classList.remove('on');
-  setTimeout(() => { el.remove(); nextBanner(); }, 700);
+function endBanner() {
+  if (!showing) return;
+  showing.fading = true;
+  showing.el.classList.remove('on');
+  showing.timer = window.setTimeout(nextBanner, 700);
 }
 /** Screens that want to know when one of our raids lands (the Skirmish shows a won state). */
 const plunderL = new Set<(d: { planetId?: string; seized: number }) => void>();

@@ -1,7 +1,7 @@
 /* Resilience: the ledger goes quiet, slow, or wrong; the live feed drops; data arrives that the
  * client never expected. The warden must always be told plainly, offered a way on, and never crash. */
 import { expect } from '../lib/report.mjs';
-import { openGame, awake, go, stage, visibleText, ALLOW, sleep } from '../lib/game.mjs';
+import { openGame, freshOrigin, awake, go, stage, visibleText, ALLOW, sleep } from '../lib/game.mjs';
 import { readTx } from '../lib/ledger.mjs';
 
 export default async function (t, ctx) {
@@ -21,9 +21,16 @@ export default async function (t, ctx) {
     text = await visibleText(page);
     expect.includes(text, 'Try again', 'a way to ask again');
     await page.screenshot(c.evidencePath('hold-ledger-down.png'));
+    await page.eval("localStorage.setItem('wyrmhold.world.atlas','1')");
     await go(page, '#/atlas'); await sleep(2500);
     text = await visibleText(page);
     expect.ok(/quiet|not answering|could not|again/i.test(text), 'the Atlas says the ledger is quiet', text.slice(0, 400));
+    expect.includes(text,'Try again','a remembered panorama leaves retry in sight');
+    expect.ok(await page.eval(`!document.querySelector('.world-btn').offsetWidth &&
+      getComputedStyle(document.querySelector('.stage'),'::after').display==='none' &&
+      localStorage.getItem('wyrmhold.world.atlas')==='1'`),'camera waits for a sky and the preference survives');
+    await page.screenshot(c.evidencePath('atlas-offline.png'));
+    await page.eval("localStorage.removeItem('wyrmhold.world.atlas')");
     await go(page, '#/leyweave'); await sleep(2500);
     text = await visibleText(page);
     expect.ok(/quiet|not answering|could not|again|Reading/i.test(text), 'the Leyweave says so too', text.slice(0, 400));
@@ -37,6 +44,27 @@ export default async function (t, ctx) {
     await page.waitFor(`document.querySelectorAll('.roster-panel .item').length > 5`, { what: 'the hold to be read once the ledger answers', timeout: 40000 });
     await go(page, '#/atlas');
     await page.waitFor(`document.querySelectorAll('[aria-label="Wardens"] .list .item').length > 5`, { what: 'the atlas to recover', timeout: 40000 });
+  });
+  await t.test('a missing rival reading can be retried from each view without issuing an order', 'S1', async c => {
+    const id=ctx.sky.foe.pid, count=L.broadcasts;
+    try {
+      for (const route of ['atlas','hold','skirmish']) {
+        L.faults.failPaths=[new RegExp('/player/'+id+'$')];
+        await openGame(page,ctx.app.url,'#/'+route+'/'+id,{sworn:true,playerId:ctx.sky.me.pid});
+        await page.waitFor(`[...document.querySelectorAll('button')].some(b => b.offsetWidth && b.innerText.includes('Scry again'))`,
+          {what:'a fresh reading from '+route,timeout:25000});
+        await awake(page);
+        const button = "[...document.querySelectorAll('button')].find(b => b.offsetWidth && b.innerText.includes('Scry again'))";
+        await page.eval(button+".scrollIntoView({block:'center'})");
+        await sleep(200);
+        await page.screenshot(c.evidencePath('unanswered-'+route+'.png'));
+        L.faults.failPaths=[];
+        await page.clickSel('button',{text:'Scry again'});
+        await page.waitFor(`(await import('/src/game/empire.ts')).empire.players.has('${id}') && !(${button})`,
+          {what:'the rival reappears on '+route,timeout:25000});
+        expect.eq(L.broadcasts,count,'only reading from '+route);
+      }
+    } finally { reset(); }
   });
   await t.test('a slow ledger (3 s per answer): one sky, one roster, no duplicate scenes', 'S1', async () => {
     L.faults.latencyMs = 3000;
@@ -56,6 +84,122 @@ export default async function (t, ctx) {
     expect.noErrors(page.errors([...ALLOW, /503|stumbled/]), 'no uncaught exceptions');
     const st = await stage(page); expect.ok(!st || st.finite, 'camera finite');
     reset();
+  });
+  await t.test('Seek Isle keeps a spent Hold safe through partial reads and changes under the warning', 'S0', async c => {
+    const { w, spent } = ctx.sky;
+    const oldAccount = w.anyAddressPlayer, oldBroadcast = L.onBroadcast;
+    const id = spent.pid, isle = w.planets.get(spent.planetId).Planet;
+    const hallow = spent.hallows[1].Struct;
+    const slots = isle[hallow.operatingAmbit];
+    const P = "(await import('/src/game/empire.ts')).empire.commander";
+    const Q = "(await import('/src/wallet/queue.ts')).txq";
+    const queued = () => page.eval(`${Q}.jobs.filter(j=>j.msgs.some(m=>m.typeUrl.endsWith('MsgPlanetExplore'))).length`);
+    const dialog = '.veil [role=dialog]';
+    const seek = async (title) => {
+      await page.clickSel('nav.rites .rite', { text: 'Seek Isle' });
+      await page.waitFor(`document.querySelector('${dialog} h2')?.textContent.includes(${JSON.stringify(title)})`, { what: title });
+    };
+    const refresh = async (condition) => {
+      await page.eval(`await (await import('/src/game/empire.ts')).empire.refresh('${id}')`);
+      await page.waitFor(condition, { what: 'the new Hold reading' });
+    };
+    let sent = 0;
+    L.onBroadcast = (hash, raw) => {
+      if (readTx(raw)?.msgs.some(m => m.type.endsWith('MsgPlanetExplore'))) sent++;
+      oldBroadcast?.(hash, raw);
+    };
+    try {
+      w.anyAddressPlayer = id;
+      L.faults.failPaths = [new RegExp('/planet/' + spent.planetId + '$')];
+      await openGame(page, ctx.app.url, '#/hold', { sworn: true, playerId: id });
+      await awake(page);
+      expect.ok(await page.eval(`!!${P}.planetId && !${P}.planet`), 'only the isle read failed');
+      await seek('Check your Hold');
+      expect.eq(await queued(), 0, 'a failed read is not a first isle');
+      await sleep(450);
+      await page.screenshot(c.evidencePath('seek-partial.png'));
+      // The island returns, but one hallow is still missing.
+      L.faults.failPaths = [new RegExp('/struct/' + hallow.id + '$')];
+      await page.clickSel(dialog + ' button', { text: 'Read again' });
+      await page.waitFor(`!!${P}.planet && !${P}.structs.has('${hallow.id}')`);
+      await seek('Check your Hold');
+      expect.eq(await queued(), 0, 'a missing hallow is not an empty plot');
+      await page.key('Escape');
+      L.faults.failPaths = [new RegExp('/fleet/' + spent.fleetId + '$')];
+      await refresh(`!${P}.fleet && ${P}.structs.has('${hallow.id}')`);
+      await seek('Check your Hold');
+      await page.key('Escape');
+      // A resumed oath reads the warden before making a first claim.
+      L.faults.failPaths = [new RegExp('/player/' + id + '$')];
+      const first = "(await import('/src/game/onboard.ts')).explore(0,'" + id + "')";
+      expect.ok(await page.eval(`await ${first}.then(()=>false,()=>true)`), 'failed player read stops first seek');
+      reset();
+      expect.ok(await page.eval(`await ${first}===null`), 'resumed oath leaves an existing isle alone');
+      await refresh(`!!${P}.fleet`);
+      await seek('Seek a new isle');
+      const warning = await page.eval(`document.querySelector('${dialog}').innerText`);
+      for (const name of ['Root Delver','Dawn Cauldron']) expect.includes(warning, name, 'hallows named');
+      slots[hallow.slot] = '';
+      await refresh(`!${P}.structs.has('${hallow.id}')`);
+      await page.clickSel(dialog + ' button', { text: 'Leave them and seek' });
+      await page.waitFor(`document.querySelector('${dialog} h2')?.textContent.includes('Hold has changed')`);
+      expect.eq(await queued(), 0, 'stale confirmation stops before the queue');
+      expect.eq(sent, 0, 'nothing was sent while information was missing or stale');
+      await sleep(450);
+      await page.screenshot(c.evidencePath('seek-changed.png'));
+      await page.key('Escape');
+      await seek('Seek a new isle');
+      await page.clickSel(dialog + ' button', { text: 'Leave it and seek' });
+      await page.waitFor(`${Q}.jobs.some(j=>j.status==='success' && j.msgs.some(m=>m.typeUrl.endsWith('MsgPlanetExplore')))`, { what: 'a fresh, confirmed move' });
+      expect.eq(sent, 1, 'the freshly confirmed move was sent once');
+      expect.noErrors(page.errors([...ALLOW, /503|stumbled/]), 'no uncaught exceptions');
+    } finally {
+      slots[hallow.slot] = hallow.id;
+      w.anyAddressPlayer = oldAccount;
+      L.onBroadcast = oldBroadcast;
+      reset();
+    }
+  });
+  await t.test('a delayed Ride Home accepts one order across rapid taps and a change of destination', 'S1', async () => {
+    const { w, me, foe, crowd } = ctx.sky;
+    const fleet = w.fleets.get(me.fleetId);
+    const { status, locationId } = fleet;
+    const oldBroadcast = L.onBroadcast;
+    let moves = 0;
+    L.onBroadcast = (hash, raw) => {
+      if (readTx(raw)?.msgs.some(m => m.type.endsWith('MsgFleetMove'))) moves++;
+      oldBroadcast?.(hash, raw);
+    };
+    try {
+      Object.assign(fleet, { status: 'away', locationId: foe.planetId });
+      await openGame(page, ctx.app.url, '#/hold', { sworn: true, playerId: me.pid });
+      await awake(page);
+      await page.waitFor(`/Ride Home/.test(document.querySelector('nav.rites')?.textContent)`);
+      L.faults.latencyMs = 450;
+      const r = await page.eval(`
+        const { act, pendingRide } = await import('/src/game/actions.ts');
+        const p = (await import('/src/game/empire.ts')).empire.commander;
+        const { txq } = await import('/src/wallet/queue.ts');
+        const go = [...document.querySelectorAll('nav.rites .rite')].find(b => /Ride Home/.test(b.textContent));
+        go.click(); go.click();
+        let error;
+        try { act.fleetMove(p, '${crowd.planetId}'); } catch (e) { error = e.message; }
+        const current = pendingRide(p.playerId);
+        return { error, count: txq.active.filter(j => j.msgs.some(m=>m.typeUrl.endsWith('MsgFleetMove'))).length,
+          id: current?.id, destination: current?.msgs[0].value.destinationLocationId };
+      `);
+      expect.eq(r.count, 1, 'one active order');
+      expect.eq(r.destination, me.planetId, 'the original destination is kept');
+      expect.includes(r.error || '', 'already on the move', 'a new destination must wait');
+      await page.waitFor(`(await import('/src/wallet/queue.ts')).txq.jobs.find(j=>j.id==='${r.id}')?.status==='success'`);
+      expect.eq(moves, 1, 'one move reached the ledger');
+      expect.ok(await page.eval(`!(await import('/src/game/actions.ts')).pendingRide('${me.pid}')`), 'the warband is free after landing');
+      expect.noErrors(page.errors(ALLOW));
+    } finally {
+      Object.assign(fleet, { status, locationId });
+      L.onBroadcast = oldBroadcast;
+      reset();
+    }
   });
   await t.test('the live feed drops and returns: the top bar says so, and the hold re-reads after the reconnect', 'S1', async () => {
     await openGame(page, ctx.app.url, '#/hold', { sworn: true, playerId: ctx.sky.me.pid });
@@ -90,7 +234,7 @@ export default async function (t, ctx) {
     const st = await stage(page); expect.ok(st.finite, 'camera finite');
     w.planets.set(me.planetId, savedPlanet); fleet.land[3] = ''; w.structs.delete('5-7777');
   });
-  await t.test('a rite the ledger refuses is told back in the realm’s words, with a way to try again', 'S1', async (c) => {
+  await t.test('a fallen beast offers a fresh reading, never a second order from a stale card', 'S1', async (c) => {
     const w = ctx.sky.w;
     await openGame(page, ctx.app.url, '#/hold', { sworn: true, playerId: ctx.sky.me.pid });
     await awake(page); await page.waitFor(`document.querySelectorAll('.roster-panel .item').length > 5`, { what: 'the roster' }); await sleep(800);
@@ -102,8 +246,17 @@ export default async function (t, ctx) {
     await page.waitFor(`/did not land|refused|failed/.test(document.querySelector('[aria-label="Chosen beast"]').innerText + (document.getElementById('heralds') ? document.getElementById('heralds').innerText : ''))`, { what: 'the refusal told', timeout: 40000 });
     const text = await page.eval(`document.querySelector('[aria-label="Chosen beast"]').innerText + '\\n' + (document.getElementById('heralds') ? document.getElementById('heralds').innerText : '')`);
     expect.ok(!/rpc error|code = |desc =|\b5-3\b|\bstruct\b/.test(text), 'the refusal is retold, not quoted', text.slice(-300));
-    expect.ok(/Try again|Again/.test(text), 'a way to try again');
+    expect.includes(text,'that beast has fallen, so it cannot awaken','the reason for refusal');
+    expect.ok(!/Try again|Again/.test(text),'no replay for a lost beast');
+    expect.ok(!await page.eval(`[...document.querySelectorAll('[aria-label="Chosen beast"] button')].some(b=>/awaken|banish/i.test(b.innerText))`),'no fresh command on the stale card');
     await page.screenshot(c.evidencePath('refused-rite.png'));
+    const sent=L.broadcasts;
+    const jobs=()=>page.eval("(await import('/src/wallet/queue.ts')).txq.jobs.length");
+    const count=await jobs();
+    await page.clickSel('[aria-label="Chosen beast"] button',{text:'Read Hold'});
+    await sleep(600);
+    expect.eq(await jobs(),count,'no queued replay');
+    expect.eq(L.broadcasts,sent,'reading is free');
     } finally { w.refuse = null; }
   });
 
@@ -167,5 +320,25 @@ export default async function (t, ctx) {
       L.sequences.delete(addr);
     }
   });
+  if (ctx.browser.kind === 'chrome') {
+    await t.test('a missing page script offers a reload at the same island instead of a permanent boot veil', 'S1', async c => {
+      await freshOrigin(page,ctx.app.url,{viewport:{width:320,height:568,mobile:true}});
+      const url = ctx.app.url+'#/skirmish/'+ctx.sky.foe.pid;
+      const before = L.broadcasts;
+      await page.send('Network.setBlockedURLs',{urls:['*/src/screens/skirmish.ts*']});
+      try {
+        await page.goto(url);
+        await page.waitFor("document.querySelector('.lost-road button') && !document.querySelector('#boot')",{what:'a visible retry',timeout:15000});
+        expect.eq(await page.eval("document.activeElement.tagName"),'H1','recovery has focus');
+        await page.screenshot(c.evidencePath('missing-page.png'));
+      } finally {
+        await page.send('Network.setBlockedURLs',{urls:[]});
+      }
+      await page.clickSel('.lost-road button');
+      await page.waitFor("document.body.dataset.route === 'skirmish' && !!document.querySelector('canvas.awake')",{what:'the original destination'});
+      expect.eq(await page.eval("new URLSearchParams(location.search).get('warden')"),ctx.sky.foe.pid,'the chosen warden');
+      expect.eq(L.broadcasts,before,'reloading did not issue a rite');
+    });
+  }
   await page.close();
 }

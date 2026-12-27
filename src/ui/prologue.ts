@@ -1,12 +1,8 @@
-/* The Prologue: the first thing a new warden sees. The camera lifts, alpha falls like rain, and
- * the tale is told a line at a time — then the sky asks a question. Shown once; the Grimoire and
- * the Gate can tell it again. Any key, click or tap moves it on; Escape lets it go. */
+/* The Gate and the Grimoire can tell the old tale on demand. */
 import { h } from '../core/dom';
 import { audio, ambience } from '../core/audio';
 
 const KEY = 'wyrmhold.prologue';
-export const prologueSeen = () => { try { return localStorage.getItem(KEY) === 'seen'; } catch { return false; } };
-
 const BEATS: { text: string; small?: string; rain?: boolean }[] = [
   { text: 'Before the bells, there was one sky.', small: 'and it was whole' },
   { text: 'Then it broke.', small: 'no song remembers why' },
@@ -18,7 +14,8 @@ const BEATS: { text: string; small?: string; rain?: boolean }[] = [
 ];
 
 /** Play the prologue over the Gate. `rain` drives the scene's alpha rain. */
-export function playPrologue(opts: { rain?: (on: boolean) => void; onOath: () => void }) {
+export function playPrologue(opts: { rain?: (on: boolean) => void; onOath: () => void; sworn: boolean; onClose: () => void }) {
+  const opener = document.activeElement;
   let i = -1, timer = 0, closed = false;
   const line = h('p', { class: 'pro-line' });
   const small = h('p', { class: 'pro-small' });
@@ -26,7 +23,7 @@ export function playPrologue(opts: { rain?: (on: boolean) => void; onOath: () =>
   const choice = h('div', { class: 'pro-choice' });
   const skip = h('button', { type: 'button', class: 'btn small ghost pro-skip', onclick: () => finish() }, 'Skip the tale');
   const veil = h('div', { class: 'prologue', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'The Prologue', tabindex: '-1' },
-    h('div', { class: 'pro-center', 'aria-live': 'polite' }, line, small, choice), dots, h('p', { class: 'pro-hint' }, 'Click or press space to go on'), skip);
+    h('div', { class: 'pro-center', 'aria-live': 'polite' }, line, small, choice), dots, h('p', { class: 'pro-hint' }, 'Tap or press space to go on'), skip);
   document.body.append(veil);
   document.body.classList.add('in-prologue');
   veil.focus();
@@ -48,23 +45,24 @@ export function playPrologue(opts: { rain?: (on: boolean) => void; onOath: () =>
   }
   function ask() {
     veil.classList.remove('beat-in'); void veil.offsetWidth; veil.classList.add('beat-in', 'asking');
-    line.textContent = 'Will you hold a shard of it?';
+    line.textContent = opts.sworn ? 'Your shard awaits.' : 'Will you hold a shard of it?';
     small.textContent = '';
     skip.remove();
     // the question lands first; the answers rise once it has been read
     choice.classList.add('later');
     choice.append(
-      h('button', { type: 'button', class: 'btn gold', style: { minHeight: '52px', padding: '0 26px', fontSize: '18px' }, onclick: () => { finish(); opts.onOath(); } }, 'Yes: bind my soulstone'),
-      h('button', { type: 'button', class: 'btn', style: { minHeight: '52px', padding: '0 22px', fontSize: '17px' }, onclick: () => finish() }, 'Look around first'));
-    setTimeout(() => (choice.firstChild as HTMLElement)?.focus(), 1500);
+      h('button', { type: 'button', class: 'btn gold', style: { minHeight: '52px', padding: '0 26px', fontSize: '18px' }, onclick: () => { finish(); opts.onOath(); } }, opts.sworn ? 'Enter your Hold' : 'Bind my soulstone'),
+      h('button', { type: 'button', class: 'btn', style: { minHeight: '52px', padding: '0 22px', fontSize: '17px' }, onclick: () => finish() }, 'Return to the Gate'));
+    timer = window.setTimeout(() => (choice.firstChild as HTMLElement)?.focus(), 1500);
   }
   function finish() {
     if (closed) return;
     closed = true;
     clearTimeout(timer);
     try { localStorage.setItem(KEY, 'seen'); } catch { /* memory only */ }
-    opts.rain?.(true);
-    setTimeout(() => opts.rain?.(false), 5000);
+    opts.onClose();
+    veil.inert = true;
+    if (opener instanceof HTMLElement) opener.focus({ preventScroll: true });
     veil.classList.add('gone');
     document.body.classList.remove('in-prologue');
     document.removeEventListener('keydown', key);
@@ -72,10 +70,17 @@ export function playPrologue(opts: { rain?: (on: boolean) => void; onOath: () =>
   }
   const key = (e: KeyboardEvent) => {
     if (e.key === 'Escape') { finish(); return; }
+    if (e.key === 'Tab') {
+      const buttons = [...veil.querySelectorAll('button')];
+      const at = buttons.findIndex((b) => b === document.activeElement);
+      buttons[(at + (e.shiftKey ? -1 : 1) + buttons.length) % buttons.length]?.focus();
+      e.preventDefault(); return;
+    }
+    if (e.target === skip && (e.key === 'Enter' || e.key === ' ')) return;
     if (i < BEATS.length && (e.key === ' ' || e.key === 'Enter' || e.key === 'ArrowRight')) { e.preventDefault(); show(i + 1); }
   };
   document.addEventListener('keydown', key);
   veil.addEventListener('click', (e) => { if (e.target === skip || choice.contains(e.target as Node)) return; if (i < BEATS.length) show(i + 1); });
-  const start = setTimeout(() => show(0), 700);
-  return { close: () => { clearTimeout(start); finish(); } };
+  show(0);
+  return { close: finish };
 }

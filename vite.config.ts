@@ -1,7 +1,7 @@
 import { defineConfig, type Plugin } from 'vite';
 // @ts-expect-error — plain ESM module, no types
 import { relayPlugin } from './relay/relay.mjs';
-import { seoPlugin, siteBase } from './seo/seo';
+import { seoPlugin, siteBase } from './seo/seo.ts';
 
 /* In dev the relay (borrowed from the ledger client) proxies guild signup and the guild directory,
  * which send no CORS headers. A build talks to the guild servers directly unless it was built with
@@ -13,7 +13,7 @@ const headers = { 'x-frame-options': 'DENY', 'content-security-policy': "frame-a
 const GA_ID = 'G-6F1P366CQS';
 const analyticsPlugin = (): Plugin => ({
   name: 'wyrmhodl-analytics',
-  apply: 'build',
+  apply: (_, env) => env.command === 'build' && env.mode !== 'qa',
   transformIndexHtml: () => [
     { tag: 'script', attrs: { async: true, src: `https://www.googletagmanager.com/gtag/js?id=${GA_ID}` }, injectTo: 'head-prepend' },
     { tag: 'script', children: `window.dataLayer = window.dataLayer || [];
@@ -32,7 +32,7 @@ export default defineConfig({
   build: {
     target: 'es2022',
     chunkSizeWarningLimit: 1500,
-    rollupOptions: { output: { advancedChunks: { groups: [{ name: 'three', test: /[\\/]node_modules[\\/]three[\\/]/ }] } } },
+    rollupOptions: { output: { codeSplitting: { groups: [{ name: 'three', test: /[\\/]node_modules[\\/]three[\\/]/ }] } } },
   },
   worker: { format: 'es' },
   server: { port: 5191, host: true, cors: false, headers },

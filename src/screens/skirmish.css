@@ -1,0 +1,232 @@
+/* A clipped roster keeps its title and scrolls only the beasts. */
+.sk-hud .sk-roster { display: flex; flex-direction: column; gap: 0; min-height: 0; }
+.sk-hud .sk-roster > h2 { flex: none; overflow-wrap: anywhere; }
+.sk-hud .sk-roster .list { padding: 2px; margin: -2px; }
+.sk-hud .sk-roster .item { border-radius: 6px; }
+.sk-hud .sk-roster .item:is(.on, .mark) { opacity: 1; }
+.sk-hud .sk-roster .item.on { background: linear-gradient(90deg, #e8b45042, #e8b45014); border-color: #edc275c9; }
+.sk-hud .sk-roster .item.mark { box-shadow: inset 2px 0 #ff916c; }
+.sk-hud .sk-roster .item:is(.on, .mark) .nm { font-weight: 700; }
+.sk-hud .sk-roster .item .sub { text-wrap: pretty; }
+.sk-hud .sk-roster .item .reach { white-space: normal; line-height: 1.25; }
+.sk-hud .warbar { border-radius: 10px; }
+.sk-hud .warbar .wb-title { overflow-wrap: anywhere; text-wrap: balance; }
+.sk-hud .warbar .wb-guardme .btn { min-height: 44px; max-width: 100%; padding-block: 4px; flex-wrap: wrap; gap: 4px 8px; }
+.sk-hud .warbar .wb-guardme .cost { white-space: nowrap; }
+.sk-hud .warbar .wb-line { text-wrap: pretty; }
+/* One steady line for the Wyrm's hearts, the shot, then plunder. A wrapped
+   progress number would yank the entire sky down at the moment of impact. */
+.sk-hud .warbar :is(.wb-wyrm, .wb-incoming, .wb-plunder) { min-height: 20px; margin-top: 4px; }
+.sk-hud .warbar .wb-plunder .bar { flex: 1 1 0; max-width: 220px; }
+.sk-hud .wb-incoming { display: flex; align-items: center; gap: 7px; margin: 0; font: 500 11px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--gold-hi); }
+.sk-hud .wb-warn { flex-wrap: nowrap; align-items: baseline; }
+.sk-hud .wb-warn svg { flex: none; }
+.sk-hud .warbar .stepper { margin: 0 0 8px; background: none; border: 0; padding: 0; }
+.sk-hud .warbar .stepper li { padding-block: 2px; }
+
+/* Keep the action clear of the scrolling forecast, even as warnings change. */
+.sk-hud .strike-panel { display: flex; flex-direction: column; min-width: 0; overflow: hidden; border-color: #d7ae6ca6; }
+.sk-hud .fc-readout { overflow-wrap: anywhere; }
+.sk-hud .fc-who { display: grid; grid-template-columns: 1fr auto 1fr; gap: 6px; line-height: 1.15; }
+.sk-hud :is(.fc-a, .fc-t) { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.sk-hud .fc-t { flex-direction: row-reverse; text-align: right; }
+.sk-hud .fc-who small { display: block; font: 500 12px/1.2 var(--sans); color: var(--muted); }
+.sk-hud .fc-arrow { flex-direction: column; align-items: center; gap: 2px; color: var(--gold); }
+.sk-hud .fc-arrow .badge { margin: 0; }
+.sk-hud .fc-arrow:has(.fc-best) > svg { display: none; }
+.sk-hud .fc-arrow .fc-best { padding: 4px 6px; }
+.sk-hud .fc-brief { margin-top: 9px; padding-top: 7px; border-top: 1px solid #b2bede36; }
+.sk-hud .fc-brief:empty { display: none; }
+.sk-hud :is(.fc-blow, .fc-risk) { display: flex; align-items: flex-start; gap: 7px; font-size: 15px; line-height: 1.24; margin: 0; color: var(--ink-2); }
+.sk-hud .fc-blow strong { color: var(--ink); font-variant-numeric: lining-nums; }
+.sk-hud .fc-blow .glyph { color: var(--verdigris); }
+.sk-hud .fc-arrow.incoming svg { transform: rotate(180deg); }
+body .sk-hud .btn.unleash.optional {
+  background: linear-gradient(180deg, #49303b, #2e1f31);
+  border-color: #bd7966;
+  color: #ffd7b7;
+}
+.sk-hud .fc-risk { margin-top: 4px; color: var(--gold-hi); text-wrap: pretty; }
+.sk-hud .fc-danger { margin: 0 0 6px; padding: 6px 8px; gap: 6px; }
+.sk-hud .fc-danger .btn { min-height: 44px; max-width: 100%; padding-block: 4px; flex-wrap: wrap; gap: 4px 8px; }
+.sk-hud .fc-danger .cost { white-space: nowrap; }
+.sk-hud .fc-danger p { flex-basis: 172px; line-height: 1.25; }
+.sk-hud .fc-act .fight-on { white-space: nowrap; }
+.sk-hud .fc-risk.bad { color: var(--ember-ink); }
+.sk-hud .fc-risk.good { color: var(--ink-2); }
+.sk-hud :is(.fc-blow, .fc-risk) .glyph { margin-top: 1px; flex: none; }
+.sk-hud .fc-act { flex: none; margin-top: 10px; }
+.sk-hud .fc-controls { display: flex; align-items: center; gap: 8px; }
+.sk-hud .fc-act .fc-details { min-height: 44px; padding: 0 10px; border-radius: 6px; gap: 5px; }
+.sk-hud .fc-details > svg { transform: rotate(90deg); }
+.sk-hud .fc-details[aria-expanded=true] > svg { transform: rotate(-90deg); }
+.sk-hud .fc-controls .seg, .sk-hud .fc-controls .seg button { border-radius: 6px; }
+.sk-hud .fc-act .ub-s { font-size: 13px; opacity: .9; }
+body[data-route="skirmish"] .sk-hud .fc-why:not(:empty) { display: block; }
+body[data-route="skirmish"] .sk-hud .fc-exposed > span { display: block; overflow: visible; }
+.sk-hud .fc-chips .fc-chip .s { display: block; }
+/* Read the forecast in pairs on enlarged type and in two rows on a
+   sideways phone. The available text width matters more than orientation. */
+.sk-hud .fc-readout { container: forecast / inline-size; }
+/* Reserve enough space to read a whole warning. On a very short viewport
+   the secondary controls can be scrolled into reach past the main action. */
+body:not(.world-view) .sk-hud .strike-panel { container: strike / inline-size; overflow-y: auto; scrollbar-width: thin; }
+body:not(.world-view) .sk-hud .fc-readout { min-height: min(4.3em, 25svh); }
+body:not(.world-view) .sk-hud .btn.unleash :is(.ub-l, .ub-s) { line-height: 1.1; text-wrap: balance; }
+.sk-hud .strike-panel .fc-chips { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@container forecast (width >= 24em) {
+  .sk-hud .strike-panel .fc-chips { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+}
+@container forecast (width < 15em) {
+  .sk-hud .strike-panel .fc-chips { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sk-hud .strike-panel .fc-who { grid-template-columns: minmax(0, 1fr); }
+  .sk-hud .strike-panel .fc-who small { display: inline; }
+  .sk-hud .strike-panel .fc-t { flex-direction: row; text-align: left; }
+  .sk-hud .strike-panel .fc-arrow { flex-direction: row-reverse; justify-self: start; gap: 8px; }
+  .sk-hud .strike-panel .fc-arrow:has(.fc-best) { grid-row: 3; }
+  .sk-hud .strike-panel .fc-arrow > svg { transform: rotate(90deg); }
+  .sk-hud .strike-panel .fc-who .fc-best { max-width: none; }
+}
+@container forecast (width < 8em) {
+  .sk-hud .strike-panel .fc-chips { grid-template-columns: minmax(0, 1fr); }
+}
+body:not(.world-view) .sk-hud .strike-panel .fc-act { flex-wrap: wrap; }
+.sk-hud .strike-panel .fc-controls { flex-wrap: wrap; max-width: 100%; justify-content: center; }
+.sk-hud .strike-panel .fc-act .fc-controls .seg { flex: 1 0 max-content; flex-wrap: wrap; max-width: 100%; }
+.sk-hud .strike-panel .fc-controls .seg button { flex: 1 0 auto; min-height: 44px; }
+.sk-hud .strike-panel .fc-act .btn.unleash { min-width: min(100%, 7.5em); overflow-wrap: anywhere; }
+@container strike (width < 10.5em) {
+  .sk-hud .strike-panel .fc-controls { display: contents; }
+  .sk-hud .strike-panel .fight-on { flex: 1; justify-content: center; }
+  .sk-hud .strike-panel .fc-details { flex: 1; }
+  .sk-hud .strike-panel .fc-act .fc-controls .seg { flex-basis: 100%; }
+}
+@container strike (width >= 26em) {
+  .sk-hud .strike-panel .fc-controls { flex-basis: auto; }
+}
+body.world-view .sk-hud :is(.fc-head, .fc-body, .fc-controls) { display: none; }
+body.world-view .sk-hud .fc-brief { margin: 0 0 8px; padding: 0; border: none; }
+/* World keeps the action and its consequences in reach. On a sideways
+   phone, use the spare width so both islands fit from wingtip to shore. */
+@media (orientation: landscape) and (min-width: 500px) and (max-height: 560px) {
+  body.world-view[data-route="skirmish"] .hud.sk-hud > .strike-row {
+    width: clamp(208px, 32vw, 300px);
+    align-self: flex-end !important;
+    margin: auto 0 0 auto;
+  }
+  body.world-view[data-route="skirmish"] .sk-hud .fc-act { flex-wrap: wrap; }
+  body.world-view[data-route="skirmish"] .sk-hud .fc-act .btn.unleash { flex: 1 1 120px; min-width: 0; }
+  body.world-view[data-route="skirmish"] .sk-hud .fc-act .fight-on { flex: 1 1 auto; justify-content: center; }
+}
+
+@media (min-width: 980px) and (min-height: 561px) {
+  .sk-hud .sk-left > .sk-ours { min-height: 158px; }
+  .sk-hud .sk-left > .fray { min-height: 124px; }
+  .sk-hud .sk-roster .item { padding-block: 5px; }
+  .sk-hud .strike-panel .fc-act .seg .k { display: none; }
+  .sk-hud .strike-panel .fc-act .seg button { padding-inline: 8px; }
+  .sk-hud .strike-panel .btn.unleash { min-width: 0; }
+}
+@media (min-width: 980px) and (max-width: 1150px) and (min-height: 561px) {
+  .sk-hud .fc-act .fc-controls { gap: 4px; }
+  .sk-hud .fc-act .fc-details { padding-inline: 6px; }
+  .sk-hud .strike-panel .fc-act .seg button { padding-inline: 5px; }
+}
+@media (max-width: 979px), (max-height: 560px) {
+  .sk-hud .sk-roster { flex: none; }
+  .sk-hud .sk-roster .list { max-height: max(275px, 44svh); }
+  .sk-hud .strike-row { position: sticky; top: 8px; bottom: max(8px, env(safe-area-inset-bottom)); z-index: 4; }
+  .sk-hud .strike-panel { max-height: 62svh; }
+  .sk-hud .fc-who { gap: 4px; }
+  .sk-hud :is(.fc-a, .fc-t) { gap: 6px; }
+  .sk-hud .fc-who .beast-portrait { width: 29px !important; height: 29px !important; }
+}
+@media (max-width: 720px) and (min-height: 441px) {
+  body:not(.world-view) .sk-hud .strike-panel { max-height: min(max(62svh, 15em), 86svh); }
+}
+@media (max-width: 720px), (max-height: 560px) {
+  .screen:has(.sk-hud) { overflow: clip; }
+  .sk-hud .sk-roster { width: 100%; min-width: 0; }
+  .sk-hud .fc-controls { flex-basis: 100%; }
+  .sk-hud .fc-act .fc-controls .seg { flex: 1; }
+  .sk-hud .fc-controls .seg button { flex: 1; padding-inline: 5px; }
+  .sk-hud .fc-controls .seg .k { display: none; }
+  .sk-hud .fc-brief { margin-top: 6px; padding-top: 5px; }
+  .sk-hud :is(.fc-blow, .fc-risk) { font-size: 14px; }
+  .sk-hud .fc-act { margin-top: 8px; }
+  .sk-hud .fc-act .btn.unleash { min-height: 50px; padding-inline: 8px; }
+  .sk-hud .fc-who .fc-best { max-width: 80px; }
+  .sk-hud .warbar .wb-line { line-height: 1.25; }
+  .sk-hud .sk-left > .fray { flex: none; }
+}
+@media (max-width: 374px) {
+  .sk-hud .fc-who .beast-portrait { display: none; }
+  .sk-hud .warbar .wb-title { font-size: 18px; }
+}
+@media (max-height: 560px) {
+  .sk-hud .strike-panel { max-height: calc(100svh - 84px); }
+  /* At double text size the heart count and escape route share four
+     lines. Keep the warning whole above the order, including sideways. */
+  body:not(.world-view) .sk-hud .fc-readout:has(.fc-danger) { min-height: min(5em, 39svh); }
+}
+@media (min-width: 721px) and (max-height: 560px) {
+  body:not(.world-view) .sk-hud .strike-panel { max-height: calc(100svh - max(84px, var(--bar-bottom, 68px) + 16px)); }
+}
+
+/* On a small phone a bottom-sticky forecast would cover the whole battle.
+   It can still pin at the top when the player scrolls into either roster. */
+@media (max-width: 979px) and (min-height: 561px) {
+  body:not(.world-view) .sk-hud .strike-row { bottom: auto; }
+}
+/* A pinned action can cover a whole roster on a short display, including
+   the row scrolled to by keyboard focus. Bring it back on selection. */
+@media (max-height: 560px), (max-width: 979px) and (max-height: 700px) {
+  body:not(.world-view) .sk-hud .strike-row { position: relative; inset: auto; }
+}
+@media (max-width: 979px) and (min-height: 701px) {
+  .sk-hud .sk-roster .item { scroll-margin-block-start: 42svh; }
+}
+
+/* These sit in the same measured layer as names. Fixed-size type stays legible
+   when the camera pulls out to show both warbands. */
+.isle-flag {
+  position: absolute;
+  inset: 0 auto auto 0;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid #d6aa6799;
+  background: #120f22eb;
+  text-align: center;
+  color: var(--gold-hi);
+  white-space: nowrap;
+  font: 600 13px/1.12 var(--sans);
+  will-change: transform;
+}
+.isle-flag.theirs { color: #ffb9a4; border-color: #f2745099; }
+.isle-flag small {
+  display: block;
+  color: var(--ink-2);
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font: 500 12px/1.17 var(--sans);
+}
+.sk-pops .sk-pop {
+  line-height: 1;
+  padding: 3px 9px;
+  background: #150e24ea;
+  border-radius: 6px;
+  border: 1px solid currentColor;
+  text-align: center;
+}
+.sk-pops .sk-pop[data-guard]::before {
+  content: attr(data-guard);
+  display: block;
+  margin-bottom: 3px;
+  font: 600 12px/1.1 var(--sans);
+  color: #e6dcff;
+}
+@media (max-width: 1100px), (max-height: 720px) {
+  .isle-flag small { display: none; }
+  .sk-pops .sk-pop { font-size: 18px; }
+}

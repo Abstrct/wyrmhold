@@ -1,0 +1,246 @@
+/* The Gate. Keep the meeting on the crag visible, including on a phone held upright. */
+body[data-route="gate"] .path { display: none; }
+.screen.gate {
+  --rim: clamp(24px, 3.6vw, 84px);
+  --trim: #dcba79;
+  --trim-line: #e5ba705e;
+  --edge: max(env(safe-area-inset-left), env(safe-area-inset-right), var(--rim));
+  isolation: isolate; position: absolute; inset: 0; min-height: 0;
+  background: #070e20; overflow-y: auto;
+  display: grid; grid-template-rows: auto 1fr auto;
+}
+.gate-art, .cinders, .gate-art::after { position: absolute; inset: 0; pointer-events: none; }
+.gate-art { z-index: -2; overflow: hidden; }
+.gate-art img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 52%; }
+.gate-art::after { content: ''; background:
+  linear-gradient(#050a1ca6, transparent 20%, transparent 73%, #050b19cc),
+  linear-gradient(90deg, rgba(3,8,22,.32), rgba(5,12,31,.21) 32%, transparent 54%); }
+.cinders { z-index: 1; }
+.cinders i { position: absolute; width: 3px; height: 3px; border-radius: 100%; background: #fff1ae; box-shadow: 0 0 4px 1px #ff9822, 0 0 10px 2px #ff6a2070; animation: kindle 10s linear infinite; }
+.cinders i:nth-child(3n) { width: 2px; height: 5px; }
+@keyframes kindle {
+  0% { opacity: 0; transform: translate(2vw, 15vh) rotate(35deg); }
+  23%, 69% { opacity: .78; }
+  41% { opacity: .28; }
+  100% { opacity: 0; transform: translate(-6vw, -24vh) rotate(-100deg); }
+}
+.tale-sky.stage { background: transparent; pointer-events: none; z-index: -1; }
+.tale-sky.stage::after { display: none; }
+
+/* The roads share the horizon with the crest. */
+.gate .topbar.glass {
+  position: relative; z-index: 4; display: flex; flex-wrap: nowrap; gap: clamp(14px, 2.6vw, 52px);
+  padding: env(safe-area-inset-top) var(--edge) 0; border: 0; border-bottom: 1px solid var(--trim-line);
+  border-radius: 0; background: linear-gradient(#050a19da, #070e20a6);
+  backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: 0 6px 28px #02081c30;
+}
+.gate .brand > span, .gate .nav-sep { display: none; }
+.gate .brand { flex: none; min-height: 48px; }
+.gate .crest { width: 50px; height: 50px; }
+.gate .nav { flex: 1; align-self: stretch; gap: clamp(8px, 1.9vw, 48px); flex-wrap: nowrap; }
+.gate .nav a, .gate-options > *, .gate-foot .visit-atlas, .gate .bar-actions [data-tut="soulstone"] {
+  background: transparent; box-shadow: none; border-radius: 0; color: #eee6d5; white-space: nowrap;
+  font: 600 clamp(13px, 1.06vw, 18px)/1.25 var(--display); letter-spacing: .055em; text-decoration: none;
+}
+.gate .nav a { min-height: clamp(70px, 9vh, 94px); padding: 0 3px; }
+.gate .nav a:hover, .gate .nav a.on { background: linear-gradient(transparent 40%, #e8af4b14); color: #ffdf9a; text-shadow: 0 0 16px #ffbc60a8; }
+.gate .nav a.on { box-shadow: inset 0 -2px #e7ba70; }
+.gate .nav a.on::after { width: 8px; height: 8px; margin-left: -4px; bottom: -4px; background: #ffe293; }
+.gate .bar-actions { flex: none; flex-wrap: nowrap; gap: 12px !important; }
+.gate .bar-actions .icon-btn { color: var(--trim); border: 0; background: none; width: 40px !important; height: 44px !important; font: 600 17px var(--display); box-shadow: none; }
+.gate .bar-actions .icon-btn:hover { color: #ffeabc; }
+.gate .bar-actions .help-btn { position: relative; }
+.gate .help-btn::after { content: ''; position: absolute; inset: 11px 9px; border: 1.5px solid; border-radius: 50%; }
+.gate .music-btn svg { stroke-width: 1.65; }
+.gate .bar-actions [data-tut="soulstone"] {
+  color: #f2d49c; border: 1px solid #d6b67c99; padding: 0 18px 0 14px; border-radius: 3px;
+  background: #b6893610; min-height: 42px; max-width: 17vw; overflow: hidden;
+}
+.gate .bar-actions [data-tut="soulstone"]:hover { background: #c9a56726; border-color: #f2d196; }
+.gate .bar-actions .nag { padding: 0 10px; min-height: 40px; }
+.gate .nag .t { display: none; }
+
+/* Title, regalia and the oath. */
+.gate-main { position: relative; display: flex; align-items: center; padding: clamp(28px, 6vh, 100px) 0; }
+.gate-lockup {
+  width: min(46vw, 880px); margin-left: 3.5vw; display: flex; flex-direction: column;
+  align-items: center; text-align: center; color: #ffe6a6;
+  animation: rise .65s ease-out both;
+}
+.gate-crown {
+  width: 34%; aspect-ratio: 264 / 94; background: url('/img/winged-eye.svg') center/contain no-repeat;
+  filter: drop-shadow(0 0 14px #feb94944); margin-bottom: 1%;
+}
+.wordmark {
+  margin: 0; font: 600 min(7.24vw, 137px)/1.13 var(--display); letter-spacing: -.007em;
+  padding-right: .04em; white-space: nowrap;
+  background: linear-gradient(179deg, #fffbe2 16%, #fee6a6 40%, #f4cf83 60%, #d49c49 78%, #97612a);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+  filter: drop-shadow(0 1px #ffe8a6) drop-shadow(0 2px #664219) drop-shadow(0 5px 8px #030516) drop-shadow(0 0 22px #feb03625);
+}
+.gate-rule { display: flex; align-items: center; width: 80%; gap: 16px; margin: 1% 0 3%; }
+.gate-rule::before, .gate-rule::after { content: ''; flex: 1; height: 1px; background: linear-gradient(90deg, transparent, #b7803f 42%, #f8d483); }
+.gate-rule::after { transform: scaleX(-1); }
+.gate-rule i { position: relative; width: 10px; height: 10px; background: #ffe8b5; transform: rotate(45deg); box-shadow: 0 0 14px #ffb52bbf; }
+.gate-rule i::after { content: ''; position: absolute; inset: -4px; border: 1px solid #e5bb6da6; }
+.gate-motto { margin: 0; color: #fff3de; font: italic 600 clamp(21px, 2.05vw, 40px)/1.25 'Cormorant Garamond', Georgia, serif; text-shadow: 0 2px 6px #040921; }
+.gate .gate-welcome { max-width: 80%; margin-top: 1em; color: #eee6db; line-height: 1.35; text-wrap: balance; overflow-wrap: anywhere; text-shadow: 0 1px 4px #020816; }
+.oath-call {
+  display: grid; width: clamp(286px, 23vw, 435px); position: relative;
+  min-height: clamp(60px, 4.7vw, 84px); margin-top: clamp(30px, 5.8vh, 86px);
+  font: 700 clamp(17px, 1.34vw, 24px) var(--display); text-transform: uppercase; letter-spacing: .095em;
+  text-decoration: none; color: #2c1a0c; text-shadow: 0 1px #fff4ca80;
+  filter: drop-shadow(0 4px 12px #0009) drop-shadow(0 0 16px #ffae3033);
+  transition: filter .25s, transform .25s;
+  --shape: polygon(0 50%, 10px 12px, 23px 0, calc(100% - 23px) 0, calc(100% - 10px) 12px, 100% 50%, calc(100% - 10px) calc(100% - 12px), calc(100% - 23px) 100%, 23px 100%, 10px calc(100% - 12px));
+}
+.gate-welcome:not(:empty) + .oath-call { margin-top: 24px; }
+.oath-call::before, .oath-call::after { content: ''; position: absolute; clip-path: var(--shape); }
+.oath-call::before { inset: 0; background: linear-gradient(#fff4c0, #9a6027, #f9d184); }
+.oath-call::after { inset: 1px; background: #412b18; }
+.oath-call span { position: relative; z-index: 1; display: flex; align-items: center; justify-content: space-evenly; margin: 4px; clip-path: var(--shape);
+  background: linear-gradient(115deg, #c1842f40, #fff4cc40 44%, #e2ab4a11 70%, #97531940), linear-gradient(#ffe8a2, #efc065 55%, #c99039); }
+.oath-call span::before, .oath-call span::after { content: ''; width: 6px; height: 6px; background: #885018; transform: rotate(45deg); box-shadow: 0 0 0 2px #f0c573, 0 0 0 3px #90571c; }
+.oath-call:hover { color: #2a1807; transform: translateY(-2px); filter: brightness(1.12) drop-shadow(0 0 18px #f5b45188); }
+.oath-call:active { transform: translateY(1px); }
+.gate-options { display: flex; align-items: center; gap: clamp(12px, 1.45vw, 26px); margin-top: clamp(12px, 2.1vh, 36px); }
+.gate-options > * { display: inline-flex; align-items: center; gap: 9px; border: none; min-height: 44px; padding: 0; color: #f0dec0; }
+.gate-options small {
+  display: block; margin-top: 2px; text-align: left; color: #9ae7ce; text-shadow: 0 1px 4px #040921;
+  font: 500 clamp(13px, 1vw, 17px)/1.1 var(--sans); letter-spacing: .015em;
+}
+.gate-options svg, .gate-foot svg { color: #e2b770; stroke-width: 1.55; }
+.gate-options .play-tale::after { content: ''; width: 1px; height: 17px; margin-left: clamp(3px, .9vw, 18px); background: #bd955d88; }
+.gate-options > *:hover, .gate-foot a:hover, .gate-foot button:hover { color: #ffdc92; text-shadow: 0 0 14px #ffbb59; }
+
+/* A strip of real holds, in the order the sky remembers them. */
+.gate-foot { border-top: 1px solid var(--trim-line); display: flex; align-items: center; gap: 2.3vw;
+  position: relative; padding: 0 var(--edge) env(safe-area-inset-bottom); background: #040917bf; min-width: 0; }
+.visitors-heading, .gate-foot .visit-atlas { display: flex; align-items: center; gap: 12px; flex: none; color: #e6c483; }
+.visitors-heading { font: 600 clamp(12px, 1vw, 16px) var(--display); letter-spacing: .08em; }
+.visitors { min-height: clamp(60px, 7.6vh, 100px); flex: 1; display: flex; align-items: center; overflow-x: auto; scrollbar-width: none; white-space: nowrap; gap: 14px;
+  font: 500 clamp(16px, 1.26vw, 21px) var(--sans); color: #c5c9db; padding: 0 14px;
+  mask-image: linear-gradient(90deg, transparent, black 2%, black 94%, transparent); }
+.visitors a, .visitors button { display: flex; align-items: center; min-height: 44px; color: inherit; text-decoration: none; border: 0; padding: 0; background: none; }
+.visitors a:not(:last-child)::after { content: ''; width: 5px; height: 5px; transform: rotate(45deg); margin: 0 8px 0 22px; background: #c49e5e; }
+.visitors button { text-decoration: underline; color: var(--gold-hi); }
+.gate-foot .visit-atlas { gap: 8px; min-height: 44px; }
+
+@media (max-width: 1200px) {
+  .gate .nav { gap: 1vw; }
+  .gate .topbar.glass { gap: 1.8vw; }
+  .gate .bar-actions { gap: 4px !important; }
+  .gate .nav a { font-size: 12.5px; }
+  .gate .crest { width: 42px; height: 42px; }
+}
+@media (max-width: 1040px), (max-height: 560px) {
+  .screen.gate { --rim: 3vw; }
+  .gate .topbar.glass { gap: 10px; }
+  .gate .topbar .nav-menu { display: inline-flex; order: 0; gap: 8px; padding: 0 10px; min-width: 40px; min-height: 44px; border: 0; box-shadow: none; background: none; color: #f9de9f; font: 600 14px var(--display); }
+  .gate .topbar .nav { display: none; }
+  .gate .topbar.nav-open .nav {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); position: absolute;
+    left: var(--edge); top: 100%; padding: 10px; margin: 0; width: min(340px, 94vw);
+    border: 1px solid var(--trim-line); border-radius: 6px; background: #0a1128fa;
+    box-shadow: 0 14px 32px #0106149e; mask-image: none; overflow-y: auto; max-height: 73dvh;
+  }
+  .gate .topbar .nav a { min-height: 44px; padding: 0 10px; font-size: 14px; }
+  .gate .topbar .nav a.on::after { display: none; }
+  .gate .brand { min-height: 60px; }
+  .gate .bar-actions { margin-left: auto; }
+  .gate .bar-actions [data-tut="soulstone"] { max-width: 28vw; }
+  .gate .bar-actions [data-tut="soulstone"] .glyph { display: inline; }
+  .gate-main { padding: 24px 0; }
+  .visitors { min-height: 52px; }
+  .gate-motto { font-size: 2.4vw; }
+}
+@media (max-aspect-ratio: 6/5) and (min-height: 561px), (orientation: portrait) {
+  .gate-art { height: 64%; }
+  .gate-art img { object-position: 95% 48%; }
+  .gate-art::after { background: linear-gradient(#0308185c, transparent 24%, transparent 62%, #070e20 100%); }
+  .gate .gate-main { align-items: flex-end; justify-content: center; padding: max(36vh, 200px) 0 5vh; }
+  .gate-lockup { width: min(94vw, 640px); margin: 0; }
+  .wordmark { font-size: min(14.7vw, 98px); }
+  .gate-crown { width: 32%; }
+  .gate-motto { font-size: clamp(18px, 5vw, 30px); }
+  .oath-call { margin-top: clamp(18px, 3.5vh, 36px); }
+  .gate-options { margin-top: 8px; }
+  .gate .gate-welcome { max-width: 90%; text-shadow: 0 1px 4px black; }
+}
+@media (max-width: 600px) and (orientation: portrait) {
+  .gate-art { height: 64%; }
+  .gate-art img { object-position: 76% 50%; }
+  .gate .gate-main { padding: 38svh 0 max(3svh, 16px); }
+  .gate .topbar.glass { gap: 2px; }
+  .gate .bar-actions { gap: 0 !important; }
+  .gate .topbar .nav-menu { font-size: 13px; padding: 0 6px; }
+  .gate .topbar .bar-actions .btn.small[data-tut="soulstone"] { padding: 0 9px; gap: 5px; font-size: 12.5px; min-height: 44px; max-width: 34vw; margin-left: 4px; }
+  .gate .bar-actions .nag { padding: 0 10px; }
+  .gate .gate-foot { gap: 12px; flex-wrap: wrap; padding: 2px max(var(--edge), 16px) calc(4px + env(safe-area-inset-bottom)); row-gap: 0; }
+  .gate-foot .visit-atlas { margin-left: auto; }
+  .visitors { order: 1; flex-basis: 100%; min-height: 44px; padding: 0 6px; mask-image: linear-gradient(90deg, black 92%, transparent); }
+  .gate-motto { font-size: min(5.7vw, 26px); }
+  .gate-rule { margin: 2% 0 4%; }
+  .gate-rule i { width: 7px; height: 7px; }
+  .gate-options { gap: 12px; }
+  .gate-options > * { font-size: 13px; gap: 6px; }
+  .gate-options .play-tale::after { margin-left: 6px; }
+  .gate .crest { width: 36px; height: 36px; }
+}
+@media (max-width: 370px), (max-width: 440px) and (orientation: portrait) {
+  .gate .topbar:has(.nag:not([hidden])) .nav-menu .t { display: none; }
+}
+@media (max-width: 370px) {
+  .gate .topbar .nav-menu .t { display: none; }
+  .gate .topbar .nav-menu { width: 40px; }
+  .gate .bar-actions [data-tut="soulstone"] .glyph { display: none; }
+}
+@media (min-aspect-ratio: 2/1), (max-height: 560px) and (orientation: landscape) {
+  .gate .topbar .bar-actions .btn.small[data-tut="soulstone"] { max-width: min(30vw, 182px); }
+  .gate .brand { min-height: 48px; }
+  .gate .crest { width: 34px; height: 34px; }
+  .gate-art img { object-position: 50% 56%; }
+  .gate .gate-main { padding: 7px 0; }
+  .gate-lockup { width: 45vw; margin-left: 3vw; }
+  .gate-crown { width: min(27%, 24vh); }
+  .wordmark { font-size: min(7.15vw, 14vh); }
+  .gate-rule { margin: 0 0 2.5%; }
+  .gate-rule i { width: 6px; height: 6px; }
+  .gate-motto { font-size: min(2.5vw, 5.1vh); }
+  .oath-call { min-height: clamp(48px, 10vh, 72px); width: max(230px, 18vw); font-size: clamp(14px, 1.2vw, 22px); margin-top: 4vh; }
+  .gate-options { margin-top: 3px; gap: 12px; }
+  .gate-options > * { gap: 5px; font-size: clamp(12px, 1.1vw, 18px); text-shadow: 0 1px 4px #020816; }
+  .visitors { min-height: 44px; }
+}
+/* On short screens the greeting takes the motto's place. The invitation
+   and practice still fit together, even while a phone is turned sideways. */
+@media (max-width: 600px) and (orientation: portrait), (max-height: 560px) and (orientation: landscape) {
+  .gate-motto:has(+ .gate-welcome:not(:empty)) { display: none; }
+  .gate .gate-welcome { max-width: 94%; margin-top: 3px; line-height: 1.2; }
+  .gate .gate-welcome b { display: block; margin-right: 0; }
+  .gate-welcome:not(:empty) + .oath-call { margin-top: 12px; }
+}
+@media (max-height: 355px) and (orientation: landscape) {
+  .gate-lockup:has(.gate-welcome:not(:empty)) .gate-crown { display: none; }
+  .gate .gate-main { padding-block: 4px; }
+  .gate .gate-welcome { font-size: 15px; line-height: 1.15; }
+  .gate-welcome:not(:empty) + .oath-call { margin-top: 9px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cinders { display: none; }
+  .oath-call:hover, .oath-call:active { transform: none; }
+}
+.visitor-count { font: 500 14px var(--sans); color: #dad8e6; }
+@media (max-width: 440px) {
+  .visitors-heading { gap: 8px; font-size: 11px; }
+}
+@media (max-width: 340px) {
+  .gate .topbar .bar-actions:has(.nag:not([hidden])) [data-tut="soulstone"] .stone-label { display: none; }
+  .gate .topbar .bar-actions:has(.nag:not([hidden])) [data-tut="soulstone"] .glyph { display: inline; }
+}
+@media (max-height: 680px) and (orientation: portrait) {
+  .gate-art { height: 59%; }
+  .gate .gate-main { padding-top: 35svh; }
+  .gate-options { margin-top: 0; }
+  .oath-call { min-height: 52px; }
+}

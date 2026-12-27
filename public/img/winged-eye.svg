@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 264 94">
+  <defs>
+    <linearGradient id="gold" x2="0" y2="1">
+      <stop stop-color="#c78d42"/><stop offset=".34" stop-color="#fff0b8"/><stop offset=".66" stop-color="#e3af5d"/><stop offset="1" stop-color="#935419"/>
+    </linearGradient>
+    <g id="wing" fill="url(#gold)">
+      <path d="M114 42C84 7 57 32 4 5c27 28 73 10 110 37Z"/>
+      <path d="M109 43C82 26 56 34 24 22c14 17 37 14 58 16l-20 3c14 8 32-2 47 2Z"/>
+      <path d="M109 45Q75 42 44 57q29-4 46-5L72 65q19-7 37-20Z"/>
+      <path d="M105 53q-16 14-19 24l27-24-9 4Z"/>
+      <path d="M119 45Q101 26 85 6l19 27-12-8q9 13 27 20ZM108 23l11 11-8-19 16 19Z"/>
+      <path d="m110 49 16 16-8 2 12 15-1-20Z"/>
+    </g>
+  </defs>
+  <use href="#wing"/><use href="#wing" transform="translate(264) scale(-1 1)"/>
+  <g stroke="#deae63" fill="none">
+    <circle cx="132" cy="45" r="29" stroke-dasharray="2 5"/>
+    <path d="m132 11 8 22 16 13-24 19-24-19 16-13Z"/>
+    <path d="m132 27 19 19-19 13-19-13Z"/>
+  </g>
+  <path fill="url(#gold)" fill-rule="evenodd" d="m132 0 4 13-4 11-4-11ZM112 46q20-20 40 0-20 19-40 0Zm20-8q-6 8 0 16 6-8 0-16Zm0 33 3 9-3 13-3-13Z"/>
+</svg>

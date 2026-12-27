@@ -131,12 +131,14 @@ export default async function (t, ctx) {
       'new planet cannot be explored while current planet (2-7) has ore available for mining', 'planet (2-7) cannot mine while under_raid', 'planet (2-7) cannot refine while under_raid',
       'planet (2-7) is already complete, move on bud, no work to be done here', 'struct (5-3) is offline but must be online for readiness_check', 'struct (5-3) is destroyed but must be active for trash',
       'struct (5-3) is online but must be offline for activation', 'struct (5-3) is not_defending but must be defending for defense_clear', 'struct (5-3) is built but must be building for build_cancel',
-      'fleet (9-3) needs a command struct before deploy', 'fleet (9-3) needs an online command struct before deploy'];
+      'fleet (9-3) needs a command struct before deploy', 'fleet (9-3) needs an online command struct before deploy',
+      'struct (5-3) is destroyed and cannot activate'];
     const out = await L(`${JSON.stringify(raw)}.map((s) => [s, lore.speak(s), lore.speak(lore.speak(s))])`);
     const forbidden = /\b(planet|fleet|struct|explore|build|online|offline|mine|deploy|bud)\b|\b[a-z]+_[a-z_]+\b|\b\d+-\d+\b/i;
     const bad = out.filter(([, s]) => forbidden.test(s)).map((b) => `${b[0]} → ${b[1]}`);
     expect.eq(bad.length, 0, 'refusals that still speak in codes', bad);
     const unstable = out.filter(([, a, b]) => a !== b).map((b) => `${b[1]} → ${b[2]}`);
+    expect.eq(out.at(-1)[1],'that beast has fallen, so it cannot awaken','no revival of a fallen beast');
     expect.eq(unstable.length, 0, 'retelling a retold refusal changes it', unstable);
     expect.ok(/already hangs over that isle/.test(out[0][1]) && /once it leaves/.test(out[0][1]), 'a full sky says what happened and what to do', out[0][1]);
   });
@@ -155,12 +157,33 @@ export default async function (t, ctx) {
   });
   // 2026-10-13 playtest: an "Again" tapped twenty minutes late rode a new Wyrm to an isle already plundered
   await t.test('"Again" is offered only for a fresh refusal, and never to seek a new isle blind', 'S1', async () => {
-    const r = await L(`const now = Date.now(), job = (o) => ({ id: 'x', status: 'failed', updatedAt: now - 5000, msgs: [{ typeUrl: '/structs.structs.MsgFleetMove', value: {} }], ...o });
-      return [actions.canRetry(job({})), actions.canRetry(job({ updatedAt: now - actions.AGAIN_MS - 1000 })), actions.canRetry(job({ status: 'success' })), actions.AGAIN_MS]`);
+    const r = await L(`
+      const { wallet } = await import('/src/wallet/wallet.ts');
+      const playerId='1-401', fleetId='9-401', planetId='2-401';
+      const p={playerId,fleetId,planetId,fleet:{locationId:planetId}};
+      const now=Date.now(), move={typeUrl:'/structs.structs.MsgFleetMove',value:{fleetId,destinationLocationId:'2-402'}};
+      const retry=(opts={})=>actions.canRetry({id:'x',playerId,status:'failed',updatedAt:now-5000,msgs:[move],...opts},now);
+      const byPlayer=wallet.byPlayer;
+      wallet.byPlayer=id=>id===playerId ? {playerId} : null;
+      const players=empire.empire.players;
+      players.set(playerId,p);
+      try {
+        const checks=[retry(),retry({updatedAt:now-actions.AGAIN_MS-1000}),retry({status:'success'}),actions.AGAIN_MS];
+        const oldFleet=retry({msgs:[{...move,value:{...move.value,fleetId:'9-1'}}]});
+        const empty=retry({msgs:[{...move,value:{fleetId,destinationLocationId:''}}]});
+        const seek=retry({msgs:[{typeUrl:'/structs.structs.MsgPlanetExplore',value:{playerId}}]});
+        p.planetId='';
+        return [...checks,oldFleet,empty,seek,retry()];
+      } finally { players.delete(playerId); wallet.byPlayer=byPlayer; }
+    `);
     expect.eq(r[0], true, 'a refusal just heard may be tried again');
     expect.eq(r[1], false, 'an old one may not');
     expect.eq(r[2], false, 'only a failure');
     expect.lte(r[3], 5 * 60_000, 'the window is short');
+    expect.eq(r[4], false, 'a replacement warband needs fresh orders');
+    expect.eq(r[5], false, 'no empty destination');
+    expect.eq(r[6], false, 'no blind replacement of the present isle');
+    expect.eq(r[7], false, 'no route without a home to ride back to');
   });
   await t.test('one sheaf is a sheaf', 'S3', async () => {
     const r = await L(`[lore.sheaves(1), lore.sheaves(2), lore.sheaves(1200), lore.speak('Raiders took 1 ore'), lore.speak('Raiders took 3 ore')]`);

@@ -2,6 +2,7 @@
  * about where the warden stands and what wins, every blow told in the fray, and a strike that never
  * lies about who can reach whom. */
 import { expect } from '../lib/report.mjs';
+import { readTx } from '../lib/ledger.mjs';
 import { openGame, awake, ctl, stage, lookAtStage, visibleText, ALLOW, sleep } from '../lib/game.mjs';
 import { typeOf, AMBIT_FLAG } from '../lib/world.mjs';
 
@@ -9,6 +10,14 @@ export default async function (t, ctx) {
   const page = await ctx.newPage();
   const me = ctx.sky.me, foe = ctx.sky.foe, w = ctx.sky.w;
   const openSk = async () => { await openGame(page, ctx.app.url, '#/skirmish/' + foe.pid, { sworn: true, playerId: me.pid }); await awake(page); await page.waitFor(`document.querySelectorAll('[aria-label="Your warband"] .item').length >= 10 && document.querySelectorAll('[aria-label="Their hold"] .item').length >= 5`, { what: 'both lists', timeout: 20000 }); await sleep(1200); };
+  // The standard sky also has background chants. In a long fight one of those can finish
+  // while the warning is open. Count actual strikes (including duplicate broadcasts).
+  let strikes = 0;
+  const prior = ctx.ledger.onBroadcast;
+  ctx.ledger.onBroadcast = (hash, raw) => {
+    for (const m of readTx(raw)?.msgs || []) if (m.type.endsWith('MsgStructAttack')) strikes++;
+    prior?.(hash, raw);
+  };
   const big = () => page.eval(`const b = document.querySelector('.btn.unleash'); return b && { text: b.innerText.replace(/\\s+/g, ' ').trim(), disabled: b.disabled }`);
   const fleet = w.fleets.get(me.fleetId), theirIsle = w.planets.get(foe.planetId);
   const rideOut = () => { fleet.status = 'away'; fleet.locationId = foe.planetId; theirIsle.Planet.locationListStart = fleet.id; theirIsle.Planet.locationListCount = '1'; theirIsle.planetAttributes.blockStartRaid = String(w.height); ctx.ledger.emitTx([{ type: 'EventFleet', key: 'fleet', data: { id: fleet.id, owner: me.pid, locationId: foe.planetId } }]); };
@@ -46,6 +55,7 @@ export default async function (t, ctx) {
     expect.ok(/Raid Grimwald/.test(bar) && /fell their Elder Wyrm/i.test(bar), 'the war bar names the foe and the goal', bar);
     const b = await big();
     expect.ok(b && /^Ride out/.test(b.text) && !b.disabled, 'the big button rides out', b);
+    expect.includes(await page.eval("document.querySelector('.fc-risk').innerText"), 'On arrival', 'the risk begins after the ride');
     expect.ok(!(await page.eval(`[...document.querySelectorAll('button')].some((x) => /^Unleash/.test(x.innerText.trim()) && !x.disabled)`)), 'no live Unleash at home');
   });
 
@@ -164,13 +174,13 @@ export default async function (t, ctx) {
       w.players.get(me.pid).gridAttributes.lastAction = String(w.height - 20);
       ctx.ledger.emitTx([{ type: 'EventPlayer', key: 'player', data: { id: me.pid } }]);
       await page.waitFor(`/^Unleash/.test(document.querySelector('.btn.unleash').innerText.trim()) && !document.querySelector('.btn.unleash').disabled`, { what: 'Unleash ready', timeout: 20000 });
-      const before = ctx.ledger.broadcasts || 0;
+      const before = strikes;
       ctx.sky.w.lastSigner = null;
       await page.clickSel('.btn.unleash');
       await page.waitFor(`/Striking|Gathering breath/.test(document.querySelector('.btn.unleash').innerText)`, { what: 'the button to say the blow is on its way', timeout: 10000 });
       const t0 = Date.now();
-      while ((ctx.ledger.broadcasts || 0) === before && Date.now() - t0 < 25000) await sleep(300);
-      expect.ok((ctx.ledger.broadcasts || 0) > before, 'the rite was broadcast to the ledger');
+      while (strikes === before && Date.now() - t0 < 25000) await sleep(300);
+      expect.ok(strikes > before, 'the rite was broadcast to the ledger');
       const paths = ctx.ledger.log.filter((l) => l.at > t0 - 1000).map((l) => l.path);
       expect.ok(paths.some((p) => /simulate/.test(p)), 'the rite was simulated for gas first');
       await page.screenshot(c.evidencePath('after-unleash.png'));
@@ -187,13 +197,13 @@ export default async function (t, ctx) {
       w.players.get(me.pid).gridAttributes.lastAction = String(w.height - 20);
       ctx.ledger.emitTx([{ type: 'EventPlayer', key: 'player', data: { id: me.pid } }]);
       await sleep(1500);
-      const before = ctx.ledger.broadcasts || 0;
+      const before = strikes;
       await page.waitFor(`!document.querySelector('.fight-on').hidden`, { what: 'the Fight on switch', timeout: 10000 });
       await page.clickSel('.fight-on');
       expect.eq(await page.eval(`document.querySelector('.fight-on').getAttribute('aria-pressed')`), 'true', 'Fight on is on');
       const t0 = Date.now();
-      while ((ctx.ledger.broadcasts || 0) === before && Date.now() - t0 < 25000) await sleep(300);
-      expect.ok((ctx.ledger.broadcasts || 0) > before, 'a blow was struck without a press');
+      while (strikes === before && Date.now() - t0 < 25000) await sleep(300);
+      expect.ok(strikes > before, 'a blow was struck without a press');
     } finally { rideHome(); }
     await page.waitFor(`document.querySelector('.fight-on').getAttribute('aria-pressed') === 'false'`, { what: 'Fight on to rest at home', timeout: 20000 });
   });
@@ -211,17 +221,17 @@ export default async function (t, ctx) {
       await page.eval(`document.querySelector('[data-key="theirs:${theirWyrm.Struct.id}"]').click()`); await sleep(500);
       const verdict = await page.eval(`document.querySelector('.fc-verdict')?.textContent || ''`);
       expect.ok(/would fall/.test(verdict), 'the forecast says the Wyrm would fall', verdict);
-      const before = ctx.ledger.broadcasts || 0;
+      const before = strikes;
       await page.clickSel('.btn.unleash');
       await sleep(600);
       const label = await page.eval(`document.querySelector('.btn.unleash').innerText.replace(/\\s+/g, ' ')`);
       expect.ok(/Unleash anyway\?/.test(label), 'the first press only asks', label);
       await sleep(2500);
-      expect.eq(ctx.ledger.broadcasts || 0, before, 'nothing is sent on the first press');
+      expect.eq(strikes, before, 'nothing is sent on the first press');
       await page.clickSel('.btn.unleash');
       const t0 = Date.now();
-      while ((ctx.ledger.broadcasts || 0) === before && Date.now() - t0 < 25000) await sleep(300);
-      expect.ok((ctx.ledger.broadcasts || 0) > before, 'the second press strikes');
+      while (strikes === before && Date.now() - t0 < 25000) await sleep(300);
+      expect.ok(strikes > before, 'the second press strikes');
     } finally { wyrm.structAttributes.health = was; rideHome(); }
   });
 
@@ -241,9 +251,10 @@ export default async function (t, ctx) {
       // their Wyrm answers for 2 and can strike yours: it could fall before your next blow, and the way home is offered
       const danger = await page.eval(`document.querySelector('.fc-danger') ? document.querySelector('.fc-danger').innerText : ''`);
       expect.ok(/could fall before your next blow/.test(danger) && /Ride home/.test(danger), 'the danger is said plainly, with Ride home beside it', danger);
+      expect.includes(danger, 'Your Wyrm (2 hearts)', 'the warning identifies our remaining hearts');
       const at = await page.eval(`(() => { const b = document.querySelector('.btn.unleash').getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; })()`);
       const label = () => page.eval(`document.querySelector('.btn.unleash').innerText.replace(/\\s+/g, ' ')`);
-      const before = ctx.ledger.broadcasts || 0;
+      const before = strikes;
       // a double-tap: the first press asks, the second (150 ms later by the taps' own clock, however busy the
       // page is when it hears them) is ignored
       await page.move(at[0], at[1]);
@@ -252,19 +263,19 @@ export default async function (t, ctx) {
       await tap(ts0); await tap(ts0 + 0.15);
       await sleep(900);
       let l = await label();
-      const why = async () => [l, await page.eval(`({ presses: window.__presses, note: document.querySelector('.strike-panel .inline-err') ? document.querySelector('.strike-panel .inline-err').textContent : '', hit: (() => { const e = document.elementFromPoint(${at[0]}, ${at[1]}); return e ? (e.closest('button') || e).className : null; })(), sent: ${ctx.ledger.broadcasts || 0} - ${before} })`)];
+      const why = async () => [l, await page.eval(`({ presses: window.__presses, note: document.querySelector('.strike-panel .inline-err') ? document.querySelector('.strike-panel .inline-err').textContent : '', hit: (() => { const e = document.elementFromPoint(${at[0]}, ${at[1]}); return e ? (e.closest('button') || e).className : null; })(), sent: ${strikes} - ${before} })`)];
       expect.ok(/Unleash anyway\?/.test(l) && /will fell your Elder Wyrm/.test(l), 'the double press only asks, and says what the blow will do', await why());
-      expect.eq(ctx.ledger.broadcasts || 0, before, 'a double press sends nothing');
+      expect.eq(strikes, before, 'a double press sends nothing');
       // past the old five seconds, with the pointer still on it, the question stands
       await sleep(5600);
       l = await label();
       expect.ok(/Unleash anyway\?/.test(l), 'the question stands while the pointer is on the button', l);
-      expect.eq(ctx.ledger.broadcasts || 0, before, 'nothing sent while it waits');
+      expect.eq(strikes, before, 'nothing sent while it waits');
       // a deliberate second press strikes
       await page.click(at[0], at[1]);
       const t0 = Date.now();
-      while ((ctx.ledger.broadcasts || 0) === before && Date.now() - t0 < 25000) await sleep(300);
-      expect.ok((ctx.ledger.broadcasts || 0) > before, 'the deliberate second press strikes');
+      while (strikes === before && Date.now() - t0 < 25000) await sleep(300);
+      expect.eq(strikes, before + 1, 'the deliberate second press strikes exactly once');
     } finally { wyrm.structAttributes.health = was; await page.move(5, 5); rideHome(); }
   });
 
@@ -327,5 +338,31 @@ export default async function (t, ctx) {
     } finally { rf.status = 'onStation'; rf.locationId = foe.planetId; mp.Planet.locationListStart = ''; mp.Planet.locationListCount = '0'; }
     expect.noErrors(page.errors(ALLOW), 'console');
   });
+  await t.test('an incomplete fleet or Elder Wyrm read never declares a broken ward', 'S1', async c=>{
+    const {faults}=ctx.ledger;
+    const before=faults.failPaths;
+    const command=w.fleets.get(foe.fleetId).commandStruct;
+    try {
+      for (const [part,id] of [['fleet',foe.fleetId],['struct',command]]) {
+        faults.failPaths=[new RegExp('/'+part+'/'+id+'$')];
+        await openGame(page,ctx.app.url,'#/skirmish/'+foe.pid,{sworn:true,playerId:me.pid});
+        await page.waitFor("document.querySelector('.warbar')?.innerText.includes('Scry again')",{what:'incomplete '+part});
+        expect.ok(!/ward is (open|broken)|Elder Wyrm has fallen/.test(await visibleText(page)),'uncertain defences');
+        expect.ok((await big()).disabled,'no ride while incomplete');
+        const odds=await page.eval(`
+          const {empire}=await import('/src/game/empire.ts');
+          const {raidOdds}=await import('/src/game/war.ts');
+          return raidOdds(empire.commander,empire.players.get('${foe.pid}'),999999);
+        `);
+        expect.ok(!odds.safe && odds.why==='unknown','advice does not assume safety',odds);
+        await page.screenshot(c.evidencePath('unknown-'+part+'.png'));
+        faults.failPaths=[];
+        await page.clickSel('.warbar button',{text:'Scry again'});
+        await page.waitFor("document.querySelector('.warbar')?.innerText.includes('Fell their Elder Wyrm')",{what:'recovery after '+part});
+        expect.ok(!(await big()).disabled,'ride available after recovery');
+      }
+    } finally { faults.failPaths=before; }
+  });
+  ctx.ledger.onBroadcast = prior;
   await page.close();
 }

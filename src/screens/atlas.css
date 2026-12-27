@@ -1,0 +1,252 @@
+.sky-atlas .stage::after { content: 'Charting the sky…'; }
+.sky-atlas.atlas-offline .stage::after { display: none; }
+.sky-atlas.atlas-offline .stage {
+  background: linear-gradient(90deg,#0c0926ad,#120b230d), url('/img/awakening.webp') 68% 48% / cover #110f25;
+}
+.sky-atlas.atlas-offline .hud > :is(.cols, .isle-window, footer) { display: none; }
+.sky-atlas .atlas-outage {
+  width: min(100%, 400px); margin: auto 0 auto 6vw; padding: clamp(16px, 3vw, 28px);
+  border-color: var(--gilt); overflow-y: auto;
+}
+.atlas-outage h2 { font-size: clamp(21px, 3vw, 30px); color: var(--gold-hi); text-wrap: balance; }
+.atlas-outage p { color: var(--ink-2); margin: 10px 0 18px; text-wrap: pretty; }
+.atlas-outage .row { gap: 8px; flex-wrap: wrap; }
+.atlas-outage .btn { min-height: 44px; flex: 1 0 auto; padding-inline: 10px; }
+@media (max-width: 720px) {
+  .sky-atlas.atlas-offline .stage { background-position: 79% center; }
+  .sky-atlas .atlas-outage { margin: clamp(14px, 37svh, 360px) auto 0; flex: none; }
+}
+@media (max-height: 460px) {
+  .sky-atlas .atlas-outage { margin: auto; padding: 14px; }
+  .atlas-outage p { margin: 5px 0 10px; }
+}
+/* Keep both scrollable leaves inside the sky on short laptops. */
+.sky-atlas .atlas-card { flex: 0 0 clamp(318px, 36vw, 398px); max-height: 100%; min-width: 0; border-radius: 10px; }
+.sky-atlas .atlas-card:empty { display: none; }
+/* Keep the route into battle steady as the first reading arrives. */
+.sky-atlas .atlas-card .rise { animation: atlas-appear .22s ease-out both; }
+@keyframes atlas-appear { from { opacity: .72; } to { opacity: 1; } }
+.sky-atlas .atlas-card .scout:is([aria-busy],[role=group]) { min-height: 157px; }
+.sky-atlas .atlas-card .scout[aria-busy] { justify-content: center; align-items: center; text-align: center; }
+.sky-atlas .atlas-region {
+  min-height: 36px; padding: 3px 7px; border-radius: 5px;
+  border: 1px solid transparent; background: transparent;
+  color: var(--ink-2); font-size: 14px; gap: 7px;
+}
+.sky-atlas .atlas-region:is(:hover,[aria-pressed=true]) {
+  color: var(--gold-hi); border-color: var(--glass-line);
+  background: #ecb8771c;
+}
+.sky-atlas .atlas-voyage {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  column-gap: 12px; padding: 6px 10px; margin-top: 8px;
+  background: rgba(82,196,183,.08); border: 1px solid rgba(88,216,181,.28); border-radius: 8px;
+  color: var(--verdigris); font-size: 15px;
+}
+.sky-atlas .atlas-voyage > * { display: flex; align-items: center; gap: 6px; }
+.sky-atlas .atlas-voyage > a { min-height: 44px; color: var(--gold-hi); }
+.sky-atlas .atlas-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.sky-atlas .atlas-card h1 { font-size: clamp(24px, 2.4vw, 34px); margin-top: 6px; overflow-wrap: anywhere; }
+.sky-atlas .atlas-card .more { margin-top: 12px; padding-top: 0; }
+.sky-atlas .atlas-card .more summary { padding-block: 12px; min-height: 44px; }
+.sky-atlas .col-l { min-height: 0; gap: 8px; }
+.sky-atlas .field { gap: 4px; }
+.sky-atlas #warden-search { width: 100%; min-width: 0; }
+.sky-atlas .chips { flex: none; max-height: 120px; overflow-y: auto; scrollbar-width: thin; }
+.sky-atlas .chips button { min-height: 36px; max-width: 100%; padding-inline: 7px; overflow-wrap: anywhere; }
+.sky-atlas .item > span + span { flex: none; }
+.sky-atlas .item.atlas-lit { background: #ddae5e22; border-color: #d5a856a6; }
+.sky-atlas .atlas-stars, .sky-atlas .atlas-star {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 0 10px;
+  border: 1px solid var(--glass-line);
+  background: rgba(255,255,255,.04);
+  color: var(--gold-hi);
+  font-size: 14px;
+  border-radius: 6px;
+  flex: none;
+}
+.sky-atlas :is(.atlas-stars, .atlas-star):is(:hover, [aria-pressed=true]) {
+  border-color: var(--gold);
+  background: rgba(232,200,114,.12);
+}
+.sky-atlas :is(.atlas-stars, .atlas-star)[aria-pressed=true] svg,
+.sky-atlas .atlas-mark svg { color: var(--gold); fill: currentColor; }
+.sky-atlas .atlas-mark { display: flex; }
+.sky-atlas .atlas-empty { display: grid; gap: 12px; padding: 8px 4px; color: var(--ink-2); }
+.sky-atlas .atlas-survey:not([hidden]) { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+.sky-atlas .atlas-survey .linkish:not([hidden]) { min-height: 36px; padding: 0 6px; font-size: 14px; }
+@media (min-width: 721px) and (min-height: 561px) {
+  .sky-atlas .cols { flex-wrap: nowrap; }
+  .sky-atlas .col-l { flex-basis: clamp(272px, 24vw, 320px); overflow-y: auto; scrollbar-width: thin; }
+  /* A tall guide or a large font may leave no room after the filters.
+     Keep at least two wardens reachable, including by keyboard. */
+  .sky-atlas .col-l .list:not(:empty) { min-height: 100px; }
+  body.has-path .sky-atlas .chips { flex-wrap: nowrap; overflow-x: auto; }
+  body.has-path .sky-atlas .chip { flex: none; }
+  body.has-path .sky-atlas .col-l { padding: 10px 12px; gap: 6px; }
+  body.has-pill[data-route="atlas"] .sky-atlas .hud { padding-bottom: 12px; }
+  body.has-pill[data-route="atlas"] .sky-atlas .col-l { max-height: calc(100% - 22px); }
+  .sky-atlas footer { max-height: 70px; overflow-y: auto; }
+}
+@media (min-width: 721px) and (min-height: 561px) and (max-height: 820px),
+       (min-width: 721px) and (max-width: 1023px) and (min-height: 821px) and (max-height: 990px) {
+  .sky-atlas .atlas-card .panel { padding: 10px 14px; }
+  .sky-atlas .atlas-card h1 { margin-top: 0; }
+  .sky-atlas .atlas-card .facts { margin-top: 8px; row-gap: 4px; }
+  .sky-atlas .scout { margin-top: 8px; padding: 8px 10px; }
+}
+@media (min-width: 721px) and (min-height: 561px) and (max-height: 700px) {
+  .sky-atlas .chips { flex-wrap: nowrap; overflow-x: auto; }
+  .sky-atlas .chip { flex: none; }
+}
+@media (max-width: 720px) {
+  /* The same covens already appear above the list as touch filters. */
+  .sky-atlas footer { display: none; }
+  .sky-atlas .atlas-card { flex-basis: 100%; max-height: none; }
+  .sky-atlas .cols > [aria-label="Wardens"] { max-height: max(410px, 60svh); }
+  .sky-atlas .isle-window { height: 34svh; }
+  .sky-atlas .stage::after { top: 29svh; }
+  /* Leave enough room for the prize and the road to Skirmish even on
+     a short phone. The full World view still uses the entire screen. */
+  .sky-atlas.has-isle .isle-window { height: clamp(154px, 100svh - 420px, min(43svh, 94vw)); }
+}
+@media (pointer: coarse) {
+  .sky-atlas .chips { max-height: 144px; }
+  .sky-atlas .chips button { min-height: 44px; }
+  .sky-atlas :is(.atlas-stars, .atlas-star, .atlas-region, .btn.small) { min-height: 44px; }
+}
+
+/* The inspection strip shares the same inventory as the scene. Fit every
+   aperture to a finger, and let a crowded roster pan without moving the sky. */
+.sky-atlas .atlas-chart { margin-top: 10px; min-height: 38px; color: var(--ink-2); }
+.sky-atlas .atlas-mist { display: block; color: var(--muted); font-size: 15px; }
+.sky-atlas .atlas-expand {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 6px 9px;
+  border: 1px solid var(--glass-line);
+  border-radius: 7px;
+  color: var(--gold-hi);
+  background: linear-gradient(95deg, #e8c87213, #e8c87203);
+  font-size: 15px;
+}
+.sky-atlas .atlas-expand > svg:last-child { margin-left: auto; }
+.sky-atlas .atlas-expand[aria-expanded=true] > svg:last-child { transform: rotate(180deg); }
+.sky-atlas .atlas-expand:is(:hover, [aria-expanded=true]) { border-color: var(--gold); }
+.sky-atlas .atlas-cycle {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  align-items: center;
+}
+.sky-atlas .atlas-step {
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+  padding: 0;
+  color: var(--gold-hi);
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+}
+.sky-atlas .atlas-step:is(:hover,:focus-visible) { background: #fcb94e20; }
+.sky-atlas .atlas-strip {
+  display: flex;
+  gap: 3px;
+  padding: 6px 3px 4px;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  scrollbar-width: thin;
+  scrollbar-color: #be9b62 #080c20;
+  overscroll-behavior-x: contain;
+}
+.sky-atlas .atlas-piece {
+  display: grid;
+  flex: 0 0 45px;
+  height: 45px;
+  scroll-snap-align: start;
+  place-content: center;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  background: transparent;
+}
+.sky-atlas .atlas-piece:is(:hover, [aria-pressed=true]) {
+  background: #fcb94e2a;
+  border-color: var(--gold);
+}
+.sky-atlas .atlas-caption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 34px;
+  color: var(--ink-2);
+  font-size: 14px;
+}
+.sky-atlas .atlas-caption button { flex: none; font-size: inherit; min-height: 34px; }
+@media (pointer: coarse) {
+  .sky-atlas .atlas-caption button, .sky-atlas .atlas-expand { min-height: 44px; }
+  .sky-atlas .atlas-chart { min-height: 44px; }
+}
+/* On a portrait tablet the selected island gets the upper half. A left
+   and right rail over the middle would only leave a sliver of visible sky. */
+@media (min-width: 721px) and (max-width: 1023px) and (min-height: 821px) {
+  .sky-atlas.has-isle .isle-window { display: block; height: clamp(210px, 100svh - 635px, min(30svh, 380px)); flex: none; }
+  .sky-atlas.has-isle .cols { flex-wrap: nowrap; align-items: flex-start; }
+  .sky-atlas.has-isle .col-l { flex: 0 0 41%; min-width: 0; }
+  .sky-atlas.has-isle .atlas-card { flex: 1; }
+  .sky-atlas.has-isle footer { display: none; }
+}
+/* A shorter tablet has room for a single scrolling column. The visible
+   part of the island stays still while the warden reads the card. */
+@media (min-width: 721px) and (max-width: 1023px) and (min-height: 561px) and (max-height: 820px) {
+  .sky-atlas.has-isle .cols {
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-start;
+    width: min(398px, 46vw);
+    align-self: flex-end;
+    overflow-y: auto;
+    pointer-events: auto;
+  }
+  .sky-atlas.has-isle .cols > * { width: 100%; flex: none; max-height: none; }
+  .sky-atlas.has-isle .cols > .atlas-card { order: -1; overflow: visible; }
+  .sky-atlas.has-isle .cols > .col-l { max-height: min(460px, 72svh); }
+  .sky-atlas.has-isle footer { display: none; }
+}
+@media (max-width: 720px) {
+  .sky-atlas .atlas-card .panel { padding: 10px 14px; }
+  .sky-atlas .atlas-card h1 { margin-top: 0; }
+  .sky-atlas .atlas-chart { margin-top: 6px; }
+  .sky-atlas .atlas-card .facts { margin-top: 8px; }
+  .sky-atlas .atlas-card .scout { margin-top: 8px; padding: 8px 10px; }
+}
+@media (max-width: 374px) {
+  /* Anchor the extra control below both header rows, clear of the meters. */
+  body:not(.world-view) .sky-atlas .topbar { position: relative; }
+  body:not(.world-view) .sky-atlas .world-ctl { position: static; }
+  body:not(.world-view) .sky-atlas .world-home {
+    position: absolute;
+    top: calc(100% + 7px);
+    right: 0;
+    background: #10142ae8;
+    z-index: 1;
+  }
+}
+
+.sky-atlas .atlas-occupied {
+  margin: 10px 0 0; border-left: 2px solid var(--root);
+  padding: 3px 10px; color: var(--ember-ink); line-height: 1.3; font-size: 15px;
+}

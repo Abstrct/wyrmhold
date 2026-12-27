@@ -143,11 +143,14 @@ export default async function (t, ctx) {
     });
 
     await t.test('after a gap in GRASS the sky is read whole again', 'S1', async () => {
+      const at = Date.now();
       L.dropGrass();
       await page.waitFor(`(await import('/src/chain/grass.ts')).grass.state !== 'live'`, { what: 'GRASS to notice the drop', timeout: 10000 });
       await page.waitFor(`(await import('/src/chain/grass.ts')).grass.state === 'live'`, { what: 'GRASS to come back', timeout: 20000 });
-      const at = Date.now();
-      await page.eval(`await (await import('/src/realm.ts')).omenSight(); return true`);
+      // An open chart should recover on its own, even with no interaction.
+      const gridRead=()=>since(at).api.some(r=>/grid\/attribute-type\/ore/.test(r.rest)) ||
+        since(at).lcd.some(r=>r.path==='/structs/grid');
+      while (!gridRead() && Date.now()-at<24000) await sleep(120);
       const s = since(at);
       expect.ok(s.api.some((r) => /grid\/attribute-type\/ore/.test(r.rest)) || s.lcd.some((r) => r.path === '/structs/grid'), 'the sky read whole', JSON.stringify([...s.api.map((r) => r.rest), ...s.lcd.map((r) => r.path)]));
     });

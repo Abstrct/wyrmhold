@@ -18,7 +18,7 @@ export default async function (t, ctx) {
       const r = await page.eval(`
         const T = window.T, K = window.K; const B = (await import('/src/world/beasts.js')).BESTIARY;
         const b = ${id === 'ysolde' ? 'B.ysolde()' : `K.beast(${id})`};
-        const stats = (label) => { let nan = 0, verts = 0, tris = 0, meshes = 0; b.obj.traverse((o) => { const pa = o.geometry && o.geometry.attributes && o.geometry.attributes.position; if (!pa) return; meshes++; verts += pa.count; const n = o.geometry.index ? o.geometry.index.count : pa.count; tris += o.isMesh ? n / 3 : 0; for (let i = 0; i < pa.array.length; i++) if (!Number.isFinite(pa.array[i])) nan++; }); b.obj.updateMatrixWorld(true); const box = new T.Box3().setFromObject(b.obj); const size = new T.Vector3(); box.getSize(size); return { label, nan, verts, tris: Math.round(tris), meshes, size: [size.x, size.y, size.z].map((v) => +v.toFixed(2)), finiteBox: [box.min.x, box.min.y, box.min.z, box.max.x, box.max.y, box.max.z].every(Number.isFinite) }; };
+        const stats = (label) => { let nan = 0, verts = 0, tris = 0, meshes = 0; b.obj.traverse((o) => { const pa = o.geometry && o.geometry.attributes && o.geometry.attributes.position; if (!pa) return; meshes++; verts += pa.count; const n = o.geometry.index ? o.geometry.index.count : pa.count; tris += o.isMesh ? n / 3 * (o.isInstancedMesh ? o.count : 1) : 0; for (let i = 0; i < pa.array.length; i++) if (!Number.isFinite(pa.array[i])) nan++; }); b.obj.updateMatrixWorld(true); const box = new T.Box3().setFromObject(b.obj); const size = new T.Vector3(); box.getSize(size); return { label, nan, verts, tris: Math.round(tris), meshes, size: [size.x, size.y, size.z].map((v) => +v.toFixed(2)), finiteBox: [box.min.x, box.min.y, box.min.z, box.max.x, box.max.y, box.max.z].every(Number.isFinite) }; };
         const at0 = stats('t=0');
         const over = [0.37, 2.5, 17, 100, 3600].map((tt) => { b.update(tt); return stats('t=' + tt); });
         return { at0, over, flying: !!b.flying };`);
@@ -35,13 +35,56 @@ export default async function (t, ctx) {
   }
   ctx.report.note('asset census: ' + Object.entries(measured).map(([k, v]) => `${k}:${v.tris}▲/${v.meshes}m`).join(' '));
 
+  await t.test('fleet models keep their silhouette within a smaller geometry budget', 'S1', async () => {
+    const fleet = await page.eval(`
+      const T = window.T, K = window.K;
+      const { releaseModel } = await import('/src/world/look.js');
+      const result = [];
+      for (const id of ${JSON.stringify(TYPES.map(x=>x.id))}) {
+        const b=K.beast(id,{distant:true});
+        let triangles=0, finite=true;
+        b.obj.traverse(o=>{
+          if (!o.isMesh || o.isSprite) return;
+          const g=o.geometry;
+          triangles += (g.index?.count || g.attributes.position.count) / 3 * (o.isInstancedMesh ? o.count : 1);
+        });
+        const size=new T.Vector3(), box=new T.Box3();
+        for (const t of [.25, 3, 3600]) {
+          b.update(t);
+          b.obj.updateMatrixWorld(true);
+          box.setFromObject(b.obj).getSize(size);
+          finite &&= size.toArray().every(Number.isFinite) && size.length()>0;
+        }
+        result.push({id, triangles, finite});
+        releaseModel(b.obj);
+      }
+      return result;`);
+    for (const model of fleet) {
+      expect.ok(model.finite, 'invalid distant model ' + model.id);
+      expect.ok(model.triangles > 0, 'visible mesh for ' + model.id);
+      if (measured[model.id]) expect.ok(model.triangles < measured[model.id].tris, 'lower detail for ' + model.id);
+      expect.lte(model.triangles, 24000, 'fleet triangle budget for ' + model.id);
+    }
+    ctx.report.note('fleet triangles ' + fleet.map(m=>m.id+'='+m.triangles).join(' '));
+  });
+
   await t.test('every beast renders on the dais and its shaders compile silently', 'S0', async (c) => {
     page.console.length = 0; page.exceptions.length = 0;
     await page.eval(`document.body.innerHTML = '<div class="stage" style="width:640px;height:480px;position:relative"><canvas id="c" style="width:640px;height:480px"></canvas></div>'; window.circle = K.circle(document.getElementById('c'), { type: 1 }); return true`);
-    await sleep(800);
+    await page.waitFor('!!document.querySelector("#c.awake")', { what: 'first dais frame', timeout: 60000 });
     const draws = {};
     for (const id of TYPES.map((x) => x.id)) {
-      const r = await page.eval(`window.circle.show(${id}); const st = window.__wyrmStage; st.renderFrame(); st.renderFrame(); const p = st.camera.position; return { finite: [p.x, p.y, p.z].every(Number.isFinite), tris: st.renderer.info.render.triangles, calls: st.renderer.info.render.calls }`);
+      const r = await page.eval(`
+        window.circle.show(${id});
+        const st=window.__wyrmStage, info=st.renderer.info;
+        st.renderFrame();
+        info.autoReset=false; info.reset();
+        try {
+          st.renderFrame();
+          const p=st.camera.position;
+          return { finite:[p.x,p.y,p.z].every(Number.isFinite),tris:info.render.triangles,calls:info.render.calls };
+        } finally { info.autoReset=true; }`);
+      expect.ok(r.calls > 1 && r.tris > 1000, 'the stage drew the scene and its effects');
       expect.ok(r.finite, `camera finite after showing type ${id}`);
       draws[id] = r;
     }

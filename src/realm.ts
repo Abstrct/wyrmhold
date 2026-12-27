@@ -5,9 +5,9 @@ import type { OwnedStruct, PlayerState } from './game/empire';
 import { reservedSlots } from './game/actions';
 import { AMBIT_FLAG, AMBITS, type Ambit, type StructType } from './data/catalogue';
 import { REALM_OF_AMBIT, skyHolds, type Realm } from './lore';
-import { grass, grassGrid, type GrassMsg } from './chain/grass';
+import { grass } from './chain/grass';
 import { guildList } from './guild/api';
-import { safeEach } from './core/util';
+export { onSight, omenSight, type Sight } from './game/sight';
 import { txq } from './wallet/queue';
 
 export interface IsleUnit { id: string; type: number; realm?: Realm; offline?: boolean; building?: boolean; plot?: number }
@@ -127,6 +127,43 @@ export async function raidersAt(planet: { Planet: { id: string; owner: string; l
   return out;
 }
 
+/** The list of visitors may arrive after the warband has left or the
+ * warden has changed Hold. Invalidate it as soon as the queue changes,
+ * including when a visitor departs and comes back during an earlier read. */
+export function raiderWatch(current: () => PlayerState | null, interval: number, changed: (rows: Raiders) => void) {
+  function key(p: PlayerState | null) {
+    const isle = p?.planet?.Planet;
+    if (!p || p.restored || !isle?.locationListStart || isle.id !== p.planetId || isle.owner !== p.playerId) return '';
+    const a = p.planet?.planetAttributes;
+    return [p.playerId, isle.id, isle.locationListStart, isle.locationListCount, isle.locationListLast,
+      a?.blockStartRaid, a?.blockRaiderArrived].join('|');
+  }
+  let mark = '', version = 0, next = 0, reading = false;
+  let rows: Raiders = [];
+  return (force = false) => {
+    const p = current(), now = key(p);
+    if (mark !== now) {
+      mark = now;
+      version++;
+      rows = [];
+      reading = false;
+      next = 0;
+    }
+    if (!mark || !p?.planet || reading || (!force && Date.now() < next)) return rows;
+    const ticket = version;
+    next = Date.now() + interval;
+    reading = true;
+    void raidersAt(p.planet).then(result => {
+      if (ticket !== version || now !== key(current())) return;
+      if (JSON.stringify(rows) === JSON.stringify(result)) return;
+      rows = result;
+      changed(rows);
+    }, () => { /* ask again on the next reading */ }).finally(() => { if (ticket === version) reading = false; });
+    return rows;
+  };
+}
+type Raiders = Awaited<ReturnType<typeof raidersAt>>;
+
 /** A ride of `playerId`'s warband to `isle` is queued, in flight, or landed within the last minute and a half. */
 function ridingTo(playerId: string | undefined, isle: string): boolean {
   if (!playerId) return false;
@@ -147,140 +184,11 @@ export function skyFull(isle: PlanetFull | null | undefined, rider?: { planetId:
   return num(isle.Planet.locationListCount) >= cap ? `Another warband already hangs over that isle, and ${skyHolds(cap)}. You can ride out once it leaves.` : null;
 }
 
-/* ── Omen-sight: who holds wildroot unbrewed, and who has slept ─────── */
-
-export interface Sight { ore: number; lastAction: number }
-
-/* The sight of every warden, read whole once and then kept current from GRASS: each wildroot or
- * bell change patches one entry. GRASS never says when a value is cleared (the indexer deletes
- * the row and sends nothing), and wildroot is cleared whenever it is all brewed or all plundered,
- * so a wildroot movement in the ledger of goods (mined, refined, seized) re-reads that one warden.
- * Without GRASS, or after any gap in it, the whole sight is read again once it is a minute old. */
-const sight = {
-  map: new Map<string, Sight>(),
-  /** When the last whole read landed (0: never, or since a gap). */
-  at: 0,
-  /** Entries GRASS changed while a whole read was in flight: they are newer than what it brings. */
-  during: null as Map<string, Sight> | null,
-  reading: null as Promise<Map<string, Sight>> | null,
-  listeners: new Set<() => void>(),
-  recheck: new Set<string>(),
-  recheckT: 0 as ReturnType<typeof setTimeout> | 0,
-};
-
-/** Hear when the sight changes (a patch from GRASS or a whole read). */
-export function onSight(f: () => void) { sight.listeners.add(f); return () => { sight.listeners.delete(f); }; }
-function sightChanged() { safeEach(sight.listeners, (f) => f()); }
-
-function sightEntry(pid: string): Sight {
-  let s = sight.map.get(pid);
-  if (!s) { s = { ore: 0, lastAction: 0 }; sight.map.set(pid, s); }
-  return s;
-}
-
-/** Every warden's stored (plunderable) wildroot and last-stirred bell. */
-export async function omenSight(force = false): Promise<Map<string, Sight>> {
-  const fresh = sight.at && (grass.live ? true : Date.now() - sight.at < 60_000);
-  if (!force && fresh) return sight.map;
-  if (sight.reading && !force) return sight.reading;
-  // a forced read starts after any read already under way: that one may predate what the caller knows
-  const before = sight.reading?.catch(() => null);
-  const p: Promise<Map<string, Sight>> = (before ? before.then(readSight) : readSight()).finally(() => { if (sight.reading === p) sight.reading = null; });
-  sight.reading = p;
-  return p;
-}
-
-async function readSight(): Promise<Map<string, Sight>> {
-  sight.during = new Map();
-  try {
-    const rows = await sightFromGuild() ?? await sightFromLedger();
-    const map = new Map<string, Sight>();
-    const at = (pid: string) => { let s = map.get(pid); if (!s) { s = { ore: 0, lastAction: 0 }; map.set(pid, s); } return s; };
-    for (const r of rows) {
-      if (r.attr === 'ore') at(r.pid).ore = r.value; else at(r.pid).lastAction = r.value;
-    }
-    for (const [pid, s] of sight.during) map.set(pid, { ...at(pid), ...s });
-    // patch the one map in place: screens holding it see the new sight at once
-    sight.map.clear();
-    for (const [k, v] of map) sight.map.set(k, v);
-    sight.at = Date.now();
-    sightChanged();
-    return sight.map;
-  } finally { sight.during = null; }
-}
-
-type SightRow = { pid: string; attr: 'ore' | 'lastAction'; value: number };
-
-async function sightFromGuild(): Promise<SightRow[] | null> {
-  const read = (attr: 'ore' | 'lastAction') => guildList<{ object_id: string; val: string }>(`grid/attribute-type/${attr}/object-type/player`)
-    .then((rows) => rows && rows.map((g) => ({ pid: g.object_id, attr, value: Number(g.val) || 0 })));
-  const [ore, last] = await Promise.all([read('ore'), read('lastAction')]);
-  return ore && last ? [...ore, ...last] : null;
-}
-
-/** The ledger node's grid records, keyed "<attr>-1-<warden index>": 0 is stored wildroot, 11 the last rite's bell. */
-async function sightFromLedger(): Promise<SightRow[]> {
-  const from = (prefix: string) => encodeURIComponent(btoa(prefix));
-  const page = async (prefix: string) => {
-    const r = await fetch(`${LCD_URL}/structs/grid?pagination.limit=8000&pagination.key=${from(prefix)}`);
-    if (!r.ok) throw new Error(`The ledger answered ${r.status}`);
-    return ((await r.json()).gridRecords || []) as { attributeId: string; value: string }[];
-  };
-  const [oreRecs, lastRecs] = await Promise.all([page('0-1-'), page('11-1-')]);
-  const out: SightRow[] = [];
-  for (const g of [...oreRecs, ...lastRecs]) {
-    const m = /^(\d+)-1-(\d+)$/.exec(g.attributeId);
-    if (!m || (m[1] !== '0' && m[1] !== '11')) continue;
-    out.push({ pid: '1-' + m[2], attr: m[1] === '0' ? 'ore' : 'lastAction', value: Number(g.value) || 0 });
-  }
-  return out;
-}
-
-function sightPatch(pid: string, patch: Partial<Sight>) {
-  Object.assign(sightEntry(pid), patch);
-  if (sight.during) sight.during.set(pid, { ...sight.during.get(pid), ...patch } as Sight);
-}
-
-/** Read again, from the ledger node, the wildroot of wardens GRASS says moved some. A handful at a time. */
-function recheckOre(pid: string) {
-  sight.recheck.add(pid);
-  if (sight.recheckT) return;
-  sight.recheckT = setTimeout(async () => {
-    sight.recheckT = 0;
-    const ids = [...sight.recheck].slice(0, 12);
-    for (const id of ids) sight.recheck.delete(id);
-    const got = await Promise.all(ids.map((id) => lcd.player(id).then((p) => ({ id, ore: num(p.gridAttributes?.ore) }), () => null)));
-    let any = false;
-    for (const g of got) if (g && (sight.map.get(g.id)?.ore ?? 0) !== g.ore) { sightPatch(g.id, { ore: g.ore }); any = true; }
-    if (any) sightChanged();
-    if (sight.recheck.size) recheckOre([...sight.recheck][0]);
-  }, 1500);
-}
-
-/* ── Following GRASS ───────────────────────────────────────────────── */
-
 if (typeof window !== 'undefined') {
-  grass.onMsg((m: GrassMsg) => {
-    if (m.parts[1] === 'player' && !m.stub) { rosterPatch(m.data); return; }
-    // a stub names the warden only: hear it from the ledger next time the roster is read
-    if (m.parts[1] === 'player' && roster) { roster.at = 0; return; }
-    if (!sight.at) return;
-    const g = grassGrid(m);
-    if (g) {
-      if (g.objectType !== 'player' || (g.attr !== 'ore' && g.attr !== 'lastAction')) return;
-      sightPatch(g.objectId, g.attr === 'ore' ? { ore: Number(g.value) || 0 } : { lastAction: Number(g.value) || 0 });
-      sightChanged();
-      return;
-    }
-    // structs.inventory.ore.<guild>.<player>.<address>: wildroot dug, brewed or carried off
-    if (m.parts[1] === 'inventory' && m.parts[2] === 'ore') {
-      for (const id of [m.parts[4], m.data.counterparty_player_id]) if (typeof id === 'string' && /^1-\d+$/.test(id)) recheckOre(id);
-      return;
-    }
-    // a raid that seized wildroot: the isle's warden has less now
-    if (m.parts[1] === 'planet' && m.category === 'raid_status' && /^1-\d+$/.test(m.parts[3] || '')) recheckOre(m.parts[3]);
+  grass.onMsg(m=>{
+    if (m.parts[1]!=='player') return;
+    if (!m.stub) rosterPatch(m.data);
+    else if (roster) roster.at=0;
   });
-  // whatever passed while GRASS was away was missed: read whole again when next asked
-  grass.onReconnect(() => { sight.at = 0; if (roster) roster.at = 0; });
-  grass.onState((s) => { if (s === 'down') sight.at = Math.min(sight.at, Date.now() - 55_000) || 0; });
+  grass.onReconnect(()=>{ if (roster) roster.at=0; });
 }

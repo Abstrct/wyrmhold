@@ -30,7 +30,9 @@ export const SUITES = [
   ['bestiary', 'Bestiary', 'Every rune shows its beast and sheet'],
   ['skirmish', 'Skirmish', 'Both warbands drawn, reach and odds, the raid stepper'],
   ['atlas', 'Sky Atlas & Leyweave & Grimoire', 'Lists, search, cards, wells, sections'],
+  ['chart', 'Atlas miniatures', 'A full chart, exact inventories, inspection, rebuilding and release'],
   ['flows', 'Player journeys', 'A fresh browser: prologue, oath, the Hold as its own, rites that queue'],
+  ['path', 'The Warden’s Path', 'Guide, keyboard, motion and the final step'],
   ['clarity', 'Clarity & tongue', 'No ledger ids, no engine words, no undefined; names and glosses'],
   ['a11y', 'Accessibility & input', 'Names on controls, keyboard paths, dialogs, reduced motion'],
   ['responsive', 'Screens & devices', 'Desktop, laptop, tablet, phone portrait and landscape'],
@@ -63,25 +65,24 @@ process.on('uncaughtException', (e) => { strays.push(String(e && e.stack || e).s
 const report = new Report(out);
 const ledger = new Ledger(null);
 await ledger.start({ blockMs });
-const sky = standardSky(ledger.lcdUrl);
-ledger.world = sky.w;
-sky.w.anyAddressPlayer = sky.me.pid;
 const app = appUrlOpt ? { url: appUrlOpt.replace(/\/?$/, '/'), stop: async () => {} } : await startApp({ lcdUrl: ledger.lcdUrl, wsUrl: ledger.wsUrl });
 const browser = browserKind === 'firefox' ? await launchFirefox({ headed }) : await launchChrome({ headed, gpu });
 browser.kind ||= browserKind;
 console.log(`proving ground · ledger ${ledger.lcdUrl} · game ${app.url} · ${browser.version} · report ${out}`);
 
-const ctx = { browser, app, ledger, sky, report, out, net, worldLib, async newPage(o) { return browser.newPage(o); } };
 let failedToLoad = 0;
 for (const [name, pillar] of chosen) {
+  // Tests within one suite can share a journey. Across suites the clock
+  // must start fresh: ageing a summon can broadcast a proof on sign-in,
+  // and a previous raid makes the Chronicle look up a foe's profile.
+  const sky = standardSky(ledger.lcdUrl);
+  sky.w.anyAddressPlayer = sky.me.pid;
+  ledger.reset(sky.w);
+  const ctx = { browser, app, ledger, sky, report, out, net, worldLib, async newPage(o) { return browser.newPage(o); } };
   const suite = report.suite(name, pillar);
   if (grep) { const re = new RegExp(grep, 'i'), all = suite.test.bind(suite); suite.test = (n, sev, fn) => (re.test(n) ? all(n, sev, fn) : Promise.resolve('skip')); }
   try { const mod = await import(join(HERE, 'suites', name + '.mjs')); await mod.default(suite, ctx); }
   catch (e) { failedToLoad++; report.add({ suite: name, pillar, name: '(suite)', severity: 'S0', status: 'fail', message: 'the suite itself failed: ' + e.message, details: [e.stack], ms: 0 }); }
-  // every suite leaves the sky as it found it
-  ledger.faults = { down: false, latencyMs: 0, failPaths: [], failStatus: 503, wsDown: false };
-  ledger.paused = false; ledger.onBroadcast = null;
-  sky.w.anyAddressPlayer = sky.me.pid; sky.w.enlist = null; sky.w.refuse = null; sky.w.lastSigner = null;
   if (app.alive && !app.alive()) { report.note('the game server died during ' + name + ': ' + app.logs().slice(-600).replace(/\n/g, ' | ')); break; }
 }
 if (app.logs && /error|Error/.test(app.logs())) report.note('game server log: ' + app.logs().split('\n').filter((l) => /error/i.test(l)).slice(-5).join(' | '));

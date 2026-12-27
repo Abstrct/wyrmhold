@@ -4,13 +4,14 @@ import { h, clear, toast, keepFocus } from '../core/dom';
 import { pow, type PowTask } from '../pow/pow';
 import { txq, type TxJob } from '../wallet/queue';
 import { live } from '../chain/live';
-import { retell, retellError, secondsAsTime, agoMs, beastName } from '../lore';
+import { retell, retellError, secondsAsTime, bellsAsTime, agoMs, beastName } from '../lore';
 import { bellSeconds } from '../core/bells';
 import { OPENING_BITS, ageForBits } from '../pow/work';
 import { dayTurns, rigKind } from '../game/daily';
 import { empire } from '../game/empire';
-import { canRetry } from '../game/actions';
+import { AGAIN_MS, canRetry } from '../game/actions';
 import { wallet } from '../wallet/wallet';
+import { leader } from '../core/leader';
 import { audio } from '../core/audio';
 import { proclaim } from './omens';
 
@@ -56,6 +57,20 @@ function roughly(s: number): string {
   return '~' + secondsAsTime(s);
 }
 
+/** Daily work expires. Only compare a measured rate for this specific
+ * chant with the remaining time on the ledger's clock. Its length is an
+ * average, not a deterministic countdown. */
+export function dailyPace(work: number, rate: number, deadline: number, now: number): string {
+  if (now >= deadline) return 'the day has turned. Reading the new day…';
+  const due = 'before the day turns at ' + dayTurns(deadline);
+  if (!(rate > 0)) return 'measuring the pace… Keep this page open ' + due;
+  const average = work / rate;
+  if (average * 1000 >= deadline - now)
+    return 'time is short at this pace. Keep this page open for a chance to finish ' + due;
+  const duration = average < 30 ? 'under a minute' : roughly(average).slice(1);
+  return (average < 30 ? '' : 'about ') + duration + ' on average, ' + due;
+}
+
 /** About how long a chant of this length takes from its first bell until it is ripe ("~40 min"). */
 export function chantTime(range: number): string { return roughWait(ageForBits(quickBits(), range)); }
 
@@ -93,12 +108,53 @@ if (typeof window !== 'undefined') window.addEventListener('storage', (e) => {
   } catch { /* not a setting this tab can read */ }
 });
 
-export function chantsPanel() {
+/** The queue can be waiting on a read, another rite or the warden. Breath
+ * is only one of those reasons. Use the same words in both panels. */
+function waitForRite(j: TxJob) {
+  const reason = j.waitReason || '';
+  if (reason.startsWith('charging ')) return 'gathers breath ' + reason.slice(9);
+  if (reason === 'soulstone sealed') return 'waits for you to unseal your soulstone';
+  if (reason === 'reading the ledger') return 'waits for a fresh reading of your Hold';
+  if (reason === 'next bell') return 'waits for the next bell';
+  if (['signing', 'behind another action', 'previous action landing'].includes(reason)) return 'waits for the previous rite';
+  return reason ? 'waits · ' + retellError(reason) : 'waits';
+}
+
+function chantState(t: PowTask, met: boolean, left: number, now: number) {
+  const day = t.daily;
+  const job = t.jobId && txq.jobs.find(j => j.id === t.jobId);
+  if (t.status === 'submitting' && job && (job.status === 'pending' || job.status === 'signing'))
+    return job.status === 'pending' ? 'spoken. Waiting for the ledger to confirm it.' : 'being sealed…';
+  if (day && now >= day.deadline) return 'the day has turned. Reading the new day…';
+  if (empire.players.get(t.playerId)?.restored) return 'last seen. Waiting for a fresh reading of your Hold.';
+  if (job && job.status === 'waiting') return waitForRite(job);
+  if (t.status === 'submitting') return 'waiting to be spoken…';
+  const due = day ? ` before the day turns at ${dayTurns(day.deadline)}` : '';
+  if (wallet.state === 'locked') return 'unseal your soulstone to continue' + due;
+  if (!live.height || live.state !== 'live') return 'waiting for the bells to return' + due;
+  if (t.waits) {
+    if (t.kind === 'raid') return `waits: ${t.waits}. Fell it to open the ward.`;
+    return `waits: ${t.waits}. It must land${due}.`;
+  }
+  if (t.holdUntil && t.holdUntil > live.height)
+    return `checks again in about ${bellsAsTime(t.holdUntil - live.height)}${t.error ? ' · ' + retellError(t.error) : ''}`;
+  if (!leader.isLeader) return 'another tab leads the chants. Keep that tab open' + due;
+  if (!pow.settings.enabled && !met) return 'chanting is paused' + due;
+  if (met && !pow.settings.autoSubmit) return 'ready. Automatic completion is off.';
+  if (t.status === 'failed' || (t.error && !t.holdUntil)) return 'interrupted' + (t.error ? ' · ' + retellError(t.error) : '');
+  if (day && !met) return dailyPace(day.work, t.workers || pow.gpu.task === t.id ? t.rate : 0, day.deadline, now);
+  return met || left <= 0 ? 'ripe: finishing…' : Number.isFinite(left) ? ripeWhen(left) : 'listening for the bells…';
+}
+
+export function chantsPanel(unseal?: () => void) {
   const list = h('ul', { class: 'list', style: { gap: '12px' } });
   const meta = h('span', { class: 'mono faint', style: { fontSize: '11px' } });
   const pace = (on: boolean, label: string, title: string) => h('button', { type: 'button', class: 'chip', title, onclick: () => { chantGently(on); mark(); } }, label);
   const gently = pace(true, 'Chant gently', 'Uses less of this device: cooler, and kinder to a phone. Chants may ripen a little later.');
   const fully = pace(false, 'Chant with all my strength', 'Uses this device’s spare strength: a lucky chant lands sooner, and a phone may grow warm.');
+  const open = h('button', { type: 'button', class: 'btn small', onclick: unseal }, 'Unseal soulstone');
+  const resume = h('button', { type: 'button', class: 'btn small', onclick: () => pow.save({ enabled: true }) }, 'Resume chanting');
+  const paceControls = h('div', { class: 'chips', role: 'group', 'aria-label': 'How hard this device chants while Wyrmhodl is open', style: { marginTop: '8px' } }, gently, fully);
   // built once and only marked, so a press never loses its focus to a repaint
   const mark = () => { for (const [b, on] of [[gently, isGentle()], [fully, !isGentle()]] as const) if (b.getAttribute('aria-pressed') !== String(on)) { b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); } };
   const el = h('section', { class: 'glass panel', 'aria-label': 'Incantations' },
@@ -106,18 +162,30 @@ export function chantsPanel() {
     // the truth about time (see above): a closed Wyrmhodl loses nothing, an open one only adds luck
     h('p', { class: 'faint chant-truth', style: { margin: '10px 0 0', fontSize: '12px' } },
       'Summoning and plunder chants ripen even while Wyrmhodl is closed: come back to finish them in moments. Delving and brewing are sung only here, and must land before the day turns.'),
-    h('div', { class: 'chips', role: 'group', 'aria-label': 'How hard this device chants while Wyrmhodl is open', style: { marginTop: '8px' } }, gently, fully));
+    paceControls, open, resume);
   mark();
-  let sig = '';
+  let sig = '', deadline = 0, timer = 0;
   const paint = () => {
     const tasks = pow.active.filter((t) => t.account >= 0);
+    const now = live.now();
+    const nextDeadline = Math.min(...tasks.map(t => t.daily && t.daily.deadline > now ? t.daily.deadline : Infinity));
+    if (deadline !== nextDeadline) {
+      clearTimeout(timer);
+      deadline = nextDeadline;
+      if (Number.isFinite(deadline)) timer = window.setTimeout(() => { deadline = 0; paint(); }, Math.min(deadline - now + 10, 86_400_000));
+    }
+    const current = tasks.some(t => !t.daily || t.daily.deadline > now);
+    open.hidden = !current || !unseal || wallet.state !== 'locked';
+    resume.hidden = !current || pow.settings.enabled || !wallet.unlocked;
+    paceControls.hidden = !current || !wallet.unlocked || !pow.settings.enabled;
     // the rate is for the curious; the warden only needs to know the Hold is singing
-    const singing = pow.rate ? (isGentle() ? 'singing softly…' : 'singing…') : '';
+    const singing = pow.rate && wallet.unlocked && pow.settings.enabled && leader.isLeader &&
+      tasks.some(t => t.status === 'hashing' && (!t.daily || now < t.daily.deadline)) ? (isGentle() ? 'singing softly…' : 'singing…') : '';
     if (meta.textContent !== singing) meta.textContent = singing;
     meta.title = pow.rate ? `${fmtRate(pow.rate)} chants a second, on this device` : '';
     // An empty panel only explains itself: it shows once a chant is sounding.
     el.hidden = !tasks.length;
-    if (!tasks.length) { sig = ''; return; }
+    if (!tasks.length) { if (sig) clear(list); sig = ''; return; }
     const rows = tasks.map((t) => {
       const [name, color] = KIND[t.kind];
       const left = live.height ? bellsToRipe(t) : Infinity;
@@ -125,13 +193,10 @@ export function chantsPanel() {
       // a timed bar fills with the bells, steady whatever luck the open tab has; a daily one with the
       // chance that the tries made so far would have found it
       const pct = ripe ? 100 : live.height ? Math.min(99, Math.floor(pow.ripeness(t, quickBits()) * 100)) : 0;
-      const state = t.waits && (t.kind === 'raid' || met) ? `waits: ${t.waits}. ${t.kind === 'raid' ? 'Fell it and the plunder lands' : `It lands once that is mended, before the day turns at ${dayTurns(t.daily!.deadline)}`}`
-        : t.daily && !met ? (wallet.state === 'locked' ? `waits for your soulstone to be unsealed, until ${dayTurns(t.daily.deadline)}` : `about ${roughly(t.daily.work / strength()).slice(1)} of chanting, before the day turns at ${dayTurns(t.daily.deadline)}`)
-        : ripe ? (wallet.state === 'locked' ? 'ripe: waits for your soulstone to be unsealed' : 'ripe: finishing…')
-        : Number.isFinite(left) ? ripeWhen(left) : 'listening for the bells…';
+      const state = chantState(t, met, left, now);
       const what = retell(t.label).replace(/^[^·]*chant · /i, '').replace(/ · chant of \d+$/, '');
-      const note = `${lead(t)} · ${state}` + (t.error ? ` · ${retellError(t.error).replace(/\bunder_raid\b/, 'raiders overhead')}` : '');
-      return { name, color, what, pct, note };
+      const note = `${lead(t)} · ${state}`;
+      return { name, color, what, pct, note, expired: !!t.daily && now >= t.daily.deadline };
     });
     // repaint only when what is shown changes: the engine reports many times a second
     const next = JSON.stringify(rows);
@@ -140,12 +205,13 @@ export function chantsPanel() {
     clear(list);
     for (const r of rows) {
       list.append(h('li', { class: 'chant' },
-        h('div', { class: 'top' }, h('span', null, r.name, h('span', { class: 'faint' }, ' · ' + r.what)), h('span', { class: 'mono faint', style: { fontSize: '12px' }, 'aria-hidden': 'true' }, `${r.pct}%`)),
-        h('span', { class: 'bar', role: 'progressbar', 'aria-label': `${r.name} · ${r.what}`, 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(r.pct), 'aria-valuetext': `${r.pct}% ripe` }, h('i', { style: { width: Math.max(4, r.pct) + '%', background: r.color } })),
+        h('div', { class: 'top' }, h('span', null, r.name, h('span', { class: 'faint' }, ' · ' + r.what)), r.expired ? null : h('span', { class: 'mono faint', style: { fontSize: '12px' }, 'aria-hidden': 'true' }, `${r.pct}%`)),
+        r.expired ? null : h('span', { class: 'bar', role: 'progressbar', 'aria-label': `${r.name} · ${r.what}`, 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(r.pct), 'aria-valuetext': `${r.pct}% · ${r.note}` }, h('i', { style: { width: Math.max(4, r.pct) + '%', background: r.color } })),
         h('span', { class: 'faint', style: { fontSize: '12px' } }, r.note)));
     }
   };
-  const offs = [pow.onChange(() => { paint(); mark(); }), live.onBlock(paint)];
+  const offs = [pow.onChange(() => { paint(); mark(); }), empire.onChange(paint), live.onBlock(paint), live.onState(paint), wallet.onChange(paint),
+    leader.onChange(paint), txq.onChange(paint), () => clearTimeout(timer)];
   paint();
   return { el, dispose: () => offs.forEach((f) => f()) };
 }
@@ -173,8 +239,9 @@ function beastOf(j: TxJob) {
 function dayDone(j: TxJob): { step: number; of: number; paid: boolean; deadline: number } | null {
   const d = j.events?.find((e) => e.type === 'EventProduction')?.data as Record<string, any> | undefined;
   const r = d?.creditedStep != null || d?.window ? d : d?.production;
-  if (!r?.window) return null;
-  return { step: Number(r.creditedStep || 0), of: Number(r.production?.required || 0), paid: !!r.payout, deadline: Number(r.window.deadline || 0) * 1000 };
+  const step = Number(r?.creditedStep), of = Number(r?.production?.required), deadline = Number(r?.window?.deadline) * 1000;
+  if (!Number.isInteger(step) || !Number.isInteger(of) || step < 1 || step > of || !(deadline > 0)) return null;
+  return { step, of, paid: r.payout === true || r.payout === 'true', deadline };
 }
 
 const toldAt = new Map<string, number>();
@@ -199,17 +266,28 @@ export function chantSung(j: TxJob) {
   }
   // a plunder is told by the omens, from the raid itself
   if (/PlanetRaidComplete/.test(msg)) return;
-  const brew = /OreRefineryComplete/.test(msg), key = (brew ? 'brew|' : 'delve|') + j.playerId;
-  if (Date.now() - (toldAt.get(key) || 0) < 90_000) return;
-  toldAt.set(key, Date.now());
-  const day = dayDone(j), beast = beastOf(j), nm = beast ? beastName(beast.typeId).replace(/^The /, '') : brew ? 'Dawn Cauldron' : 'Root Delver';
-  if (day && !day.paid) { toast(`Day ${day.step} of ${day.of} is done. Wake your ${nm} again once the day turns at ${dayTurns(day.deadline)}, or its run starts over.`, 'player', 7000); return; }
-  toast(brew ? 'A sheaf of wildroot was brewed into alpha. No raider can take it now.' : 'A sheaf of wildroot came up. Wake a Dawn Cauldron to brew it; until it is alpha, raiders can steal it.', 'player', 6000);
+  // Two consecutive days can settle either side of the turn, seconds
+  // apart. A receipt without a credited day mustn't mute a later payout.
+  const brew = /OreRefineryComplete/.test(msg), day = dayDone(j);
+  const key = [j.playerId, brew, day?.deadline, day?.step, day?.paid].join('|');
+  const now = Date.now();
+  for (const [id, at] of toldAt) if (now - at >= 90_000) toldAt.delete(id);
+  if (toldAt.has(key)) return;
+  toldAt.set(key, now);
+  const beast = beastOf(j), nm = beast ? beastName(beast.typeId).replace(/^The /, '') : brew ? 'Dawn Cauldron' : 'Root Delver';
+  if (!day) { toast(`Your ${nm} chant landed. Check today’s work at your Hold.`, 'player', 6000); return; }
+  if (!day.paid) {
+    const next = live.now() >= day.deadline || day.step === day.of ? 'Check today’s work at your Hold.'
+      : `Wake your ${nm} again once the day turns at ${dayTurns(day.deadline)}, or its run starts over.`;
+    toast(`Day ${day.step} of ${day.of} is done. ${next}`, 'player', 7000);
+    return;
+  }
+  toast(brew ? 'A sheaf of wildroot was brewed into alpha. No raider can take it now.' : 'A sheaf of wildroot came up. Wake a Dawn Cauldron to brew it before raiders take it.', 'player', 6000);
   audio.stinger('alpha', 0.5);
 }
 
 const STATUS: Record<TxJob['status'], [string, string]> = {
-  queued: ['awaits', 'var(--muted)'], waiting: ['gathers breath', 'var(--verdigris)'], signing: ['is sealed', 'var(--gold)'], pending: ['is spoken', 'var(--gold)'],
+  queued: ['awaits', 'var(--muted)'], waiting: ['waits', 'var(--verdigris)'], signing: ['is being sealed', 'var(--gold)'], pending: ['awaits confirmation', 'var(--gold)'],
   success: ['is done', '#7dffb0'], failed: ['failed', 'var(--ember)'], cancelled: ['was let go', 'var(--faint)'],
 };
 
@@ -253,19 +331,24 @@ export function chroniclePanel(filter: (j: TxJob) => boolean = () => true, max =
     keepFocus(list, () => { clear(list); for (const r of rows) list.append('job' in r ? jobRow(r.job, times.get(r.job)) : r.line.el()); });
   };
   const jobRow = (j: TxJob, n?: number) => {
-    const [word, color] = STATUS[j.status];
+    const [status, color] = STATUS[j.status];
+    const word = j.status === 'waiting' ? waitForRite(j) : status;
     return h('li', null,
       h('span', { class: 'when', title: (j.height ? `Bell ${j.height} · ` : '') + new Date(j.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }, agoMs(j.updatedAt)),
       h('span', null, h('span', null, retell(j.label).replace(/ · chant of \d+$/, '')), ' ', h('span', { style: { color } }, word), n ? h('span', { class: 'herald-n', style: { marginLeft: '6px' } }, `×${n}`) : null,
-        j.status === 'waiting' && j.waitReason ? h('span', { class: 'faint' }, ` — ${retellError(j.waitReason)}`) : null,
         j.status === 'failed' && j.error ? h('span', { style: { color: 'var(--ember-ink)' } }, ` — ${retellError(j.error)}`) : null,
         // a stale refusal is only told: sent again blind, it could ride a new Wyrm to a plundered isle
         j.status === 'failed' && canRetry(j) ? [' ', h('button', { type: 'button', class: 'btn small ghost', style: { marginLeft: '6px', minHeight: '28px' }, 'aria-label': `Again: ${retell(j.label).replace(/ · chant of \d+$/, '')}`, onclick: () => { if (canRetry(j)) txq.retry(j.id); else paint(last); } }, 'Again')] : null));
   };
   const off = txq.onChange(paint);
   const offExtra = extra?.on(() => paint(last));
+  // A slot can be vacated without any change to the local queue. Retire
+  // its retry button with the figure, including on another player's turn.
+  const offReading = empire.onChange(() => {
+    if (last.some(j => j.status === 'failed' && Date.now() - j.updatedAt <= AGAIN_MS && filter(j))) paint(last);
+  });
   // "just now" ages: refresh the times twice a minute
   const tick = setInterval(() => paint(last), 30_000);
   // repaint: the filter's answer changed without the queue changing (whose rites these are)
-  return { el, repaint: () => paint(last), dispose: () => { off(); offExtra?.(); clearInterval(tick); } };
+  return { el, repaint: () => paint(last), dispose: () => { off(); offExtra?.(); offReading(); clearInterval(tick); } };
 }

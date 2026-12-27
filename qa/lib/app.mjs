@@ -9,7 +9,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 import { createServer } from 'node:net';
 
 /** A port nobody is listening on, starting from `from`: a stale server must never answer for the game under test. */
-async function freePort(from) {
+export async function freePort(from) {
   for (let p = from; p < from + 200; p++) {
     const ok = await new Promise((res) => { const s = createServer(); s.once('error', () => res(false)); s.listen(p, '127.0.0.1', () => s.close(() => res(true))); });
     if (ok) return p;

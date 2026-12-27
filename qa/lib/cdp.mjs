@@ -198,7 +198,11 @@ export class Page {
   /** Press a key. Enter carries '\r' as text, or the page never sees a button activation. No nativeVirtualKeyCode:
    * on macOS it names a different key (27 is not Escape there), and after one, emulated touches go unanswered. */
   async key(key, { text, code, modifiers = 0 } = {}) {
-    const KEYS = { Enter: { code: 'Enter', keyCode: 13, text: '\r' }, Tab: { code: 'Tab', keyCode: 9 }, Escape: { code: 'Escape', keyCode: 27 }, ' ': { code: 'Space', keyCode: 32, text: ' ' }, ArrowDown: { code: 'ArrowDown', keyCode: 40 }, ArrowUp: { code: 'ArrowUp', keyCode: 38 }, ArrowLeft: { code: 'ArrowLeft', keyCode: 37 }, ArrowRight: { code: 'ArrowRight', keyCode: 39 } };
+    const KEYS = {
+      Enter: { code: 'Enter', keyCode: 13, text: '\r' }, Tab: { code: 'Tab', keyCode: 9 }, Escape: { code: 'Escape', keyCode: 27 }, ' ': { code: 'Space', keyCode: 32, text: ' ' },
+      End: { code: 'End', keyCode: 35 }, Home: { code: 'Home', keyCode: 36 },
+      ArrowDown: { code: 'ArrowDown', keyCode: 40 }, ArrowUp: { code: 'ArrowUp', keyCode: 38 }, ArrowLeft: { code: 'ArrowLeft', keyCode: 37 }, ArrowRight: { code: 'ArrowRight', keyCode: 39 },
+    };
     const k = KEYS[key] || { code: code || 'Key' + key.toUpperCase(), keyCode: key.toUpperCase().charCodeAt(0), text: key };
     const t = text ?? k.text;
     await this.send('Input.dispatchKeyEvent', { type: t ? 'keyDown' : 'rawKeyDown', key, code: k.code, windowsVirtualKeyCode: k.keyCode, text: t, unmodifiedText: t, modifiers });

@@ -4,16 +4,18 @@
  * steps already lit. "Show me" carries you to the right place and makes the right control glow. */
 import { h, clear } from '../core/dom';
 import { ROUTE_EVENT, go, here as whereNow } from '../core/nav';
-import K from '../world/wyrmkit.js';
+import { portrait } from './portrait';
 import { wallet } from '../wallet/wallet';
 import { empire, type PlayerState } from '../game/empire';
+import { buildBlock } from '../game/actions';
+import { rigDay } from '../game/daily';
+import { typeOf } from '../data/catalogue';
 import { txq } from '../wallet/queue';
 import { audio } from '../core/audio';
 import { enlisting } from '../game/enlist';
-import { proclaim } from './omens';
 import { live } from '../chain/live';
-import { omenSight, playerName, skyFull } from '../realm';
-import { longAsleep, alive, blowsWord, exposure, guardsOf, inRealm, kinds, raidOdds, wardKeeper, type RaidOdds } from '../game/war';
+import { freeCircle, omenSight, playerName, skyFull } from '../realm';
+import { longAsleep, alive, blowsWord, exposure, guardsOf, inRealm, kinds, raidOdds, wardKeeper, warbandKnown, type RaidOdds } from '../game/war';
 
 interface Step {
   id: string;
@@ -42,11 +44,15 @@ function loadFlags() {
   // sigil: carry the moments already walked along, and keep celebrating what lands next.
   const same = !!flagsFor && (flagsFor.endsWith('.unbound') || flagsFor === `wyrmhold.path.${wallet.active?.address}`);
   let loaded: Record<string, boolean> = {};
-  try { loaded = JSON.parse(localStorage.getItem(k) || '{}'); } catch { loaded = {}; }
+  try {
+    const saved = JSON.parse(localStorage.getItem(k) || '{}');
+    if (saved && typeof saved === 'object' && !Array.isArray(saved)) loaded = saved;
+  } catch { /* a lost reading starts with the steps the sky can confirm */ }
   flagsFor = k;
   // only a warden sworn this very visit keeps the fanfare going; a restored one starts quiet
   if (same) { flags = { ...flags, ...loaded }; save(); lastSig = ''; if (!enlisting.current) ready = false; return; }
   flags = loaded;
+  walkedAt = 0;
   lastSig = ''; lastSaid = ''; ready = false;
 }
 const save = () => { try { localStorage.setItem(flagsKey(), JSON.stringify(flags)); } catch { /* memory only */ } };
@@ -59,7 +65,23 @@ export function pathHas(id: string) { loadFlags(); return !!flags[id]; }
 const owns = (p: PlayerState | null, type: number, built = false) => !!p && [...p.structs.values()].some((s) => s.typeId === type && !s.destroyed && (!built || s.built));
 
 /** Their Delver has been woken for its daily work at least once. */
-const delved = (p: PlayerState | null) => !!p && (p.ore > 0 || !!p.daily && (!!p.daily.mine.job || p.daily.mine.doneToday || p.daily.mine.kept > 0));
+const delved = (p: PlayerState | null) => !!p?.daily && (!!p.daily.mine.job || p.daily.mine.doneToday || p.daily.mine.kept > 0);
+
+function canSummon(p: PlayerState | null, id: number) {
+  const kind = typeOf(id);
+  return !!p && !!kind && !buildBlock(p, kind) && !!freeCircle(p, kind);
+}
+
+function delverDay(p: PlayerState | null) {
+  const rig = p && [...p.structs.values()].find(s => s.typeId === 14 && s.locationId === p.planetId && !s.destroyed);
+  return p && rig ? rigDay(p, rig) : null;
+}
+
+/** Use the same daily requirements as the Hold, including after a retune. */
+export function wakeDays(kind: 'mine' | 'refine') {
+  const count = empire.commander?.daily?.[kind].of ?? (kind === 'mine' ? 3 : 6);
+  return count === 1 ? 'once' : `${count} days running`;
+}
 
 const STEPS: Step[] = [
   { id: 'stone', title: 'Bind your soulstone', route: '/', glow: 'begin', aim: 'Swear the oath',
@@ -76,31 +98,32 @@ const STEPS: Step[] = [
     done: 'Feel that? Your isle. And listen: the egg is cracking.', test: (p) => !!p?.planetId },
   { id: 'wyrm', title: 'Meet your Elder Wyrm', route: '/hold', glow: 'wyrm', aim: 'your Elder Wyrm',
     say: 'Your Elder Wyrm is bound to you alone. Every raid you ride, you ride on its back.',
-    do: 'Click your Elder Wyrm on the isle, or in the list on the left.',
+    do: 'Choose your Elder Wyrm on the isle or in the beast list.',
     done: 'It knows your scent now. Guard it: if it falls mid-raid, the raid breaks.', test: () => !!flags.wyrm },
   { id: 'delver', title: 'Summon a Root Delver', route: '/hold', glow: 'summon', aim: 'Summon',
     say: 'Your isle’s marrow is full of wildroot. A Root Delver lifts it up for you.',
     do: 'Press Summon, then choose the Root Delver.',
-    done: 'The circle is drawn. Now the summoning must be sung.', test: (p) => owns(p, 14) },
+    done: 'The Delver’s chant ripens even while Wyrmhodl is closed.', test: (p) => owns(p, 14) },
   { id: 'chant', title: 'Let the chant ripen', route: '/hold', glow: 'chants', aim: 'Incantations',
-    say: 'Every summoning must be sung. Your Hold sings it for you with this computer’s spare strength, and it gets easier every moment.',
-    do: 'Wait for the Incantations bar to fill; it says roughly how long. Explore meanwhile, but keep Wyrmhodl open: the singing happens here.',
+    say: 'Your Delver’s chant ripens even while Wyrmhodl is closed. Come back when it’s ripe to finish the summoning.',
+    do: 'See Incantations for the time left. Once the Delver arrives, wake it for its first day.',
     done: 'Heard! The Delver is yours. It sleeps until you wake it.', test: (p) => owns(p, 14, true), slow: true },
   { id: 'delve', title: 'Wake your Root Delver', route: '/hold', glow: 'delve', aim: 'Wake it',
-    say: 'A Delver works one step a day, and only when you wake it. Three days running lift a sheaf of wildroot. Miss a day, and it begins again.',
-    do: 'Press “Wake it” in the notice at the top of your Hold, or choose the Delver and press Awaken.',
-    done: 'Good. Its chant is sung here in a few minutes, then it rests. Come back and wake it tomorrow.', test: (p) => !!flags.delve || delved(p) },
+    get say() { return `Wake your Delver ${wakeDays('mine')} to lift a sheaf of wildroot. Miss a day and it begins again.`; },
+    do: 'Press “Wake it” or choose the Delver and press Awaken. Keep Wyrmhodl open until today’s chant lands.',
+    done: 'Wake it again after the day turns.', test: (p) => !!flags.delve || delved(p),
+    ready: (p) => { const day = delverDay(p); return !!p?.online && day?.state === 'idle' && !day.short; } },
   { id: 'cauldron', title: 'Raise a Dawn Cauldron', route: '/hold', glow: 'summon', aim: 'Summon',
-    say: 'Raiders can carry off wildroot. A Dawn Cauldron brews it into alpha, a step a day for six days, and brewed alpha can never be taken.',
+    get say() { return `Raiders can carry off wildroot. Wake a Dawn Cauldron ${wakeDays('refine')} to brew it into alpha. No raider can take that.`; },
     do: 'Press Summon, then choose the Dawn Cauldron.',
-    done: 'Good. When a sheaf is up, wake the Cauldron each day, and in time you hold alpha no raider can take.', test: (p) => owns(p, 15) },
+    done: 'Good. When a sheaf is up, wake the Cauldron each day, and in time you hold alpha no raider can take.', test: (p) => owns(p, 15), ready: (p) => canSummon(p, 15) },
   { id: 'alpha', title: 'Understand alpha', route: '/grimoire', glow: 'tale', aim: 'the old tale',
     say: 'Alpha is the first light, fallen when the sky broke. It feeds your springs, calls your beasts, and the covens honour it as coin.',
     do: 'Open the Grimoire and read the old tale.',
     done: 'Now you know why every warden up here is hungry.', test: () => !!flags.grimoire },
   { id: 'tithe', title: 'Tithe to your wellspring', route: '/leyweave', glow: 'tithe', aim: 'Tithe',
     say: 'Your beasts drink mana. Lend a little alpha to your coven’s wellspring and your mana flow rises.',
-    do: 'In the Leyweave, press Tithe. You can take it back later.',
+    do: 'In Leyweave, press Tithe to review the amount. Unbinding takes many days.',
     done: 'Your flow rises. The leylines hum your name.', test: () => !!flags.tithe, ready: (p) => !!p && p.alpha > 0n },
   { id: 'atlas', title: 'Read the sky', route: '/atlas', glow: 'rich', aim: 'Unbrewed wildroot',
     say: 'Every light out there is a warden: sleeping, scheming, or watching you. Isles marked with wildroot hold a prize. Raiding is a choice, never a duty: a warden may keep to their own isle, guard it, and brew in peace.',
@@ -147,7 +170,8 @@ function foeInView(p: PlayerState): PlayerState | null {
   const id = (p.fleet?.status === 'away' ? p.target?.Planet.owner : undefined)
     ?? /^\/skirmish\/([^/?#]+)/.exec(route())?.[1]
     ?? /skirmish\/(?:\?warden=)?([\w-]+)/.exec(ride)?.[1];
-  const f = id ? empire.players.get(decodeURIComponent(id)) : null;
+  // The route reader already decoded the warden in the query.
+  const f = id ? empire.players.get(id) : null;
   return f && f.playerId !== p.playerId ? f : null;
 }
 
@@ -186,16 +210,21 @@ function counsel(step: Step, p: PlayerState | null): Partial<Step> | null {
   if (!p || (step.id !== 'ride' && step.id !== 'strike')) return null;
   const w = [...p.structs.values()].find((s) => s.typeId === 1 && !s.destroyed);
   if (!w) return null;
+  if (w.built && !w.online) return { title: 'Wake your Elder Wyrm', say: 'Your warband needs its Elder Wyrm awake to ride.', do: 'At your Hold, choose your Elder Wyrm and press Awaken.', route: '/hold', glow: 'wyrm', alt: undefined, aim: 'your Elder Wyrm' };
   if (!w.built) return { title: 'Wait for your Wyrm', say: 'Your new Elder Wyrm is still hatching. Every raid rides on its back, so we wait for it to wake.', do: 'Its hatching chant sings under Incantations, at your Hold.', route: '/hold', glow: 'chants', alt: undefined, aim: 'Incantations' };
   const f = foeInView(p), at = route(), onSk = at.startsWith('/skirmish');
   const sk = f ? `/skirmish/${f.playerId}` : '/skirmish';
+  if (f && (!warbandKnown(f) || !warbandKnown(p) || !f.planet)) {
+    return { title:'Scry the warbands again', say:'I can’t yet see who stands guard.',
+      do:'Check the warbands in Skirmish before risking your Wyrm.', route:onSk ? at : sk };
+  }
   if (p.fleet?.status === 'away' && f) {
     // in their sky: the danger first, then what the raid still needs
     const theirs = f.fleet?.status !== 'away' ? [...f.structs.values()].filter((s) => alive(s) && s.type?.category === 'fleet') : [];
     const ex = exposure(w, theirs, p);
     const asleep = !!f.lastAction && live.height - f.lastAction > longAsleep();
     if (ex.falls && !asleep) return { title: 'Ride home', say: `Their ${kinds(ex.by.map((b) => b.s))} can reach your Elder Wyrm here, and one blow from each would fell it. Ride home: a raid can wait, and a Wyrm cannot.`, do: 'Press Ride home in the Skirmish.', route: onSk ? at : sk, glow: 'home', alt: undefined, aim: 'Ride home' };
-    if (!wardKeeper(f)) return { title: 'Hold their sky', say: `${playerName(f)}’s Elder Wyrm stands guard no more: their ward is open. Hold their sky while your plunder chant sings.`, do: 'Watch the plunder chant in the Skirmish’s war bar, then ride home once it lands.', route: onSk ? at : sk, glow: undefined, alt: undefined, aim: undefined };
+    if (!wardKeeper(f)) return { title: 'Hold their sky', say: `${playerName(f)}’s Elder Wyrm stands guard no more: their ward is open. Hold their sky while your plunder chant sings.`, do: 'Watch the plunder chant in the Skirmish’s war bar, then ride home once it lands.', route: onSk ? at : sk, glow: 'warbar', alt: undefined, aim: 'the war bar' };
     return step.id === 'strike' ? { route: onSk ? at : sk } : null;
   }
   // choosing a hold: only one a young warband comes home from
@@ -219,26 +248,69 @@ function counsel(step: Step, p: PlayerState | null): Partial<Step> | null {
 function effective(step: Step | undefined, p: PlayerState | null): Step | undefined {
   if (grieving(p)) return GRIEF;
   if (!step) return step;
+  // A delayed rite can be the only step left. Point to its prerequisite instead
+  // of a Wake or Tithe button that the warden cannot use.
+  if (p && step.id === 'wyrm' && !owns(p, 1) && !p.restored && !hatchLaid(p.playerId)) {
+    return { ...step, title: 'Hatch an Elder Wyrm', glow: 'hatch', aim: 'Hatch anew',
+      say: 'Your isle needs an Elder Wyrm before you can summon anything else.',
+      do: 'Press Hatch anew at your Hold. When your Wyrm appears, choose it in the beast list.' };
+  }
+  if (p && ((step.id === 'delver' && !canSummon(p, 14)) || (step.ready && !step.ready(p)))) {
+    if (step.id === 'tithe') return { ...step, title: 'Brew your first alpha', route: '/hold', glow: 'alpha', aim: 'Alpha',
+      say: 'You need alpha to tithe. A Root Delver digs up wildroot and a Dawn Cauldron brews it into alpha.',
+      do: 'At your Hold, check today’s work. Wake each hallow daily when it has work to do.' };
+    const day = step.id === 'delve' ? delverDay(p) : null;
+    if (day?.state === 'barred') return { ...step, title: 'Find more wildroot', glow: 'seek', aim: 'Seek Isle',
+      say: day.line, do: 'Check Seek Isle to see what moving would cost. Moving destroys every hallow on this isle.' };
+    return { ...step, title: 'Check your Hold', glow: 'mana', aim: 'Mana',
+      say: day?.line || 'Summoning needs a free circle, spare mana and an awake Elder Wyrm at home.',
+      do: 'Check your mana and the notices at your Hold before trying again.' };
+  }
   const c = counsel(step, p);
   return c ? { ...step, ...c } : step;
 }
 
 let panel: HTMLElement | null = null;
 let body: HTMLElement | null = null;
-let portrait: { dispose(): void } | null = null;
+
 let lastDone = new Set<string>();
 let ready = false;
 let paintTimer = 0;
 function paintSoon() { if (!paintTimer) paintTimer = window.setTimeout(() => { paintTimer = 0; paint(); }, 60); }
 
+let hiddenThisVisit: boolean | undefined;
 function hidden() {
+  if (hiddenThisVisit !== undefined) return hiddenThisVisit;
   try { const v = localStorage.getItem(HIDE_KEY); if (v != null) return v === '1'; } catch { /* default */ }
   // On a phone Ysolde starts folded into her lantern: one tap opens her.
   return matchMedia('(max-width: 720px)').matches;
 }
-function setHidden(v: boolean) { try { localStorage.setItem(HIDE_KEY, v ? '1' : '0'); } catch { /* memory */ } openHere = false; lastSig = ''; paint(); }
+function setHidden(v: boolean) {
+  hiddenThisVisit = v;
+  try { localStorage.setItem(HIDE_KEY, v ? '1' : '0'); } catch { /* memory */ }
+  openHere = !v;
+  dodged = '';
+  cancelPoint();
+  lastSig = '';
+  paint();
+}
 /** Opened by hand on a screen that is not the step's own: stays open until the warden moves on. */
 let openHere = false;
+function openGuide() {
+  setHidden(false);
+  // Opening the card moves it out of the toolbar. Keep the first Tab in the
+  // guide, and let a reader hear the step before deciding where to go.
+  queueMicrotask(() => panel?.querySelector<HTMLElement>('h2')?.focus({ preventScroll: true }));
+}
+function foldGuide() {
+  setHidden(true);
+  queueMicrotask(() => {
+    const pill = panel?.querySelector<HTMLElement>('.path-pill');
+    // Only a deliberate request reveals the guide on the Gate.
+    const back = pill?.offsetWidth ? pill : document.querySelector<HTMLElement>('.gate .help-btn');
+    back?.focus({ preventScroll: true });
+  });
+}
 /** When the last step was walked in this visit (her farewell shows in full for a while). */
 let walkedAt = 0;
 const FAREWELL_MS = 20000;
@@ -248,19 +320,27 @@ const here = (route: string) => { const at = whereNow(); return route === '/' ? 
 /** Make a control glow until it is used (or for a while). Screens repaint, so the glow is
  * re-applied to whatever element carries the tag until it is touched or the moment passes. "Show me"
  * also brings the control into view, moves the keyboard there, and says so. */
-let glowing: { tag: string; until: number; scrolled: boolean; aim?: string } | null = null;
-// a stylesheet rule, not a class, so a control rebuilt by a repaint glows from the moment it is drawn
-const glowSheet = document.createElement('style');
-document.head.append(glowSheet);
-function setGlow(g: typeof glowing) {
-  glowing = g;
-  glowSheet.textContent = g ? `[data-tut="${CSS.escape(g.tag)}"] { position: relative; z-index: 3; outline: 2px solid var(--gold) !important; outline-offset: 3px; animation: tutglow 1.2s ease-in-out infinite !important; }` : '';
+let glowing: { tag: string; until: number; target?: HTMLElement; aim?: string } | null = null;
+let pointTimer = 0;
+function cancelPoint() {
+  clearTimeout(pointTimer);
+  pointTimer = 0;
+  glowing?.target?.removeAttribute('data-guide-target');
+  glowing = null;
 }
 /** Targets no screen tags itself: found by what they say, and tagged here so they can glow. */
 const FIND: Record<string, () => HTMLElement | null> = {
+  alpha: () => document.querySelector('.meter.m-alpha'),
+  mana: () => document.querySelector('.meter.m-mana'),
+  warbar: () => document.querySelector('.warbar-slot'),
   hatch: () => [...document.querySelectorAll<HTMLElement>('.hold-omens button')].find((b) => /^Hatch anew/.test(b.textContent?.trim() || '')) || null,
 };
-function tagFinds() { for (const [tag, find] of Object.entries(FIND)) if (!document.querySelector(`[data-tut="${tag}"]`)) { const el = find(); if (el) el.dataset.tut = tag; } }
+function tagFinds() {
+  const tag = glowing?.tag || shownStep?.glow;
+  if (!tag || !Object.hasOwn(FIND, tag) || document.querySelector(`[data-tut="${tag}"]`)) return;
+  const el = FIND[tag]();
+  if (el) el.dataset.tut = tag;
+}
 /** The first element with this tag that stands on screen (not inside Ysolde). */
 function onScreen(tag: string, sel = `[data-tut="${CSS.escape(tag)}"]`): HTMLElement | null {
   for (const el of document.querySelectorAll<HTMLElement>(sel)) {
@@ -275,24 +355,73 @@ const nameOf = (el: HTMLElement) => (el.getAttribute('aria-label') || el.innerTe
 /** Bring a control into view and put the keyboard on it, and say so politely. */
 function point(el: HTMLElement, aim?: string) {
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  el.scrollIntoView?.({ block: 'center', behavior: reduce ? 'auto' : 'smooth' });
+  const behavior = reduce ? 'auto' : 'smooth';
+  // On a phone the button sits below the battle. Centring the button
+  // can scroll both combatants off the top just before the first strike.
+  const battle = el.matches('.unleash') && el.closest('.sk-hud');
+  const sky = battle && battle.querySelector<HTMLElement>('.isle-window');
+  if (battle && sky && sky.offsetHeight) {
+    const bottom = el.getBoundingClientRect().bottom;
+    const top = sky.getBoundingClientRect().top;
+    if (top < 0 || bottom > innerHeight - 8) {
+      const bar = battle.querySelector('.warbar-slot');
+      const fits = (start: number) => bottom - start <= innerHeight - 12;
+      if (bar && fits(bar.getBoundingClientRect().top)) bar.scrollIntoView({ block: 'start', behavior });
+      else if (fits(top)) sky.scrollIntoView({ block: 'start', behavior });
+      else el.scrollIntoView({ block: 'end', behavior });
+    }
+  } else el.scrollIntoView?.({ block: 'center', behavior });
   if (!el.matches('a[href], button, input, select, textarea, summary, [tabindex]')) el.tabIndex = -1;
   el.focus({ preventScroll: true });
   announce(`Ysolde points to ${aim || nameOf(el) || 'the next step'}.`);
 }
 setInterval(() => {
+  if (!panel || document.hidden) return;
   tagFinds();
   stepAside();
   if (!glowing) return;
-  if (Date.now() > glowing.until) { setGlow(null); return; }
-  if (glowing.scrolled) return;
+  if (Date.now() > glowing.until) { cancelPoint(); return; }
+  const previous = glowing.target;
+  if (previous?.isConnected) {
+    if (previous.dataset.tut !== glowing.tag) cancelPoint();
+    return;
+  }
+  if (document.querySelector('.veil, .tour, [aria-modal="true"]')) { cancelPoint(); return; }
   const el = onScreen(glowing.tag) || document.querySelector<HTMLElement>(`[data-tut="${CSS.escape(glowing.tag)}"]`);
-  if (el) { glowing.scrolled = true; point(el, glowing.aim); stepAside(); }
+  // The warning that hides a daily action may arrive after the screen itself.
+  if (!previous && !el && (glowing.tag === 'delve' || glowing.tag === 'hatch')) {
+    document.querySelector<HTMLButtonElement>('.omens-more[aria-expanded="false"]')?.click();
+  }
+  if (!el?.offsetHeight || el.matches(':disabled')) return;
+  // A new Wyrm may have both a welcome card and a roster entry. Light
+  // only the control we pointed at. A repaint never moves focus again.
+  glowing.target = el;
+  el.setAttribute('data-guide-target', '');
+  if (!previous) { point(el, glowing.aim); stepAside(); }
 }, 250);
-document.addEventListener('click', (e) => {
-  if (glowing && (e.target as HTMLElement)?.closest?.(`[data-tut="${glowing.tag}"]`)) setGlow(null);
+// “Show me” can cross screens or wait on a reading. The next player input
+// wins over a pending scroll, especially while typing or opening a dialog.
+function interruptPoint() { if (pointTimer || (glowing && !glowing.target)) cancelPoint(); }
+// Enter activates buttons on keydown. If it is still held when focus
+// reaches a rite, its auto-repeat must never press that rite for us.
+let guideEnter = false;
+document.addEventListener('keydown', event => {
+  if (event.key === 'Enter') {
+    if (event.repeat && guideEnter) { event.preventDefault(); event.stopPropagation(); return; }
+    guideEnter = event.target instanceof HTMLElement && event.target.matches('.path-show');
+  }
+  interruptPoint();
 }, true);
-export function glow(tag: string) { setGlow({ tag, until: Date.now() + 12000, scrolled: false, aim: shownStep?.glow === tag ? shownStep.aim : undefined }); }
+document.addEventListener('keyup', event => { if (event.key === 'Enter') guideEnter = false; }, true);
+document.addEventListener('pointerdown', interruptPoint, true);
+document.addEventListener('wheel', interruptPoint, { capture: true, passive: true });
+document.addEventListener('click', (e) => {
+  if (glowing && (e.target as HTMLElement)?.closest?.(`[data-tut="${glowing.tag}"]`)) cancelPoint();
+}, true);
+export function glow(tag: string) {
+  cancelPoint();
+  glowing = { tag, until: Date.now() + 12000, aim: shownStep?.glow === tag ? shownStep.aim : undefined };
+}
 
 /* ── Ysolde never covers what she points at ──────────────────────────── */
 
@@ -324,6 +453,10 @@ const overlaps = (a: DOMRect, b: DOMRect) => a.left < b.right && a.right > b.lef
 function stepAside() {
   if (!panel || !body || document.body.classList.contains('in-prologue')) return;
   if (dodged && dodged !== dodgeKey()) { dodged = ''; lastSig = ''; paintSoon(); }
+  // Docked guides already have a dedicated row or toolbar space. Only
+  // floating cards need to measure controls or try other corners.
+  if (panel.parentElement !== document.body || document.body.classList.contains('world-view') ||
+      (document.body.dataset.route === 'gate' && !openHere)) return;
   const el = targetEl();
   if (!el) { if (spot) setSpot(''); return; }
   const tr = targetRect(el);
@@ -352,17 +485,14 @@ const announced = new Set<string>();
 let lastRaidHeard = '';
 let announcedFirst = false;
 
-/** A tiny living portrait: the grey owl, breathing in her own little sky. */
-const owlPortrait = (canvas: HTMLCanvasElement) => K.portrait(canvas, { type: 6, tint: 0x9a93b0 }) as { dispose(): void };
-
-/** Type a line out, like a voice. */
+/** Set the full line before the first paint. Growing it character by
+ * character rewrapped words and moved Show me out from under a thumb. */
 function speakInto(el: HTMLElement, text: string) {
-  el.textContent = '';
-  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  if (reduce) { el.textContent = text; return; }
-  let i = 0;
-  const tick = () => { if (!el.isConnected) return; el.textContent = text.slice(0, i += 2); if (i < text.length) setTimeout(tick, 18); };
-  tick();
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) { el.textContent = text; return; }
+  const phrases = text.match(/(?:\S+\s*){1,3}/g) || [text];
+  const beat = Math.min(85, 800 / phrases.length);
+  el.replaceChildren(...phrases.map((part, index) =>
+    h('span', { style: { animationDelay: `${index * beat}ms` } }, part)));
 }
 
 function celebrate(step: Step) {
@@ -384,6 +514,26 @@ let lastSig = '';
  * not guessed: the columns start lower on some screens (a stepper, notices) than on others. */
 function fitColumns() {
   if (!panel) return;
+  // On an upright phone the owl takes the crest's place, away from the scrolling
+  // roster. Keep the open guide outside the HUD, which clips and blurs its children.
+  const inline = window.innerWidth <= 720 || (window.innerWidth <= 980 && window.innerHeight > 560);
+  const sideways = window.innerWidth > 720 && window.innerHeight <= 560;
+  const dock = window.innerWidth <= 720 ? '.screen:not(.gate) .topbar'
+    : window.innerWidth <= 1220 && window.innerHeight > 560 ? '.screen:not(.gate) .bar-actions'
+    : sideways ? '.screen:is(.scrolls,.hold-screen,.folio) .bar-actions'
+    : '.screen.scrolls .bar-actions';
+  // The Hold reserves room beside the rites on a laptop and above the isle on an upright phone.
+  // On a short screen the guide strip would cover the pond or dais.
+  // Dock the folded owl beside the menu and keep its full card available.
+  const shortPhone = sideways || (window.innerWidth <= 720 && window.innerHeight <= 440);
+  const holdDock = !shortPhone && document.querySelector('#app .hold-guide');
+  const host = (panel.classList.contains('min') && (holdDock ? inline && holdDock : document.querySelector('#app ' + dock))) || document.body;
+  if (panel.parentNode !== host) {
+    const active = document.activeElement;
+    const keep = active instanceof HTMLElement && panel.contains(active);
+    host.append(panel);
+    if (keep) active.focus({ preventScroll: true });
+  }
   const open = document.body.classList.contains('has-path') && window.innerWidth > 720;
   const pr = panel.getBoundingClientRect();
   document.querySelectorAll<HTMLElement>('.cols > .col-l').forEach((col) => {
@@ -391,6 +541,52 @@ function fitColumns() {
     if (!open || r.left > pr.right) { if (col.dataset.fit) { col.style.maxHeight = ''; delete col.dataset.fit; } return; }
     col.style.maxHeight = `min(100%, ${Math.max(170, Math.round(pr.top - r.top - 12))}px)`; col.dataset.fit = '1';
   });
+}
+
+/** As the card folds, an unrelated beast or order can slide under the
+ * same finger. Consume only a quick repeat at the old button's position.
+ * The next distinct tap and all keyboard actions stay available. */
+function guardRepeatTap(first: MouseEvent) {
+  if (!first.detail) return;
+  const guard = new AbortController();
+  const catchRepeat = (event: MouseEvent) => {
+    if (event.type === 'click' && !event.detail) return;
+    if (event.button || event.timeStamp - first.timeStamp > 340) return;
+    if (Math.hypot(event.clientX - first.clientX, event.clientY - first.clientY) > 24) {
+      // A player can finish the step and return to the same button
+      // quickly. A complete click elsewhere ends the double-tap.
+      if (event.type === 'click') guard.abort();
+      return;
+    }
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  };
+  const options = { capture: true, signal: guard.signal };
+  window.addEventListener('pointerdown', catchRepeat, options);
+  window.addEventListener('click', catchRepeat, options);
+  window.setTimeout(() => guard.abort(), 420);
+}
+
+function showStep(step: Step) {
+  return h('button', { type: 'button', class: 'btn small gold path-show', onclick: (event: MouseEvent) => {
+    guardRepeatTap(event);
+    cancelPoint();
+    // Going there again would rebuild this screen and lose filters the warden has chosen.
+    const there = here(step.route);
+    if (!there) go(step.route);
+    else if (openHere) { openHere = false; paintSoon(); }
+    // A realm filter can hide the Wyrm. Show the row without picking it on the player's behalf.
+    if (there && step.glow === 'wyrm' && !document.querySelector('.hold-screen [data-tut="wyrm"]')) {
+      document.querySelector<HTMLButtonElement>('.roster-panel [data-key="filter-all"]')?.click();
+    }
+    if (step.glow) pointTimer = window.setTimeout(() => {
+      pointTimer = 0;
+      const wanted = step.glow!;
+      const tags = [wanted, ...(step.alt || [])];
+      const tag = tags.find(t => document.querySelector(`[data-tut="${t}"]`)) || wanted;
+      glow(tag);
+    }, there ? 0 : 450);
+  } }, 'Show me');
 }
 
 function paint() {
@@ -407,7 +603,7 @@ function paint() {
     lastSig = 'loading';
     panel.classList.add('min'); document.body.classList.remove('has-path'); document.body.classList.add('has-pill');
     clear(body);
-    body.append(h('button', { type: 'button', class: 'path-pill', 'aria-label': 'The Warden’s Path' }, h('span', { class: 'faint' }, 'The Warden’s Path · reading…')));
+    body.append(h('button', { type: 'button', class: 'path-pill', disabled: true, 'aria-label': 'Reading the Warden’s Path' }, h('span', { class: 'faint' }, 'The Warden’s Path · reading…')));
     return;
   }
   const done = new Set(STEPS.filter((s) => s.test(p)).map((s) => s.id));
@@ -418,11 +614,11 @@ function paint() {
   if (ready) {
     // never a celebration in the same breath as a loss
     if (!grief) for (const id of done) if (!lastDone.has(id)) celebrate(STEPS.find((x) => x.id === id)!);
-    // the last step walked: the whole sky hears of it
+    // Keep the farewell in the guide. A second proclamation used to
+    // obscure both the duel and Ysolde herself on a phone held sideways.
     if (done.size === STEPS.length && lastDone.size < STEPS.length && !flags['heard:path']) {
       flags['heard:path'] = true; save();
       if (!grief) {
-        setTimeout(() => proclaim('The path is walked', 'You are a warden now, truly. The rest of the sky is yours to learn.', 'gold'), 900);
         // she says farewell in full, then steps back into her lantern
         walkedAt = Date.now(); setTimeout(() => { lastSig = ''; paintSoon(); }, FAREWELL_MS + 300);
       }
@@ -461,62 +657,77 @@ function paint() {
   // she also folds, wherever she is, when standing open would cover the control she points at
   const stepped = !!dodged && dodged === dodgeKey();
   // with the path walked she keeps to a quiet pill (after her farewell), opened only when asked
-  const folded = hidden() || stepped || (cur ? (!here(cur.route) || cramped) && !openHere : !openHere && Date.now() - walkedAt > FAREWELL_MS);
+  const folded = hidden() || stepped || (!openHere && (cramped || (cur ? !here(cur.route) : Date.now() - walkedAt > FAREWELL_MS)));
+  panel.classList.toggle('requested', openHere && !folded);
+  panel.classList.toggle('path-finished', !cur);
   const sig = [...done].join(',') + '|' + folded + '|' + whereNow() + '|' + (cur?.id || '') + '|' + waiting.map((w) => w.id).join(',') + '|' + cramped;
   // counsel changes her words without changing the step: what she says is part of what she shows
   const shows = sig + '|' + route() + '|' + (cur ? `${cur.title}|${cur.say}|${cur.do}|${cur.route}|${cur.glow}` : '');
   if (shows === lastSig) return;
   lastSig = shows;
   panel.classList.toggle('min', folded);
+  panel.scrollTop = 0;
   if (!folded) setSpot('');
   document.body.classList.toggle('has-path', !folded);
   document.body.classList.toggle('has-pill', folded);
+  // A new reading may change the step or its counsel while the warden is
+  // using the keyboard. Keep the same control whenever it still exists.
+  const active = document.activeElement;
+  if (active && body.contains(active)) {
+    const control = active.matches('.path-show') ? '.path-show' : active.matches('.icon-btn') ? '.icon-btn' : 'h2';
+    queueMicrotask(() => {
+      if (document.activeElement !== document.body || pointTimer || glowing) return;
+      const next = panel?.querySelector<HTMLElement>(folded ? '.path-pill' : control);
+      (next || panel?.querySelector<HTMLElement>('h2'))?.focus({ preventScroll: true });
+    });
+  }
   clear(body);
   if (folded) {
-    body.append(h('button', { type: 'button', class: 'path-pill', onclick: () => { if (hidden()) setHidden(false); openHere = true; dodged = ''; lastSig = ''; paint(); }, 'aria-label': `Open the Warden’s Path: ${n} of ${STEPS.length} steps walked${cur ? `, ${cur === GRIEF ? '' : 'next '}${cur.title}` : ''}` },
-      h('span', { class: 'mono' }, `${n}/${STEPS.length}`), cur ? h('span', null, h('span', { class: 'faint' }, cur === GRIEF ? '' : 'Next: '), cur.title) : ' The Warden’s Path'));
+    body.append(h('button', { type: 'button', class: 'path-pill', onclick: openGuide, 'aria-label': `Open the Warden’s Path: ${n} of ${STEPS.length} steps walked${cur ? `, ${cur === GRIEF ? '' : 'next '}${cur.title}` : ''}` },
+      h('span', { class: 'mono' }, `${n}/${STEPS.length}`), cur ? h('span', null, h('span', { class: 'faint' }, cur === GRIEF ? '' : 'Next: '), cur.title) : h('span', null, 'The path is walked')));
+    if (cur && here('/hold')) body.append(showStep(cur));
     queueMicrotask(stepAside);
     return;
   }
-  const said = h('p', { class: 'path-say' });
+  const said = h('p', { class: 'path-say', id: 'path-voice' });
   // The latest step walked since Ysolde last spoke earns its line (even when the path skipped
   // past a slow step); any older unheard ones are quietly heard.
   const recent = [...STEPS].reverse().find((s) => done.has(s.id) && s.done && !flags['heard:' + s.id]);
   for (const s of STEPS) if (done.has(s.id) && s !== recent) flags['heard:' + s.id] = true;
-  const last = 'You have walked the whole path. I will be in the Grimoire if you need the old words. Hoo.';
+  const last = 'The sky is yours to explore. Look for me in the Grimoire when you need the old words. Hoo.';
   const line = cur ? (recent ? `${recent.done} ${cur.say}` : cur.say) : recent ? `${recent.done} ${last}` : last;
-  const todo = cur ? h('p', { class: 'path-do' }, h('span', { class: 'k' }, 'Next'), cur.do) : '';
+  const todo = cur ? h('p', { class: 'path-do', id: 'path-next' }, h('span', { class: 'k' }, 'Next'), cur.do) : '';
   const ripening = waiting.length ? h('p', { class: 'path-wait' }, h('span', { class: 'k' }, 'Soon'), waiting.map((w) => w.id === 'tithe' ? 'Tithe, once your Cauldron brews alpha' : w.title).join(' · ')) : '';
   if (recent) { flags['heard:' + recent.id] = true; save(); }
   body.append(
     h('div', { class: 'path-head' },
-      h('div', null, h('p', { class: 'eyebrow', style: { color: 'var(--gold)' } }, `The Warden’s Path · ${n} of ${STEPS.length} walked`),
-        h('h2', { class: 'display', style: { fontSize: '21px', marginTop: '3px' } }, cur ? cur.title : 'The path is walked')),
-      h('button', { type: 'button', class: 'icon-btn', style: { width: '32px', height: '32px', fontSize: '14px' }, 'aria-label': 'Fold the guide away', title: 'Fold away', onclick: () => { if (openHere) { openHere = false; lastSig = ''; paint(); if (!panel?.classList.contains('min')) setHidden(true); } else setHidden(true); } }, '–')),
+      h('div', null, h('p', { class: 'eyebrow', style: { color: 'var(--gold)' } }, `The Warden’s Path · ${here('/hold') ? `${n}/${STEPS.length}` : `${n} of ${STEPS.length} walked`}`),
+        h('h2', { class: 'display', tabIndex: -1, 'aria-describedby': cur ? 'path-voice path-next' : 'path-voice', style: { fontSize: '21px', marginTop: '3px' } }, cur ? cur.title : 'The path is walked')),
+      h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Fold the guide away', title: 'Fold away', onclick: foldGuide }, '–')),
     h('div', { class: 'path-steps', 'aria-hidden': 'true' }, ...STEPS.map((s) => h('i', { class: done.has(s.id) ? 'on' : s.id === cur?.id ? 'cur' : waiting.includes(s) ? 'wait' : '' }))),
     said,
     todo,
     ripening,
     cur ? h('div', { class: 'row', style: { marginTop: '10px' } },
-      h('button', { type: 'button', class: 'btn small gold', onclick: () => {
-        // already there: going again would build the screen afresh and lose what the warden had set (the Atlas's filter)
-        const there = here(cur.route);
-        if (!there) go(cur.route);
-        if (cur.glow) setTimeout(() => glow(cur.glow!), there ? 0 : 450);
-      } }, 'Show me'),
-      cur.slow ? h('span', { class: 'faint', style: { fontSize: '12px' } }, 'This one ripens slowly.') : '') : '');
+      showStep(cur),
+      cur.slow ? h('span', { class: 'faint', style: { fontSize: '12px' } }, 'This one ripens slowly.') : '')
+      : here('/grimoire') ? '' : h('a', { class: 'btn small path-book', href: '/grimoire' }, 'Open the Grimoire'));
   if (line !== lastSaid) { lastSaid = line; speakInto(said, line); } else said.textContent = line;
   queueMicrotask(stepAside);
 }
 
 export function mountGuide() {
   if (panel) return;
-  const canvas = h('canvas', { width: 96, height: 96, class: 'path-owl', 'aria-hidden': 'true' }) as HTMLCanvasElement;
   body = h('div', { class: 'path-body' });
   // her polite voice: each new step once, and where "Show me" points (seen by no one, heard by screen readers)
-  liveEl = h('p', { class: 'path-live', role: 'status', 'aria-live': 'polite', style: { position: 'absolute', width: '1px', height: '1px', margin: '-1px', padding: '0', overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap', border: '0' } });
+  liveEl = h('p', { class: 'path-live sr-only', role: 'status', 'aria-live': 'polite' });
   panel = h('aside', { class: 'path glass', 'aria-label': 'The Warden’s Path — Ysolde the grey owl guides you' },
-    h('div', { class: 'path-portrait' }, canvas, h('span', { class: 'path-name' }, 'Ysolde')), body, liveEl);
+    h('div', { class: 'path-portrait' }, portrait('ysolde', 76), h('span', { class: 'path-name' }, 'Ysolde')), body, liveEl);
+  panel.addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || e.defaultPrevented || panel?.classList.contains('min')) return;
+    e.preventDefault();
+    foldGuide();
+  });
   document.body.append(panel);
   // the Atlas's chosen isle changes what she counsels for a raid: hear it when it changes
   let chosen = '';
@@ -533,28 +744,32 @@ export function mountGuide() {
     watchCols();
   }
   window.addEventListener('resize', fitColumns);
-  try { portrait = owlPortrait(canvas); } catch { /* no GL: the words still guide */ }
   empire.onChange(paintSoon); wallet.onChange(paintSoon); enlisting.onChange(paintSoon);
   txq.onSettled((j) => {
-    if (j.status !== 'success') return;
-    const urls = j.msgs.map((m) => m.typeUrl).join();
-    if (/ReactorInfuse|GeneratorInfuse/.test(urls)) markPath('tithe');
-    if (/FleetMove/.test(urls)) markPath('ride');
-    if (/StructActivate$|StructActivate,/.test(urls) && j.msgs.some((m) => empire.players.get(j.playerId || '')?.structs.get(String((m.value as { structId?: unknown }).structId))?.typeId === 14)) markPath('delve');
-    if (/StructAttack/.test(urls)) markPath('strike');
+    if (j.status !== 'success' || !j.playerId || j.playerId !== wallet.active?.playerId) return;
+    const player = empire.players.get(j.playerId);
+    if (j.spend?.kind === 'tithe') markPath('tithe');
+    const move = j.msgs.find(m => m.typeUrl.endsWith('MsgFleetMove'));
+    const to = (move?.value as { destinationLocationId?: string } | undefined)?.destinationLocationId;
+    if (to && player?.planetId && to !== player.planetId) markPath('ride');
+    if (j.msgs.some(m => m.typeUrl.endsWith('MsgStructActivate') && player?.structs.get(String((m.value as { structId?: unknown }).structId))?.typeId === 14)) markPath('delve');
     // a plunder that lands with no blow struck (their ward was already open) is a raid struck all the same
-    if (/PlanetRaidComplete/.test(urls)) markPath('strike');
+    if (j.msgs.some(m => /Msg(StructAttack|PlanetRaidComplete)$/.test(m.typeUrl))) markPath('strike');
   });
-  window.addEventListener(ROUTE_EVENT, () => { openHere = false; paintSoon(); });
+  window.addEventListener(ROUTE_EVENT, () => { cancelPoint(); openHere = false; paintSoon(); });
   window.addEventListener('resize', paintSoon);
   paint();
-  void portrait;
 }
 
 /** Start the path again from the first unlit step (flags for watched moments are kept). */
 export function resetPath() {
   loadFlags();
-  // the moments walked stay walked; only what Ysolde has already said is forgotten
-  for (const k of Object.keys(flags)) if (k.startsWith('heard:')) delete flags[k];
-  save(); lastSaid = ''; lastSig = ''; setHidden(false);
+  // Reopen on the first unfinished step. Completed rites should stay
+  // quiet, even if several landed while the guide was folded.
+  ready = false;
+  lastSaid = '';
+  // Help restores focus to its opener as the dialog closes. Let it finish
+  // before bringing the keyboard into the guide.
+  if (document.querySelector('.veil')) requestAnimationFrame(openGuide);
+  else openGuide();
 }

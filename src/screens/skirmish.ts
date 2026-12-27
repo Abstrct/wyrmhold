@@ -5,56 +5,101 @@
  * The screen always says three things: what wins (fell their Elder Wyrm, then plunder), what the
  * chosen blow will likely do (it lands, who takes it, who strikes back), and what each blow did,
  * yours and theirs, as the ledger tells it. A wise blow is chosen for you until you choose. */
+import './skirmish.css';
 import { h, clear, toast, keepFocus } from '../core/dom';
 import K from '../world/wyrmkit.js';
 import { mountScene, type Ctx, type Screen } from './types';
 import { topbar, hearts, icon, ICON } from '../ui/frame';
+import { portrait } from '../ui/portrait';
 import { glyph } from '../ui/glyphs';
-import { onPlunder, proclaim } from '../ui/omens';
+import { onPlunder } from '../ui/omens';
 import { claimJob, releaseClaim } from '../core/claims';
 import { cursorTip } from '../ui/tip';
-import { worldView, openSky, fitFor, keepFramed, PHONE_UPRIGHT, PHONE_SIDEWAYS } from '../ui/world';
+import { worldView, openSky, paintedSky, keepFramed, PHONE_SIDEWAYS } from '../ui/world';
 import { audio } from '../core/audio';
 import { empire, type OwnedStruct, type PlayerState } from '../game/empire';
-import { act, actionBlock } from '../game/actions';
+import { act, actionBlock, pendingRide } from '../game/actions';
 import { wallet } from '../wallet/wallet';
 import { txq, type TxJob } from '../wallet/queue';
 import { live } from '../chain/live';
 import { pow } from '../pow/pow';
 import { typeOf, type Ambit } from '../data/catalogue';
 import { REALM_COLOR, REALM_NAME, WARD_CRAFT, beastName, bellsAsTime, retellError } from '../lore';
-import { playerName, raidersAt, realmOf, skyFull } from '../realm';
-import { longAsleep, NO_MENDING, alive, blowsWord, exposure, forecast, guardsOf, inRealm, isWyrm, kinds, moves, pct, reach, readBlow, tellBlow, wardKeeper, wisest, wyrmOf, type Blow, type Exposure, type Forecast, type Move } from '../game/war';
+import { playerName, raiderWatch, realmOf, skyFull } from '../realm';
+import { longAsleep, NO_MENDING, alive, blowsWord, exposure, forecast, guardsOf, inRealm, isWyrm, kinds, moves, pct, reach, readBlow, tellBlow, warbandKnown, wardKeeper, wisest, wyrmOf, type Blow, type Exposure, type Forecast, type Move } from '../game/war';
 
 type Side = 'ours' | 'theirs';
 interface Told { blow: Blow; at: number; ours: boolean; fresh: boolean }
 
 export function skirmish(ctx: Ctx): Screen {
   const canvas = h('canvas');
-  const tip = cursorTip(canvas);
+  const tip = cursorTip(canvas, { anchored: true });
   // "look at the world": the panels tuck away, a compact strike stays (styles.css), so the fight goes on in view
-  const world = worldView('skirmish');
+  const world = worldView('skirmish', { homeLabel: 'Reset view', home: () => scene?.get()?.view(view) });
   const bar = topbar('/skirmish', ctx.oath, { meters: true, world: world.el });
-  const ours = h('aside', { class: 'glass panel scroll-y sk-ours', 'aria-label': 'Your warband' });
-  const theirs = h('aside', { class: 'glass panel col-l scroll-y', 'aria-label': 'Their hold' });
+  const ours = h('aside', { class: 'glass panel sk-ours sk-roster', 'aria-label': 'Your warband' });
+  const theirs = h('aside', { class: 'glass panel col-l sk-roster', 'aria-label': 'Their hold' });
   // the strike panel keeps its button between paints, so a click never lands on a control being replaced
   const sHead = h('div', { class: 'fc-head' });
-  const sBody = h('div', { class: 'fc-body' });
+  const sBrief = h('div', { class: 'fc-brief' });
+  const sBody = h('div', { class: 'fc-body', id: 'strike-details', hidden: true });
+  const details = h('button', { type: 'button', class: 'btn small fc-details', 'aria-expanded': 'false', 'aria-controls': sBody.id, onclick: (e: MouseEvent) => {
+    sBody.hidden = !sBody.hidden;
+    details.setAttribute('aria-expanded', String(!sBody.hidden));
+    // Show the first newly disclosed value, even when the description
+    // that follows is taller than a phone. Collapse back to the warning.
+    strike.scrollTop = 0;
+    readout.scrollTop = sBody.hidden ? 0 : readout.scrollTop + sBody.getBoundingClientRect().top - readout.getBoundingClientRect().top;
+    if (!sBody.hidden && !e.detail) {
+      // Once keyboard focus moves here it needs to be on screen. Do not
+      // move the controls under a finger when tapping the same disclosure.
+      readout.focus({ preventScroll: true });
+      readout.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    }
+    framer.soon();
+  } }, 'Details', icon(ICON.arrow, 13));
   const sBtnLabel = h('span', { class: 'ub-l' }, 'Unleash');
   const sBtnSub = h('span', { class: 'ub-s' });
   const sBtnFill = h('span', { class: 'ub-fill', 'aria-hidden': 'true' });
-  const sBtn = h('button', { type: 'button', class: 'btn ember unleash', 'data-tut': 'unleash', onclick: (e: Event) => { pressAt = e.timeStamp || performance.now(); press(); } }, sBtnFill, sBtnLabel, sBtnSub);
+  // A late result can disable the button or replace an ally before
+  // release. Only honour the order the player pressed down on.
+  let intent = '', held: boolean | undefined, spaceHeld = false;
+  const sBtn = h('button', { type: 'button', class: 'btn ember unleash', 'data-tut': 'unleash',
+    onpointerdown: () => { held = !sBtn.disabled; },
+    onpointercancel: () => { held = undefined; },
+    onclick: (e: MouseEvent) => {
+      const stale = held === false && e.detail > 0;
+      held = undefined;
+      if (stale) return;
+      pressAt = e.timeStamp || performance.now();
+      press();
+    },
+  }, sBtnFill, sBtnLabel, sBtnSub);
   const sPending = h('div', { class: 'fc-pending', role: 'status', 'aria-live': 'polite' });
   const sNote = h('div');
-  // the danger of staying sits under the big button, never over it: a block that comes and goes above it moved
-  // the button under a finger mid-fight, and a tap meant for Unleash once landed on Ride home
+  // Warnings scroll inside the readout. A new warning must never move Ride home under a finger pressing Unleash.
   const sDanger = h('div');
   const viewSeg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Camera view' });
   // Fight on: the wisest blow, struck each time breath fills, until the Wyrm would be at risk
   const fightOnBtn = h('button', { type: 'button', class: 'fight-on', 'aria-pressed': 'false', title: 'Strike the wisest blow each time your breath fills. Stops if your Elder Wyrm would be at risk.', onclick: () => { fightOn = !fightOn; fightNote = ''; if (fightOn) chose = false; sigs.strike = ''; paint(); } },
     h('span', { class: 'fo-pip', 'aria-hidden': 'true' }), h('span', null, 'Fight on'));
-  const strike = h('section', { class: 'glass panel strike-panel', 'aria-label': 'Strike' }, sHead, sBody,
-    h('div', { class: 'row fc-act' }, sBtn, fightOnBtn, viewSeg), sDanger, sPending, sNote);
+  const readout = h('div', { class: 'fc-readout scroll-y', role: 'region', 'aria-label': 'Strike forecast', tabindex: '0' }, sDanger, sHead, sBrief, sBody, sPending, sNote);
+  const strike = h('section', { class: 'glass panel strike-panel', 'aria-label': 'Strike' }, readout,
+    h('div', { class: 'row fc-act' }, sBtn, fightOnBtn, h('div', { class: 'fc-controls' }, details, viewSeg)));
+  // Enter activates on keydown. Auto-repeat can outlive the previous
+  // focus, a confirmation window or even a change from Ride to Unleash.
+  strike.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && e.repeat) e.preventDefault();
+    if (e.target === sBtn && e.key === ' ' && !e.repeat) spaceHeld = true;
+  });
+  // A native Space press activates on keyup, even if the order changed
+  // while the same button retained focus.
+  sBtn.addEventListener('blur', () => { spaceHeld = false; });
+  sBtn.addEventListener('keyup', e => {
+    if (e.key !== ' ') return;
+    if (!spaceHeld) e.preventDefault();
+    spaceHeld = false;
+  });
   // focusable, so a keyboard can scroll back through a long fight (it scrolls under a finger or a wheel as well)
   const fray = h('ol', { class: 'fray-list', 'aria-label': 'Blows struck', tabindex: '0' });
   // each new blow is spoken once (the list itself is rebuilt as the ledger moves, so it cannot be the live region)
@@ -109,17 +154,12 @@ export function skirmish(ctx: Ctx): Screen {
   const foeName = () => { const f = foe(); return f ? playerName(f) : 'their warden'; };
 
   /** If our warband is already abroad, the hold it circles is the foe. */
-  let raidLook = 0;
-  async function resolveTarget() {
+  const checkRaiders = raiderWatch(() => left || targetPid ? null : me(), 4000, () => paint());
+  function resolveTarget() {
     const p = me();
     if (!targetPid && p?.fleet?.status === 'away' && p.target) targetPid = p.target.Planet.owner;
     // Raiders over our own isle: they are the foe.
-    if (!targetPid && p?.planet && Date.now() - raidLook > 4000) {
-      raidLook = Date.now();
-      const r = await raidersAt(p.planet).catch(() => []);
-      if (left) return;
-      if (r.length && !targetPid) { targetPid = r[0].owner; paint(); return; }
-    }
+    if (!targetPid) targetPid = checkRaiders()[0]?.owner ?? null;
     if (targetPid && !watched.has(targetPid) && !wallet.byPlayer(targetPid)) { watched.add(targetPid); empire.watch(targetPid); }
   }
 
@@ -127,12 +167,12 @@ export function skirmish(ctx: Ctx): Screen {
   /** Our warband hangs over their isle. */
   function oursAbroad(): boolean {
     const p = me(), f = foe();
-    return !!(p && f && p.fleet?.status === 'away' && p.fleet.locationId === f.planetId);
+    return !!(p?.planetId && f?.planetId && p.fleet?.status === 'away' && p.fleet.locationId === f.planetId);
   }
   /** Their warband hangs over our isle while ours is home: we defend. */
   function defending(): boolean {
     const p = me(), f = foe();
-    return !!(p && f && f.fleet?.status === 'away' && f.fleet.locationId === p.planetId && p.fleet?.status !== 'away');
+    return !!(p?.planetId && f && f.fleet?.status === 'away' && f.fleet.locationId === p.planetId && p.fleet?.status !== 'away');
   }
   function theirBeasts(f: PlayerState | null) {
     if (!f) return [];
@@ -144,10 +184,25 @@ export function skirmish(ctx: Ctx): Screen {
 
   /** Every blow our warband could strike, wisest first. */
   function allMoves(): Move[] { return moves(ourBeasts(me()), theirBeasts(foe()), me(), foe()); }
-  /** The blow to suggest: one worth striking (or that wins the raid), never one that would surely fell the striker. */
-  function suggestion(list = allMoves()): Move | null { return wisest(wardOpen() ? list.filter((m) => m.t.type?.category === 'fleet') : list); }
+  /** Once their ward is open, only awake defenders warrant a suggested blow.
+   * The warden can still choose another legal mark, even a sleeping one. */
+  function suggestion(list = allMoves()): Move | null {
+    const f = foe();
+    const open = !defending() && f && warbandKnown(f) && !wardKeeper(f);
+    return wisest(open ? list.filter(m => m.t.type?.category === 'fleet' && m.t.online) : list);
+  }
   /** In their sky with their ward broken: the raid is won by holding the sky, so hallows are not worth a blow. */
-  const wardOpen = () => oursAbroad() && !wardKeeper(foe());
+  const wardOpen = () => {
+    const f=foe();
+    return f && oursAbroad() && warbandKnown(f) && !wardKeeper(f);
+  };
+  function uncertain(p:PlayerState,f:PlayerState) {
+    return !warbandKnown(p) || !warbandKnown(f) || (!inFight() && !f.planet);
+  }
+  function scry(p:PlayerState,f:PlayerState) {
+    void empire.refresh(p.playerId);
+    void empire.refresh(f.playerId);
+  }
 
   /** Keep the striker and mark sensible as the fight changes; follow the wisest blow until the warden chooses. */
   function settlePicks(list: Move[]) {
@@ -165,22 +220,37 @@ export function skirmish(ctx: Ctx): Screen {
       else if (!mark) mark = theirBeasts(f).find((s) => s.type?.category === 'fleet')?.id || theirBeasts(f)[0]?.id || null;
     }
   }
+  // If the matchup is already pinned above the roster, leave the player's scroll position alone.
+  function showMatchup() {
+    const sideways = matchMedia(PHONE_SIDEWAYS).matches;
+    if (world.on || strike.hidden || (!sideways && !el.querySelector<HTMLElement>('.isle-window')?.offsetHeight)) return;
+    strike.scrollTop = 0;
+    const r = strike.getBoundingClientRect();
+    if (r.top >= 0 && r.bottom < innerHeight) return;
+    const behavior = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+    // Sideways the forecast starts just under the header. Keep both in sight.
+    if (sideways) bar.el.parentElement?.scrollTo({ top: 0, behavior });
+    else strike.scrollIntoView({ block: 'center', behavior });
+  }
   /** Choosing a mark brings a striker that can reach it (the one the warden chose, if it can). */
   function chooseMark(id: string) {
     const list = allMoves().filter((m) => m.t.id === id);
     if (atk && !list.some((m) => m.a.id === atk)) { const best = list[0]; if (best) atk = best.a.id; }
     else if (!atk && list[0]) atk = list[0].a.id;
-    mark = id; chose = true; strikeNote = ''; paint();
+    mark = id; chose = true; strikeNote = ''; paint(); showMatchup();
   }
   /** Choosing a striker keeps the mark if it can reach it, else takes its wisest mark. */
   function chooseStriker(id: string) {
     atk = id; chose = true; strikeNote = '';
     const p = me(), f = foe(), a = p?.structs.get(id), t = f?.structs.get(mark || '');
     if (a && (!t || !reach(a, t).weapon)) { const best = allMoves().find((m) => m.a.id === id); if (best) mark = best.t.id; }
-    paint();
+    paint(); showMatchup();
   }
 
   function remountScene(p: PlayerState | null, f: PlayerState | null) {
+    // The current scene owns the impact clock. Reconcile missing models
+    // after the last answer, even when an entire raiding party departs.
+    if (playing && scene?.get()) return;
     // the first sky waits (a few seconds at most) for both warbands, so it is built once, not twice
     if (!scene && Date.now() - openedAt < 4000 && ((targetPid && !f) || (wallet.active?.playerId && !p))) {
       if (!firstWait) firstWait = window.setTimeout(() => { firstWait = 0; paint(); }, 4000 - (Date.now() - openedAt));
@@ -188,28 +258,52 @@ export function skirmish(ctx: Ctx): Screen {
     }
     const mineList = ourBeasts(p), theirList = theirBeasts(f);
     const key = mineList.map((s) => s.id).join(',') + '|' + theirList.map((s) => s.id).join(',');
-    if (key === sceneKey && scene) return;
+    if (key === sceneKey && scene) {
+      // The same Wyrm can descend to a different realm without changing the roster.
+      for (const s of [...mineList, ...theirList]) if (s.type?.category === 'fleet') scene.get()?.realm(s.id, realmOf(s));
+      return;
+    }
     // beasts that only fell have already tumbled out of the sky: no need to wake the whole isle again
     const had = new Set(sceneKey.split(/[|,]/).filter(Boolean)), now = key.split(/[|,]/).filter(Boolean);
     if (scene?.get() && now.every((id) => had.has(id)) && [...had].every((id) => now.includes(id) || fallen.has(id) || fallingSoon.has(id))) { sceneKey = key; return; }
     // a beast that just fell tumbles on the scene it fell in; rebuild once the tumble is over
     const since = Date.now() - fellAt;
     if (scene && since < 2600) { if (!remountLater) remountLater = window.setTimeout(() => { remountLater = 0; paint(); }, 2700 - since); return; }
+    const pack = (list: OwnedStruct[]) => list.map((s) => ({ id: s.id, type: s.typeId, realm: s.type!.category === 'fleet' ? realmOf(s) : undefined, roams: s.type!.category === 'fleet', label: beastName(s.typeId) }));
+    // Joining as a guest and then binding a warden, or receiving a late
+    // answer for just one side, needn't tear down the whole battlefield.
+    const running=scene?.get();
+    const [oldOurs,oldTheirs]=sceneKey.split('|'), [newOurs,newTheirs]=key.split('|');
+    if (running && (!oldOurs || oldOurs===newOurs) && (!oldTheirs || oldTheirs===newTheirs)
+      && (oldOurs===newOurs || running.arrive('ours',pack(mineList),p ? playerName(p) : undefined,oursAbroad()))
+      && (oldTheirs===newTheirs || running.arrive('theirs',pack(theirList),f ? playerName(f) : undefined,defending()))) {
+      sceneKey=key;
+      return;
+    }
     sceneKey = key;
     tip.show(null); // the old scene's hover never says goodbye
     scene?.dispose();
-    const pack = (list: OwnedStruct[]) => list.map((s) => ({ id: s.id, type: s.typeId, realm: s.type!.category === 'fleet' ? realmOf(s) : undefined, roams: s.type!.category === 'fleet', label: beastName(s.typeId) }));
+    world.moved(false);
     scene = mountScene(canvas, (c) => K.skirmish(c, {
+      tooltip: tip.el,
       ours: pack(mineList), theirs: pack(theirList),
+      oursIsle: p?.planetId, theirsIsle: f?.planetId,
       // a nameless warden is "Warden 1-2", never a bare ledger mark
-      oursName: me() ? playerName(me()!) : undefined, theirsName: foe() ? playerName(foe()!) : undefined, hasFoe: !!foe(),
+      oursName: me() ? playerName(me()!) : undefined, theirsName: foe() ? playerName(foe()!) : undefined, hasFoe: !!targetPid,
       oursAbroad: oursAbroad(), theirsAbroad: defending(),
-      // the war bar hangs over the top of the sky: words that rise from the beasts stay below it
-      clearTop: () => Math.max(0, status.getBoundingClientRect().bottom - canvas.getBoundingClientRect().top),
-      onPick: (id: string | null) => { if (!id) return; if (mineList.some((s) => s.id === id)) chooseStriker(id); else chooseMark(id); },
+      onView: (m: boolean) => world.moved(m),
+      onPick: (id: string | null) => {
+        if (playing || !id || fallingSoon.has(id) || fallen.has(id)) return;
+        if (ourBeasts(me()).some((s) => s.id === id)) chooseStriker(id);
+        else if (theirBeasts(foe()).some((s) => s.id === id)) chooseMark(id);
+      },
       onHover: (id: string | null) => {
-        const o = mineList.find((s) => s.id === id), t = theirList.find((s) => s.id === id), s = o || t;
-        tip.show(s ? `${beastName(s.typeId)} · ${s.health} of ${s.type!.maxHealth} hearts` : null, o ? 'yours · click to strike with it' : 'theirs · click to mark it');
+        const o = id && me()?.structs.get(id), t = id && foe()?.structs.get(id), s = o || t;
+        if (s && (!alive(s) || fallingSoon.has(s.id))) { tip.show(null); return; }
+        if (!s) { tip.show(null); return; }
+        const name=beastName(s.typeId), max=s.type!.maxHealth;
+        tip.show(`${name} · ${s.health} of ${max} hearts`, o ? 'yours · click to strike with it' : 'theirs · click to mark it',
+          `${name} · ${s.health}/${max} ♥`);
       },
     }), (c) => { c.mark('a', atk); c.mark('t', mark); c.mark('g', guardId); if (view !== 'all') c.view(view); framer.soon(); });
   }
@@ -218,17 +312,58 @@ export function skirmish(ctx: Ctx): Screen {
    * upright, in the window above the panels; held sideways, left of the panel column. */
   function reframe() {
     const ctl = scene?.get();
-    if (!ctl?.frame || !canvas.isConnected) return;
+    if (!canvas.isConnected) return;
     const sideL = el.querySelector('.sk-left'), row = el.querySelector('.strike-row');
+    const sideways = matchMedia(PHONE_SIDEWAYS).matches;
     const g = openSky(canvas, {
-      window: matchMedia(PHONE_UPRIGHT).matches ? el.querySelector('.isle-window') : null,
-      tops: [bar.el, status], bottoms: [row],
-      sides: matchMedia(PHONE_SIDEWAYS).matches ? [status, row, sideL, theirs] : [sideL, theirs],
+      window: el.querySelector('.isle-window'),
+      tops: [bar.el, status], bottoms: [row, sideways ? document.querySelector('.path:has(.path-pill)') : null],
+      sides: sideways ? [status, row, sideL, theirs] : [sideL, theirs],
     });
-    // the two isles were framed for a gap about half the screen wide: stand back when it is narrower
-    if (g) ctl.frame(g.dx, g.dy, fitFor(g, 0.5, 1.4));
+    // The strike is the one panel that stays in World. Account for its
+    // live size, including a wrapped warning or the Fight on control.
+    if (g && world.on && !strike.hidden) {
+      const c = canvas.getBoundingClientRect(), b = strike.getBoundingClientRect();
+      if (b.left > c.left + c.width / 2) {
+        g.w = b.left - c.left - 6;
+        g.dx = (g.w - g.cw) / 2;
+      } else if (b.height > 0) {
+        const top = Math.min(g.ch * .1, world.el.getBoundingClientRect().bottom - c.top + 4);
+        g.h = Math.max(90, b.top - c.top - top - 6);
+        g.dy = top + (g.h - g.ch) / 2;
+      }
+    }
+    if (!ctl?.frame) {
+      paintedSky(canvas,g,me()?.structs.get(atk || '')?.typeId,foe()?.structs.get(mark || '')?.typeId);
+      return;
+    }
+    if (!g) return;
+    // A 38° vertical field of view spans 0.689 times the viewing distance.
+    // Leave room for the labelled front rank at the top and both near rims below.
+    const both = view === 'all';
+    const distance = (g.cw < g.ch ? 128 : 82) * (both ? 1 : .72);
+    const fit = Math.max(.82, (both ? 66 : 54) / g.w * g.ch / (.689 * distance), 34 / g.h * g.ch / (.689 * distance));
+    ctl.frame(g.dx, g.dy, fit, g);
   }
-  const framer = keepFramed(reframe);
+  const framer = keepFramed(reframe, bar.el);
+  // Scroll only the relevant list. scrollIntoView here would pull the entire page off the battle.
+  function revealPick(panel: HTMLElement) {
+    const row = panel.querySelector<HTMLElement>('.item[aria-pressed="true"]');
+    const list = row?.closest('ul');
+    if (!row || !list || list.scrollHeight <= list.clientHeight) return;
+    const b = row.getBoundingClientRect(), clip = list.getBoundingClientRect();
+    if (b.top < clip.top || b.bottom > clip.bottom) {
+      // Begin with a complete row rather than cutting a portrait in half at the header.
+      const offset = Math.min(b.top - (clip.height - b.height) / 2, clip.top + list.scrollHeight - clip.height - list.scrollTop);
+      const first = [...list.children].reverse().find((child) => child.getBoundingClientRect().top <= offset);
+      list.scrollTop += (first || row).getBoundingClientRect().top - clip.top;
+    }
+  }
+  const rosterResize = new ResizeObserver((entries) => {
+    for (const { target } of entries) revealPick(target as HTMLElement);
+  });
+  rosterResize.observe(ours);
+  rosterResize.observe(theirs);
   const offWorld = world.onChange(() => framer.soon());
   let fellAt = 0, remountLater = 0, firstWait = 0, left = false, guardId: string | null = null;
   const openedAt = Date.now();
@@ -238,13 +373,26 @@ export function skirmish(ctx: Ctx): Screen {
 
   /** The strike rite in flight for this warden, if any (one at a time: breath is shared). */
   const pendingStrike = (): TxJob | undefined => { const p = me(); return p ? txq.active.find((j) => j.playerId === p.playerId && j.msgs.some((m) => /MsgStructAttack$/.test(m.typeUrl))) : undefined; };
+  const canCancel = (job?: TxJob) => job?.status === 'waiting' || job?.status === 'queued';
+  const moving = (p:PlayerState) => !!pendingRide(p.playerId);
 
   /** The big button does the next thing: ride out when at home, strike when in their sky. */
   function press() {
     const p = me(), f = foe();
     if (!p || !f) return;
+    const job = pendingStrike();
+    // Another warden's blow must not steal the chance to cancel a waiting order.
+    if (job && canCancel(job)) {
+      txq.cancel(job.id);
+      if (fightOn) { fightOn = false; fightNote = 'Fight on rests: you called the blow off.'; sigs.strike = ''; }
+      paint(); return;
+    }
+    if (playing) return;
     if (won && won.pid === targetPid) { ctx.go('/hold'); return; }
+    if (moving(p)) return;
     if (!inFight()) {
+      if (!p.planetId || !f.planetId) return;
+      if (uncertain(p,f)) { scry(p,f); return; }
       const w = wyrmOf(p), g = w && alive(w) && !unguardedOk ? guardFor(p, w) : null;
       if (g && w && !guarding) { guardWyrm(g, w); return; }
       // a Wyrm on its last hearts rides only on a second, deliberate press: a raid rides on it
@@ -255,25 +403,19 @@ export function skirmish(ctx: Ctx): Screen {
     const wise = fightDefault();
     if (wise === 'guard') { const w = wyrmOf(p)!, g = guardFor(p, w)!; guardWyrm(g, w); return; }
     if (wise === 'home') { rideHome(); return; }
-    const job = pendingStrike();
-    if (job && ['queued', 'waiting'].includes(job.status)) {
-      txq.cancel(job.id);
-      // calling a blow off calls Fight on off too, or it would only strike again
-      if (fightOn) { fightOn = false; fightNote = 'Fight on rests: you called the blow off.'; sigs.strike = ''; }
-      paint(); return;
-    }
     unleash();
   }
   function rideOut() {
     const p = me(), f = foe();
     if (!p || !f) return;
+    if (uncertain(p,f)) { scry(p,f); return; }
     const full = skyFull(f.planet, p);
     if (full) { say(full); return; }
-    try { act.fleetMove(p, f.planetId); toast(`Your warband rides for ${playerName(f)}’s isle.`, 'player', 3000); } catch (e) { say(retellError((e as Error).message)); }
+    try { act.fleetMove(p, f.planetId, 'skirmish'); } catch (e) { say(retellError((e as Error).message)); }
   }
   function rideHome() {
     const p = me(); if (!p) return;
-    try { act.fleetMove(p, p.planetId); } catch (e) { say(retellError((e as Error).message)); }
+    try { act.fleetMove(p, p.planetId, 'skirmish'); } catch (e) { say(retellError((e as Error).message)); }
   }
   /** Trouble is told under the button, where the warden is looking. */
   function say(t: string) { if (strike.hidden) { toast(t, 'enemy', 7000); return; } strikeNote = t; paint(); }
@@ -371,7 +513,10 @@ export function skirmish(ctx: Ctx): Screen {
     const stop = (why: string) => { fightOn = false; fightNote = why; sigs.strike = ''; queueMicrotask(paint); };
     if (!inFight() || (won && won.pid === targetPid)) { stop(''); return; }
     // once their ward is broken the raid is won by holding their sky, not by striking: rest
-    if (oursAbroad() && !wardKeeper(foe())) { stop('Fight on rests: their ward is broken. Hold their sky while your chant plunders.'); return; }
+    const f=foe();
+    if (!f || uncertain(p,f)) { stop('Fight on rests until both warbands are in sight.'); return; }
+    if (moving(p)) { stop('Fight on rests while your warband rides.'); return; }
+    if (wardOpen()) { stop('Fight on rests. Their ward is broken. Hold their sky while your chant plunders.'); return; }
     if (pendingStrike() || unheard || guarding) return;
     const w = wyrmOf(p);
     // a Wyrm whose guard fell is guarded again before the next blow, as the big button would
@@ -431,14 +576,19 @@ export function skirmish(ctx: Ctx): Screen {
       const k = `${key}:${i}`;
       const bw = readBlow(e.data, k, (id) => typeOf(id));
       if (!bw) return;
-      // the same blow arrives twice (our settled rite and the live feed): know it by what it was
-      const sig = `${bw.attackerId}>${bw.shots.map((s) => `${s.targetId}:${s.targetHpAfter}:${s.evaded}:${s.damage}`).join(',')}:${bw.attackerHpAfter}`;
+      // Both the live feed and our settled rite can tell the same blow.
+      // A wound to the mark never repeats. Two evades or intercepted
+      // blows can leave identical hearts, so keep their receipt identity.
+      const wound = bw.shots.some(s => !s.evaded && !s.blockerId && (s.damage > 0 || s.targetFelled));
+      const sig = JSON.stringify([wound ? null : key.toUpperCase(), bw.attackerId, bw.attackerHpAfter,
+        bw.shots.map(s => [s.targetId, s.targetHpAfter, s.evaded, s.damage, s.blockerId, s.blockerHpAfter])]);
       if (toldKeys.has(sig)) return;
       const p = me(), f = foe();
       const party = new Set([p?.playerId, f?.playerId].filter(Boolean) as string[]);
       const touches = party.has(bw.attackerOwner) || bw.shots.some((s) => party.has(s.targetOwner));
       if (!touches) return;
       toldKeys.add(sig);
+      armed = null;
       if (scene?.get()) for (const sh of bw.shots) { if (sh.targetFelled) fallingSoon.add(sh.targetId); if (sh.blockerFelled && sh.blockerId) fallingSoon.add(sh.blockerId); }
       if (scene?.get() && bw.attackerFelled) fallingSoon.add(bw.attackerId);
       applyBlow(bw, height);
@@ -451,59 +601,146 @@ export function skirmish(ctx: Ctx): Screen {
       if (bw.attackerFelled) fell(bw.attackerId, bw.attackerType, bw.attackerOwner);
       if (told.length > 12) told.length = 12;
       show(bw, ours);
-      herald(bw, ours);
+      // Pull authoritative hearts immediately. Playback never delays the
+      // roster, Fight on, or the next legal move.
+      if (p) void empire.refresh(p.playerId);
+      if (f && f.playerId !== p?.playerId) void empire.refresh(f.playerId);
     });
     paintFray();
     paint();
   }
   const offTx = live.onTx((tx) => { if (tx.events.some((e) => e.type === 'EventAttack')) hear(tx.events, tx.hash || String(tx.height), tx.height); });
 
-  /** The blow in the sky: the bolt, the words that rise, the answers flying back, the fallen tumbling. */
-  function show(bw: Blow, ours: boolean) {
-    const ctl = scene?.get(); if (!ctl) return;
-    const sh = bw.shots[0]; if (!sh) return;
-    const color = ours ? 0xffc04a : 0xff5a3a, answer = ours ? 0xb49bff : 0x8fd8ff;
-    const onId = sh.blockerId || sh.targetId;
-    const fellThem = (id: string) => { fallingSoon.delete(id); if (fallen.has(id)) return; fallen.add(id); fellAt = Date.now(); window.setTimeout(() => ctl.fell(id), 380); };
-    ctl.strike(bw.attackerId, onId, { color, guided: bw.guided, miss: sh.evaded, done: () => {
-      if (sh.evaded) ctl.pop(sh.targetId, sh.evadedBy ? `${sh.evadedBy}!` : 'Turned aside', 'miss');
-      else if (sh.blockerId) { ctl.pop(sh.blockerId, sh.damage ? `−${sh.damage}` : 'No harm', 'guard'); ctl.pop(sh.targetId, 'Guarded', 'guard'); }
-      else ctl.pop(sh.targetId, sh.damage ? `−${sh.damage}` : 'No harm', sh.damage ? 'hit' : 'miss');
-      if (!sh.evaded) audio.bell(ours ? 220 : 174.6, 0.1, 1.1);
-      if (!sh.evaded && sh.damage >= 2) ctl.shake(0.45);
-      if (sh.targetFelled || sh.blockerFelled) ctl.shake(isWyrm(empire.ownerOf(sh.targetId)?.structs.get(sh.targetId)) ? 1.3 : 0.8);
-      if (sh.blockerFelled && sh.blockerId) { ctl.pop(sh.blockerId, 'Falls!', 'fell'); fellThem(sh.blockerId); }
-      if (sh.targetFelled) { ctl.pop(sh.targetId, 'Falls!', 'fell'); fellThem(sh.targetId); audio.bell(130.8, 0.18, 2.6); }
-      let delay = 320;
-      const back = (from: string, dmg: number) => { window.setTimeout(() => ctl.strike(from, bw.attackerId, { color: answer, dur: 0.55, done: () => ctl.pop(bw.attackerId, `−${dmg}`, 'back') }), delay); delay += 280; };
-      for (const c of sh.counters) if (c.dmg) back(c.by, c.dmg);
-      if (sh.back) back(sh.targetId, sh.back);
-      if (bw.cannon) back(sh.targetId, bw.cannon);
-      if (bw.attackerFelled) window.setTimeout(() => { ctl.pop(bw.attackerId, 'Falls!', 'fell'); fellThem(bw.attackerId); }, delay + 500);
-    } });
+  // Events can arrive faster than a bolt and its answer. Only the visual
+  // sequence waits. Every shot retains its own attacker, target and guard.
+  const shots: (() => void)[] = [];
+  let playing = false;
+  let incoming: { title: string; line: string; shot: string } | null = null;
+  let exchange: { ours: boolean; attacker: number; target: number; result: string; flight: string } | null = null;
+  function playNext() {
+    if (left) return;
+    const next = shots.shift();
+    if (next) { playing = true; next(); return; }
+    const ctl = scene?.get();
+    const release = () => {
+      exchange = null;
+      playing = false;
+      if (shots.length) playNext();
+      else queueMicrotask(paint);
+    };
+    // Leave the action disabled until both new figures are on their seals.
+    if (ctl?.engage()) ctl.after(.44, release);
+    else release();
   }
 
-  /** The moments that matter get the whole sky. */
-  function herald(bw: Blow, ours: boolean) {
-    const p = me(), f = foe();
-    const myWyrm = wyrmOf(p)?.id, theirWyrm = wyrmOf(f)?.id;
-    const felled = new Set<string>();
-    for (const s of bw.shots) { if (s.targetFelled) felled.add(s.targetId); if (s.blockerFelled && s.blockerId) felled.add(s.blockerId); }
-    if (bw.attackerFelled) felled.add(bw.attackerId);
-    if (theirWyrm && felled.has(theirWyrm)) {
-      audio.bell(523.25, 0.2, 3); window.setTimeout(() => audio.bell(783.99, 0.16, 3), 200);
-      if (defending()) proclaim('The raid is broken!', `${foeName()}’s Elder Wyrm falls over your isle. Their warband flees.`, 'gold');
-      else proclaim('Their Elder Wyrm falls!', `${foeName()}’s ward is broken. Hold their sky: your chant now plunders their wildroot.`, 'gold');
-    } else if (myWyrm && felled.has(myWyrm)) {
-      audio.stinger('vulnerable', 1);
-      proclaim('Your Elder Wyrm has fallen', defending() ? 'Your isle lies open to their chant.' : 'The raid is broken, and your warband limps home. A fallen Wyrm hatches anew at full hearts.', 'ember');
-    } else if (!ours && myWyrm && bw.shots.some((s) => s.targetId === myWyrm && !s.evaded && !s.blockerId && s.damage)) {
-      const w = p?.structs.get(myWyrm), left = bw.shots.find((s) => s.targetId === myWyrm)?.targetHpAfter ?? w?.health ?? 0;
-      if (left <= 2) toast(`Your Elder Wyrm is down to ${left} ${left === 1 ? 'heart' : 'hearts'}, and wounds never mend. If it falls, ${oursAbroad() ? 'the raid breaks' : 'your isle lies open'}.`, 'enemy', 6000);
+  function show(bw: Blow, ours: boolean) {
+    const ctl = scene?.get();
+    const theirWyrm = wyrmOf(foe())?.id, myWyrm = wyrmOf(me())?.id;
+    const defendingNow = defending(), name = foeName();
+    const herald = (id: string) => {
+      if (theirWyrm && id === theirWyrm) {
+        audio.bell(523.25, 0.2, 3);
+        ctl?.after(.2, () => audio.bell(783.99, 0.16, 3));
+        if (defendingNow) announce('The raid is broken!', name + '’s Elder Wyrm falls over your isle. Their warband flees.', 'gold');
+        else announce('Their Elder Wyrm falls!', 'The ward breaks. Stay for the plunder.', 'gold');
+      } else if (myWyrm && id === myWyrm) {
+        audio.stinger('vulnerable', 1);
+        announce('Your Elder Wyrm has fallen', defendingNow ? 'Your isle lies open to their chant.' : 'The raid is broken. Your warband limps home. A fallen Wyrm hatches anew at full hearts.', 'ember');
+      }
+    };
+    if (!ctl || !bw.shots.length) {
+      for (const sh of bw.shots) {
+        if (sh.targetFelled) herald(sh.targetId);
+        if (sh.blockerFelled && sh.blockerId) herald(sh.blockerId);
+      }
+      if (bw.attackerFelled) herald(bw.attackerId);
+      return;
     }
-    // a struck beast's hearts change on the ledger: read both wardens now, not at the next sweep
-    if (p) void empire.refresh(p.playerId);
-    if (f && f.playerId !== p?.playerId) void empire.refresh(f.playerId);
+    const color = ours ? 0xffc04a : 0xff5a3a, answer = ours ? 0xb49bff : 0x8fd8ff;
+    function fall(id: string) {
+      fallingSoon.delete(id);
+      if (fallen.has(id)) return;
+      fallen.add(id);
+      fellAt = Date.now();
+      herald(id);
+      ctl.pop(id, 'Falls!', 'fell');
+      ctl.after(.32, () => ctl.fell(id), 1.9);
+    }
+    bw.shots.forEach((sh, index) => shots.push(() => {
+      const last = index === bw.shots.length - 1;
+      const moved = ctl.engage(ours ? bw.attackerId : sh.targetId, ours ? sh.targetId : bw.attackerId, sh.blockerId || null);
+      const victim = sh.blockerId || sh.targetId;
+      const guard = sh.blockerId && sh.blockerType ? beastName(sh.blockerType) : '';
+      const beat = {
+        ours, attacker: bw.attackerType, target: sh.targetType, result: '',
+        flight: guard ? `${ours ? 'Their' : 'Your'} ${guard} steps in to guard.` : bw.guided ? 'A seeking blow closes in.' : 'The blow is in flight.',
+      };
+      exchange = beat;
+      queueMicrotask(paint);
+      if ((sh.targetFelled || sh.blockerFelled) && (victim === theirWyrm || victim === myWyrm)) {
+        incoming = {
+          title: (ours ? 'Your ' : name + '’s ') + beastName(bw.attackerType) + ' strikes',
+          line: 'The blow bears down on ' + (victim === myWyrm ? 'your' : name + '’s') + ' Elder Wyrm.',
+          shot: bw.guided ? 'Seeking blow' : 'Flung blow',
+        };
+        paintWarbar(me(), foe());
+        framer.soon();
+      }
+      tip.show(null);
+      ctl.after(moved ? .46 : 0, () => ctl.strike(bw.attackerId, victim, {
+        color, guided: bw.guided, miss: sh.evaded,
+        done: () => {
+          incoming = null;
+          const struck = (ours ? 'Their ' : 'Your ') + (guard || beastName(sh.targetType));
+          const fallen = sh.blockerFelled || sh.targetFelled;
+          beat.result = sh.evaded ? `${struck} evaded the blow.`
+            : `${struck} took ${sh.damage || 'no'} damage${guard ? ' guarding ' + beastName(sh.targetType) : ''}${fallen ? ' and fell' : ''}.`;
+          queueMicrotask(paint);
+          if (sh.evaded) ctl.pop(sh.targetId, sh.evadedBy ? sh.evadedBy + '!' : 'Turned aside', 'miss');
+          else if (sh.blockerId) {
+            ctl.pop(sh.blockerId, sh.damage ? '−' + sh.damage : 'No harm', 'guard');
+            ctl.pop(sh.targetId, 'Guarded', 'guard');
+          } else ctl.pop(sh.targetId, sh.damage ? '−' + sh.damage : 'No harm', sh.damage ? 'hit' : 'miss');
+          if (!sh.evaded) audio.bell(ours ? 220 : 174.6, 0.1, 1.1);
+          if (!sh.evaded && sh.damage >= 2) ctl.shake(.45);
+          const lethal = sh.targetFelled || sh.blockerFelled;
+          if (lethal) ctl.shake(sh.targetType === 1 ? 1.3 : .8);
+          if (sh.blockerFelled && sh.blockerId) fall(sh.blockerId);
+          if (sh.targetFelled) { fall(sh.targetId); audio.bell(130.8, .18, 2.6); }
+          else if (!ours && myWyrm === sh.targetId && !sh.evaded && !sh.blockerId && sh.damage && sh.targetHpAfter <= 2) {
+            const hp = sh.targetHpAfter;
+            toast(`Your Elder Wyrm is down to ${hp} ${hp === 1 ? 'heart' : 'hearts'}, and wounds never mend. If it falls, ${oursAbroad() ? 'the raid breaks' : 'your isle lies open'}.`, 'enemy', 6000);
+          }
+          let delay = .32;
+          const back = (from: string, dmg: number) => {
+            ctl.after(delay, () => ctl.strike(from, bw.attackerId, {
+              color: answer, dur: .55, done: () => ctl.pop(bw.attackerId, '−' + dmg, 'back'),
+            }));
+            delay += .28;
+          };
+          for (const c of sh.counters) if (c.dmg) back(c.by, c.dmg);
+          if (sh.back) back(sh.targetId, sh.back);
+          if (last && bw.cannon) back(sh.targetId, bw.cannon);
+          const answered = delay > .32 ? delay + .32 : 0;
+          if (last && bw.attackerFelled) ctl.after(answered, () => fall(bw.attackerId));
+          const recoil = last && bw.attackerFelled ? 1.95 : .54;
+          ctl.after(Math.max(lethal ? 1.95 : 0, answered + recoil), playNext, lethal || (last && bw.attackerFelled) ? 1.95 : 0);
+        },
+      }));
+    }));
+    if (!playing) playNext();
+  }
+
+  // Put the cry in the existing live war bar. Its current legal action
+  // and progress stay visible and no second card can cover the battle.
+  let notice: { title: string; line: string; tone: 'gold' | 'ember' } | null = null;
+  let noticeTimer = 0;
+  function announce(title: string, line: string, tone: 'gold' | 'ember') {
+    clearTimeout(noticeTimer);
+    notice = { title, line, tone };
+    paintWarbar(me(), foe());
+    framer.soon();
+    noticeTimer = window.setTimeout(() => { notice = null; paint(); }, 3600);
   }
 
   function paintFray() {
@@ -530,22 +767,29 @@ export function skirmish(ctx: Ctx): Screen {
   function paint() { if (!left) { keepFocus(el, paintNow); framer.soon(); } }
   function paintNow() {
     if (left) return; // a late ledger answer after leaving must not watch anyone again
-    const am = `${atk || ''}|${mark || ''}`;
-    if (am !== lastAM) { lastAM = am; strikeNote = ''; }
-    void resolveTarget();
+    resolveTarget();
     const p = me(), f = foe();
     if (p) { readingSince = 0; clearTimeout(slowCheck); }
     const ctl = scene?.get();
-    // fallen beasts tumble once (the ones the fray did not already fell)
-    for (const pl of [f, p]) if (pl) for (const s of pl.structs.values()) if (s.destroyed && !fallen.has(s.id) && !fallingSoon.has(s.id)) { fallen.add(s.id); if (ctl) { ctl.fell(s.id); fellAt = Date.now(); } }
+    // A warden's history can contain losses from before this fight.
+    // Leave time to tumble only if a model actually started its fall.
+    for (const pl of [f, p]) if (pl) for (const s of pl.structs.values()) {
+      if (!s.destroyed || fallen.has(s.id) || fallingSoon.has(s.id)) continue;
+      fallen.add(s.id);
+      if (ctl?.fell(s.id)) fellAt = Date.now();
+    }
     const list = allMoves();
     settlePicks(list);
+    const am = `${atk || ''}|${mark || ''}`;
+    if (am !== lastAM) { lastAM = am; strikeNote = ''; armed = null; }
     const a = p?.structs.get(atk || ''), t = f?.structs.get(mark || '');
     const r = a && t ? reach(a, t) : null;
     const fc: Forecast | null = a && t && r?.weapon ? forecast(a, t, r.weapon, f) : null;
     guardId = fc?.guard?.id || null;
     remountScene(p, f);
     const sc = scene?.get();
+    sc?.setIsle('ours', p?.planetId);
+    sc?.setIsle('theirs', f?.planetId);
     sc?.mark('a', atk); sc?.mark('t', mark); sc?.mark('g', guardId);
     // a warband over the other isle is drawn there, and flies when it rides
     sc?.abroad('ours', oursAbroad()); sc?.abroad('theirs', defending());
@@ -557,7 +801,6 @@ export function skirmish(ctx: Ctx): Screen {
     if (won && won.pid === targetPid && !inFight()) won.home = true;
     if (won && won.home && inFight()) won = null;
 
-    paintWarbar(p, f);
     paintOurs(p, list);
     paintTheirs(p, f, list);
     paintStrike(p, a, t, r, fc, list);
@@ -566,6 +809,19 @@ export function skirmish(ctx: Ctx): Screen {
 
   /** One section repaints only when what it says has changed. */
   const changed = (k: string, sig: string) => { if (sigs[k] === sig) return false; sigs[k] = sig; return true; };
+
+  function chant(p: PlayerState) {
+    const task = pow.active.find(x => x.kind === 'raid' && x.playerId === p.playerId && x.objectId === p.fleetId && x.planetId === p.fleet?.locationId);
+    if (p.restored) return { pct: null, note: 'Reading the raid' };
+    if (!task) return { pct: null, note: 'Awaiting raid bell' };
+    const met = pow.met(task);
+    const note = task.status === 'submitting' ? 'Sending' : wallet.state === 'locked' ? 'Unseal to continue'
+      : live.state !== 'live' ? 'Waiting for bells' : task.waits ? 'Checking ward'
+      : task.holdUntil && live.height < task.holdUntil ? 'Retry pending'
+      : !pow.settings.enabled && !met ? 'Chant paused' : !pow.settings.autoSubmit && met ? 'Auto-finish off'
+      : task.status === 'failed' ? 'Interrupted' : met ? 'Ready' : '';
+    return { pct: Math.round(pow.ripeness(task) * 100), note };
+  }
 
   /** Where the raid stands, what wins it, and the one thing to do next. */
   function paintWarbar(p: PlayerState | null, f: PlayerState | null) {
@@ -584,10 +840,19 @@ export function skirmish(ctx: Ctx): Screen {
       }
     } else if (won && won.pid === targetPid) {
       lines.push({ step: 4, title: won.seized > 0 ? 'Raid won!' : 'Raid won, but the cupboard was bare', line: (won.seized > 0 ? `${won.seized === 1 ? 'A sheaf of wildroot rides' : `${won.seized} sheaves of wildroot ride`} home with you. Brew ${won.seized === 1 ? 'it' : 'them'} before anyone takes ${won.seized === 1 ? 'it' : 'them'} back.` : 'Their isle held nothing unbrewed this time.') + tale(), tone: 'gold', act: ['Go to your Hold', () => ctx.go('/hold'), true] });
+    } else if (!p.planetId && !p.restored) {
+      lines.push({ title:'Your warband needs a home', line:'Choose Seek Isle in your Hold before you ride out.', tone:'calm', act:['Go to your Hold', () => ctx.go('/hold'), true] });
     } else if (!targetPid) {
       lines.push({ step: 0, title: 'Choose a hold to raid', line: 'Wardens with wildroot left unbrewed are worth the ride. Find one in the Sky Atlas.', tone: 'calm', act: ['Open the Atlas', () => ctx.go('/atlas'), true] });
     } else if (!f) {
-      lines.push({ step: 0, title: 'Scrying their hold…', line: 'Reading their beasts from the ledger.', tone: 'calm' });
+      const id=targetPid;
+      if (empire.watchFailed(id)) lines.push({ title:'Their Hold is out of sight', line:'Their ward and guards are unknown.', tone:'calm', act:['Scry again', () => void empire.refresh(id)] });
+      else lines.push({ step: 0, title: 'Scrying their hold…', line: 'Reading their beasts from the ledger.', tone: 'calm' });
+    } else if (!f.planetId && !inFight() && !f.restored) {
+      lines.push({ title:'This warden holds no isle', line:'Choose a rival with an isle in the Sky Atlas.', tone:'calm', act:['Open the Atlas', () => ctx.go('/atlas'), true] });
+    } else if (uncertain(p,f)) {
+      lines.push({ title:'The warbands are out of sight', tone:'calm', act:['Scry again', () => scry(p,f)],
+        line:inFight() ? 'Part of the field is hidden. Check who stands guard before striking.' : 'The ledger gave a partial answer. Check who stands guard before riding out.' });
     } else if (defending()) {
       const tw = wyrmOf(f);
       lines.push({ title: 'Raiders over your isle!', line: tw && alive(tw) ? `Fell ${foeName()}’s Elder Wyrm and their raid breaks. Until then they chant against your ward.` : `${foeName()}’s Elder Wyrm has fallen: their raid is broken.`, tone: 'ember', wyrm: tw, guards: tw ? guardsOf(tw, f) : [], warn: lowWyrm });
@@ -598,27 +863,41 @@ export function skirmish(ctx: Ctx): Screen {
     } else if (!oursAbroad()) {
       const keeper = wardKeeper(f), tw = wyrmOf(f);
       const loot = f.ore > 0 ? `their ${f.ore} ${f.ore === 1 ? 'sheaf' : 'sheaves'} of wildroot` : 'whatever wildroot they leave unbrewed';
-      lines.push({ step: 1, title: `Raid ${foeName()}’s hold`, line: keeper ? `Ride out, fell their Elder Wyrm, and your chant carries off ${loot}. While you are away, your own hold stands unguarded.` : `Their Elder Wyrm ${tw && alive(tw) ? 'is away' : 'has fallen'}: their ward is open. Ride out and your chant carries off ${loot}.`, tone: 'gold', wyrm: keeper ? tw : null, guards: keeper && tw ? guardsOf(tw, f) : [], warn: wounded });
+      const goal = keeper ? 'Fell their Elder Wyrm' : 'Their ward is open. Ride out';
+      const warning = 'Your hold stays unguarded while you’re away.';
+      lines.push({ step: 1, title: `Raid ${foeName()}’s hold`, line: `${goal} to plunder ${loot}. ${warning}`, tone: 'gold', wyrm: keeper ? tw : null, guards: keeper && tw ? guardsOf(tw, f) : [], warn: wounded });
     } else {
       const keeper = wardKeeper(f), tw = wyrmOf(f);
-      const task = pow.active.find((x) => x.kind === 'raid' && x.playerId === p.playerId);
-      const pctDone = task ? Math.round(pow.ripeness(task) * 100) : null;
       if (keeper) {
         const g = guardsOf(keeper, f);
         lines.push({ step: 2, title: `Fell ${foeName()}’s Elder Wyrm`, line: g.length ? `Their ${g.map((x) => beastName(x.typeId)).join(' and ')} ${g.length > 1 ? 'guard' : 'guards'} it and ${g.length > 1 ? 'take' : 'takes'} the blows meant for it. While their Wyrm stands, their ward holds and the plunder waits.` : 'While it stands, their ward holds and the plunder waits.', tone: 'ember', act: ['Ride home', rideHome], wyrm: tw, guards: g, warn: lowWyrm });
       } else {
-        lines.push({ step: 3, title: 'Their ward is broken: plundering!', line: f.ore > 0 ? `Hold their sky until your chant lands: ${f.ore} ${f.ore === 1 ? 'sheaf' : 'sheaves'} of wildroot to carry off.` : 'Their isle holds no wildroot unbrewed right now; your chant takes whatever is there when it lands.', tone: 'gold', act: ['Ride home', rideHome], plunder: pctDone, warn: lowWyrm });
+        lines.push({ step: 3, title: 'Their ward is broken', line: f.ore > 0 ? `Stay to seize ${f.ore} ${f.ore === 1 ? 'sheaf' : 'sheaves'} of wildroot.` : 'No wildroot yet. Your chant takes any that ripens.', tone: 'gold', act: ['Ride home', rideHome], warn: lowWyrm });
       }
     }
     const L = lines[0];
+    if (incoming && !won) {
+      Object.assign(L, incoming, { tone: 'ember', plunder: null, wyrm: null });
+      if (L.step === 3) L.step = 2;
+    } else if (notice && !won) {
+      Object.assign(L, notice);
+      if (notice.tone==='gold') L.wyrm=null;
+    }
+    // The ward can fall before the ledger starts a raid clock. Reserve
+    // the same row for that wait, then show the real chant as it matures.
+    const progress = p && f && !incoming && !won && oursAbroad() && (L.step===3 || notice?.tone==='gold') ? chant(p) : null;
+    L.plunder = progress?.pct;
+    if (progress && notice?.tone==='gold' && f?.ore) L.line = `Stay to seize ${f.ore} ${f.ore===1 ? 'sheaf' : 'sheaves'} of wildroot.`;
+    const lowerHome = !strike.hidden && (sBtn.dataset.tut==='home' || sDanger.querySelector('[data-order="home"]'));
+    if (lowerHome && L.act?.[0]==='Ride home') L.act = undefined;
     // a Wyrm without a guard, in a fight or about to ride: one tap sets the best one beside it
-    const wg = myW && alive(myW) && !(won && won.pid === targetPid) && f && (inFight() || L.step === 1) ? guardFor(p!, myW) : null;
+    const wg = myW && alive(myW) && !(won && won.pid === targetPid) && f && ((!sDanger.childElementCount && inFight()) || L.step === 1) ? guardFor(p!, myW) : null;
     // the plunder bar moves every few seconds: it is updated in place, never by a rebuild under the cursor
-    const sig = JSON.stringify([L.step, L.title, L.line, L.tone, L.act?.[0], L.wyrm?.health, L.wyrm?.id, (L.guards || []).map((g) => g.id + g.health), L.plunder != null, L.warn, !!p && !defending(), wg?.id, guarding, unguardedOk, inFight()]);
+    const sig = JSON.stringify([L.step, L.title, L.line, L.tone, incoming?.shot, progress?.note, L.act?.[0], L.wyrm?.health, L.wyrm?.id, (L.guards || []).map((g) => g.id + g.health), L.plunder != null, L.warn, !!p && !defending(), wg?.id, guarding, unguardedOk, inFight()]);
     if (!changed('warbar', sig)) { if (L.plunder != null && plunderBar && plunderPct) { plunderBar.style.width = Math.max(4, L.plunder) + '%'; plunderPct.textContent = `${L.plunder}%`; } return; }
     clear(status);
     plunderBar = L.plunder != null ? h('i', { style: { width: Math.max(4, L.plunder) + '%' } }) : null;
-    plunderPct = L.plunder != null ? h('span', { class: 'mono', 'aria-hidden': 'true' }, `${L.plunder}%`) : null;
+    plunderPct = L.plunder != null ? h('span', { class: 'mono' }, `${L.plunder}%`) : null;
     const steps: [string, number][] = [['Choose a foe', 0], ['Ride out', 1], ['Fell their Wyrm', 2], ['Plunder', 3]];
     const at = L.step ?? -1;
     const stepper = p && !defending() && L.step != null ? h('ol', { class: 'stepper', 'aria-label': 'Raid steps' }, ...steps.map(([label, i]) => {
@@ -631,10 +910,12 @@ export function skirmish(ctx: Ctx): Screen {
         h('div', { class: 'wb-text' },
           h('p', { class: 'wb-title' }, L.title),
           h('p', { class: 'wb-line' }, L.line),
+          incoming && !won ? h('p', { class: 'wb-incoming' }, glyph('skirmish', 14), incoming.shot) : null,
           L.wyrm && alive(L.wyrm) ? h('p', { class: 'wb-wyrm' }, h('span', { class: 'k' }, 'Their Elder Wyrm'),
             h('span', { class: 'hearts', role: 'img', 'aria-label': `vigor ${L.wyrm.health} of ${L.wyrm.type!.maxHealth}` }, hearts(L.wyrm.health, L.wyrm.type!.maxHealth)),
             ...(L.guards || []).map((g) => h('span', { class: 'wb-guard' }, glyph('ward', 13), `${beastName(g.typeId)} guards it`, h('span', { class: 'hearts', role: 'img', 'aria-label': `vigor ${g.health} of ${g.type!.maxHealth}` }, hearts(g.health, g.type!.maxHealth))))) : null,
-          plunderBar && plunderPct ? h('p', { class: 'wb-plunder' }, h('span', { class: 'k' }, 'Plunder chant'), h('span', { class: 'bar' }, plunderBar), plunderPct) : null,
+          progress ? h('p', { class: 'wb-plunder' }, h('span', { class: 'k' }, 'Plunder chant'),
+            progress.note ? h('span', null, progress.note) : plunderBar ? h('span', { class: 'bar' }, plunderBar) : null, plunderPct) : null,
           L.warn ? h('p', { class: 'wb-warn' }, icon(ICON.warn, 14), L.warn) : null,
           wg ? h('p', { class: 'wb-guardme' }, glyph('ward', 14), h('span', null, 'Your Elder Wyrm stands unguarded.'),
             h('button', { type: 'button', class: 'btn small', disabled: guarding, onclick: () => guardWyrm(wg, myW!) }, guarding ? 'Setting the guard…' : `Guard it with your ${beastName(wg.typeId)}`, h('span', { class: 'cost' }, `${wg.type!.defendChangeCharge} breath`)),
@@ -690,16 +971,17 @@ export function skirmish(ctx: Ctx): Screen {
       : h('span', null, 'No beasts ride with you yet. ', h('a', { href: '/hold' }, 'Summon one at your Hold'), '.')));
     // the Wyrm first: every raid rides on it
     const sorted = [...mine].sort((x, y) => Number(isWyrm(y)) - Number(isWyrm(x)));
-    ours.append(h('ul', { class: 'list' }, ...sorted.map((s) => {
+    ours.append(h('ul', { class: 'list scroll-y' }, ...sorted.map((s) => {
       const n = list.filter((m) => m.a.id === s.id).length;
       const t = s.type!;
       const g = guardsOf(s, p);
       const sub = `${REALM_NAME[realmOf(s)]} · ${!s.online ? 'slumbering' : !t.primaryWeaponCharge ? 'cannot strike' : inFight() ? (n ? `${n} in reach` : 'nothing in reach') : `strikes for ${t.primaryWeaponCharge} breath`}${g.length ? ` · guarded by ${g.map((x) => beastName(x.typeId)).join(', ')}` : ''}`;
       return h('li', null, h('button', { type: 'button', class: 'item' + (atk === s.id ? ' on' : ''), 'data-key': 'ours:' + s.id, 'aria-pressed': String(atk === s.id), onclick: () => chooseStriker(s.id) },
-        h('span', { class: 'l' }, h('span', { class: 'gem', style: { background: REALM_COLOR[realmOf(s)] } }),
+        h('span', { class: 'l' }, portrait(s.typeId, 34),
           h('span', { style: { minWidth: '0' } }, h('span', { class: 'nm' }, beastName(s.typeId), isWyrm(s) ? h('span', { class: 'badge wyrm' }, 'heart of the raid') : null), h('span', { class: 'sub' }, sub))),
         h('span', { class: 'hearts', role: 'img', 'aria-label': `vigor ${s.health} of ${t.maxHealth}` }, hearts(s.health, t.maxHealth))));
     })));
+    revealPick(ours);
   }
 
   function paintTheirs(p: PlayerState | null, f: PlayerState | null, list: Move[]) {
@@ -723,11 +1005,11 @@ export function skirmish(ctx: Ctx): Screen {
     if (!changed('theirs', sig)) return;
     clear(theirs);
     theirs.append(h('h2', { class: 'display', style: { marginBottom: '8px', color: 'var(--ember-ink)' } }, f ? `${playerName(f)}’s hold` : 'Their hold'));
-    if (f && !foes.length) theirs.append(h('p', { class: 'empty' }, 'Nothing stands on their isle.'));
+    if (f && !foes.length) theirs.append(h('p', { class: 'empty' }, warbandKnown(f) && f.planet ? 'Nothing stands on their isle.' : 'Still scrying their hold…'));
     // their Wyrm first, then its guards, then whatever strikes, then hallows
     const rank = (r: typeof rows[number]) => (isWyrm(r.s) ? 0 : r.guarding ? 1 : r.s.type!.category === 'fleet' ? 2 : 3);
     rows.sort((x, y) => rank(x) - rank(y));
-    theirs.append(h('ul', { class: 'list' }, ...rows.map((r) => {
+    theirs.append(h('ul', { class: 'list scroll-y' }, ...rows.map((r) => {
       const s = r.s, hallow = s.type!.category === 'planet';
       const craft = WARD_CRAFT[s.type!.unitDefenses] && s.type!.unitDefenses !== 'noUnitDefenses' ? WARD_CRAFT[s.type!.unitDefenses] : '';
       const tags = [hallow ? 'Hallow' : REALM_NAME[realmOf(s)], s.hidden ? 'Veiled' : '', craft && !s.hidden ? craft : ''].filter(Boolean).join(' · ');
@@ -735,7 +1017,7 @@ export function skirmish(ctx: Ctx): Screen {
         : r.why ? h('span', { class: 'reach none' }, r.why.soar ? `Your Wyrm can soar into ${inRealm(r.why.soar)} to reach it` : retellError(r.why.why)) : null;
       const off = !r.strikers.length && !(r.why && r.why.soar);
       return h('li', null, h('button', { type: 'button', class: 'item foe' + (mark === s.id ? ' mark' : '') + (off ? ' far' : ''), 'data-key': 'theirs:' + s.id, 'aria-pressed': String(mark === s.id), title: off && r.why ? retellError(r.why.why) : '', onclick: () => chooseMark(s.id) },
-        h('span', { class: 'l' }, h('span', { class: 'gem', style: { background: hallow ? 'var(--gold)' : REALM_COLOR[realmOf(s)] } }),
+        h('span', { class: 'l' }, portrait(s.typeId, 34),
           h('span', { style: { minWidth: '0' } },
             h('span', { class: 'nm' }, beastName(s.typeId),
               isWyrm(s) ? h('span', { class: 'badge foe-wyrm' }, 'keeps their ward') : null,
@@ -745,6 +1027,7 @@ export function skirmish(ctx: Ctx): Screen {
             reachLine)),
         h('span', { class: 'hearts', role: 'img', 'aria-label': `vigor ${s.health} of ${s.type!.maxHealth}` }, hearts(s.health, s.type!.maxHealth))));
     })));
+    revealPick(theirs);
   }
 
   /** Hearts with the ones a blow would take shown going. */
@@ -780,11 +1063,13 @@ export function skirmish(ctx: Ctx): Screen {
   /** The chosen blow, told before it is struck. */
   function paintStrike(p: PlayerState | null, a?: OwnedStruct, t?: OwnedStruct, r?: ReturnType<typeof reach> | null, fc?: Forecast | null, list: Move[] = []) {
     // a won raid is told by the war bar; the strike waits until the warband rides again
-    strike.hidden = !targetPid || !p || !!(won && won.pid === targetPid);
+    const f = foe(), myW = wyrmOf(p);
+    strike.hidden = !targetPid || !p?.planetId || (!!f && !f.planetId && !inFight()) || !!(won && won.pid === targetPid);
     const best = suggestion(list);
     const isBest = !!(best && a && t && best.a.id === a.id && best.t.id === t.id);
+    const plundering = !!wardOpen() && !exchange;
     // what of theirs can strike your Elder Wyrm (and the striker) while you hang over their isle, by realm reach
-    const f = foe(), myW = wyrmOf(p), foes = theirBeasts(f);
+    const foes = theirBeasts(f);
     const answer = a && fc && isWyrm(a) && inFight() ? fc.backMax : 0;
     const exW = p && f && myW && alive(myW) ? exposure(myW, foes, p, answer) : null;
     const exA = p && f && a && !isWyrm(a) && alive(a) ? exposure(a, foes, p) : null;
@@ -794,19 +1079,36 @@ export function skirmish(ctx: Ctx): Screen {
     const g = danger && myW ? guardFor(p!, myW) : null;
     const exSig = (ex: Exposure | null) => ex && [ex.on.id, ex.on.health, ex.on.ambit, ex.blows, ex.falls, ex.guard?.id, ex.by.map((b) => b.s.id + ':' + b.dmg)];
     const sig = JSON.stringify([!!p, targetPid, a?.id, a?.health, a?.ambit, a?.online, t?.id, t?.health, t?.hidden, r?.why, fc && [fc.land, fc.dmg, fc.fell, fc.fellMark, fc.backMax, fc.lost, fc.guard?.id, fc.guard?.health, fc.verdict.text], isBest, inFight(), view, strikeNote, won?.pid,
-      exSig(exW), exSig(exA), asleep, f?.fleet?.status, danger, g?.id, guarding, oursAbroad()]);
+      exSig(exW), exSig(exA), asleep, f?.fleet?.status, danger, g?.id, guarding, oursAbroad(), playing, exchange, plundering]);
     if (!changed('strike', sig)) return;
-    clear(sHead); clear(sBody); clear(sNote); clear(sDanger);
-    const name = (s: OwnedStruct, mine: boolean) => `${mine ? 'Your' : `${foeName()}’s`} ${beastName(s.typeId)}`;
+    clear(sHead); clear(sBrief); clear(sBody); clear(sNote); clear(sDanger);
+    const fighter = (type: number, owner: string) => [
+      portrait(type, 36), h('span', null, h('small', null, owner), ' ', beastName(type)),
+    ];
+    const leftType = exchange ? exchange.ours ? exchange.attacker : exchange.target : a?.typeId;
+    const rightType = exchange ? exchange.ours ? exchange.target : exchange.attacker : t?.typeId;
     sHead.append(
       h('p', { class: 'fc-who' },
-        h('span', { class: 'fc-a' }, a ? name(a, true) : 'Choose a striker'),
-        h('span', { class: 'fc-arrow', 'aria-hidden': 'true' }, icon(ICON.arrow, 16)),
-        h('span', { class: 'fc-t' }, t ? name(t, false) : 'choose a mark'),
-        isBest ? h('span', { class: 'badge best' }, 'wisest blow') : best && a && t ? h('button', { type: 'button', class: 'btn small ghost fc-best', onclick: () => { atk = best.a.id; mark = best.t.id; chose = false; paint(); } }, 'Suggest a blow') : null));
+        h('span', { class: 'fc-a' }, leftType ? fighter(leftType, 'Your') : 'Choose a striker'),
+        h('span', { class: exchange && !exchange.ours ? 'fc-arrow incoming' : 'fc-arrow' },
+          exchange ? h('span', { class: 'badge' }, exchange.result ? 'result' : 'in flight')
+            : plundering && a && t ? h('span', { class: 'badge' }, 'optional')
+            : isBest ? h('span', { class: 'badge best' }, 'wisest blow') : best && a && t
+            ? h('button', { type: 'button', class: 'btn small ghost fc-best', onclick: () => { atk = best.a.id; mark = best.t.id; chose = false; paint(); } }, 'Suggest a blow')
+            : null, icon(ICON.arrow, 17)),
+        h('span', { class: 'fc-t' }, rightType ? fighter(rightType, `${foeName()}’s`) : 'Choose a mark')));
     const exTone = (ex: Exposure) => (ex.falls ? 'bad' : ex.by.length && ex.blows !== Infinity && !asleep ? 'warn' : 'good');
-    if (a && t && fc) {
+    if (exchange) {
+      sBrief.append(h('p', { class: 'fc-blow' }, glyph('skirmish', 16), exchange.result || exchange.flight));
+    } else if (a && t && fc) {
       const on = fc.hitsOn, guarded = on.id !== t.id;
+      const damage = fc.dmg.max === fc.dmg.min ? String(fc.dmg.max) : `${fc.dmg.min}–${fc.dmg.max}`;
+      const hit = fc.land >= 0.995 ? '' : `${pct(fc.land)} to hit · `;
+      const counter = fc.backMax ? `up to ${fc.backMax} in return` : 'no counterattack';
+      sBrief.append(h('p', { class: 'fc-blow' }, glyph('skirmish', 16),
+        h('span', null, guarded ? `Hits their ${beastName(on.typeId)} (guard) · ` : '', hit, h('strong', null, `${damage} damage`), ` · ${counter}`)));
+      if (fc.lost > 0 || fc.fell > 0 || fc.verdict.tone === 'futile') sBrief.append(h('p', { class: 'fc-verdict ' + fc.verdict.tone }, fc.verdict.text));
+      if (isWyrm(a) && fc.backMax > 0 && fc.lost < 0.995) sBrief.append(h('p', { class: 'fc-wound' }, 'Your Elder Wyrm’s wounds never mend.'));
       const chip = (k: string, v: string, tone = '', sub?: string) => h('span', { class: 'fc-chip ' + tone }, h('span', { class: 'k' }, k), h('span', { class: 'v' }, v), sub ? h('span', { class: 's' }, sub) : null);
       // "Hits back" is this blow's answer; "Their blows" is what can strike your Wyrm while you stay
       const theirBlows = exW ? (!inFight() && f?.fleet?.status === 'away' ? chip('Their blows', 'none home', 'good', 'their warband is abroad')
@@ -816,7 +1118,7 @@ export function skirmish(ctx: Ctx): Screen {
       sBody.append(
         h('div', { class: 'fc-chips' },
           chip('Lands', fc.land >= 0.995 ? 'always' : `${pct(fc.land)}`, fc.land < 0.5 ? 'bad' : ''),
-          chip(guarded ? `Hits their ${beastName(on.typeId)}` : 'Deals', fc.dmg.max === fc.dmg.min ? `${fc.dmg.max}` : `${fc.dmg.min}–${fc.dmg.max}`, guarded ? 'guard' : ''),
+          chip(guarded ? `Hits their ${beastName(on.typeId)}` : 'Deals', damage, guarded ? 'guard' : ''),
           fc.fell > 0 ? chip(guarded ? 'Fells the guard' : 'Fells it', fc.fell >= 0.995 ? 'yes' : pct(fc.fell), 'good')
             : chip('Leaves it at', `${Math.max(1, on.health - fc.dmg.max)} ♥`),
           chip('Hits back', fc.backMax ? `up to ${fc.backMax}` : 'none', fc.lost > 0 ? 'bad' : fc.backMax ? 'warn' : 'good', 'this blow only'),
@@ -828,36 +1130,49 @@ export function skirmish(ctx: Ctx): Screen {
         h('p', { class: 'fc-why' },
           fc.dodgeBy && fc.land < 0.995 ? `${fc.dodgeBy} turns aside ${Math.round((1 - fc.land) * 3) === 2 ? 'two' : 'some'} of every three ${fc.arm.guided ? 'seeking' : 'flung'} blows. ` : '',
           fc.stone ? `Stone-skin softens it by ${fc.stone}. ` : fc.cracks ? 'It cracks stone-skin. ' : '',
-          ...fc.back.map((b) => `${b.why === 'guard' ? `Their ${beastName(b.by.typeId)} (a guard)` : b.why === 'spire' ? 'Their Thunder Spire' : 'It'} strikes back for ${b.dmg}${b.why === 'mark' ? ' if it lives' : ''}. `)),
-        h('p', { class: 'fc-verdict ' + fc.verdict.tone }, fc.verdict.text),
-        // said before the first wound, not after: a struck Wyrm keeps its wounds for good
-        isWyrm(a) && fc.backMax > 0 && fc.lost < 0.995 ? h('p', { class: 'fc-wound' }, `Its answer can cost your Elder Wyrm up to ${fc.backMax} ${fc.backMax === 1 ? 'heart' : 'hearts'}, and wounds never mend.`) : '');
+          ...fc.back.map((b) => `${b.why === 'guard' ? `Their ${beastName(b.by.typeId)} (a guard)` : b.why === 'spire' ? 'Their Thunder Spire' : 'It'} strikes back for ${b.dmg}${b.why === 'mark' ? ' if it lives' : ''}. `)));
     } else if (a && t && r && !r.weapon) {
-      sBody.append(h('p', { class: 'fc-verdict fair' }, retellError(r.why)));
+      sBrief.append(h('p', { class: 'fc-verdict fair' }, retellError(r.why)));
       if (r.soar) {
-        sBody.append(h('p', { class: 'fc-why' }, `The big button soars it there (${a.type!.moveCharge} breath); then strike.`));
+        sBrief.append(h('p', { class: 'fc-why' }, `Soar there for ${a.type!.moveCharge} breath, then strike.`));
         // where it soars to, other beasts of theirs may reach it: say so before it goes
         const there = exposure({ ...a, ambit: r.soar }, foes, p);
-        sBody.append(h('p', { class: 'fc-exposed ' + exTone(there) }, there.by.length
+        sBrief.append(h('p', { class: 'fc-exposed ' + exTone(there) }, there.by.length
           ? `In ${inRealm(r.soar)}, their ${kinds(there.by.map((b) => b.s))} can reach it${there.blows === Infinity ? ', but cannot hurt it' : `: ${blowsWord(there.blows)} would fell it`}.`
           : `In ${inRealm(r.soar)}, nothing of theirs can reach it.`));
       }
     } else if (p && targetPid) {
-      sBody.append(h('p', { class: 'fc-why' }, !ourBeasts(p).length ? 'No beasts ride with you yet.' : 'Choose a beast of yours, then one of theirs: the blow is told here before you strike.'));
+      sBrief.append(h('p', { class: 'fc-why' }, !ourBeasts(p).length ? 'No beasts ride with you yet.' : 'Choose a beast of yours, then one of theirs to preview a blow.'));
     }
     // what can strike your Wyrm while you stay, whatever blow is chosen; when it could fall before your next
     // blow, that is said first and loudest, with the safe moves beside it
-    const alsoA = exA && exA.by.length && exA.blows !== Infinity ? ` Their ${kinds(exA.by.map((b) => b.s))} can reach your ${beastName(exA.on.typeId)} too: ${blowsWord(exA.blows)} would fell it.` : '';
+    const vulnerable = exA && exA.by.length && exA.blows !== Infinity ? exA : null;
+    const alsoA = vulnerable ? ` Their ${kinds(vulnerable.by.map((b) => b.s))} can reach your ${beastName(vulnerable.on.typeId)} too: ${blowsWord(vulnerable.blows)} would fell it.` : '';
+    if (!exchange && exW) sBody.append(h('p', { class: 'fc-exposed ' + exTone(exW) }, icon(ICON.warn, 14), h('span', null, exposedLine(exW, answer, asleep), alsoA)));
+    if (plundering && t && fc && a) {
+      const enemy = exW?.by.some(b => b.s.id === t.id && b.dmg) ? 'your Elder Wyrm'
+        : exA?.by.some(b => b.s.id === t.id && b.dmg) ? 'your ' + beastName(a.typeId) : '';
+      sBrief.append(h('p', { class: 'fc-risk' }, glyph('ward', 16),
+        enemy ? `Their ${beastName(t.typeId)} can strike ${enemy} ${asleep ? 'if they wake' : 'while you wait'}.` : 'You can plunder without another blow.'));
+    }
+    const warning = danger && myW ? `Your Wyrm (${myW.health} ${myW.health === 1 ? 'heart' : 'hearts'}) could fall before your next blow.` : '';
     if (danger && exW && myW) {
       sDanger.append(h('div', { class: 'fc-danger', role: 'group', 'aria-label': 'Your Elder Wyrm is in danger' },
-        h('p', null, h('b', null, 'Your Elder Wyrm could fall before your next blow. '),
-          `Their ${kinds(exW.by.map((b) => b.s))} can reach it ${defending() ? 'over your isle' : 'here'}, and ${answer ? 'this blow’s answer and ' : ''}one blow from each would fell it.`, alsoA),
+        h('p', null, h('b', null, warning)),
         h('div', { class: 'fc-danger-act' },
-          oursAbroad() ? h('button', { type: 'button', class: 'btn small gold', 'data-tut': 'home', onclick: () => rideHome() }, 'Ride home') : null,
-          g ? h('button', { type: 'button', class: 'btn small', disabled: guarding, onclick: () => guardWyrm(g, myW) }, guarding ? 'Setting the guard…' : `Guard your Wyrm with your ${beastName(g.typeId)}`, h('span', { class: 'cost' }, `${g.type!.defendChangeCharge} breath`)) : null)));
-    } else if (exW) sBody.append(h('p', { class: 'fc-exposed ' + exTone(exW) }, icon(ICON.warn, 14), h('span', null, exposedLine(exW, answer, asleep), alsoA)));
-    const say = danger && myW ? `${myW.id}:${myW.health}` : '';
-    if (say !== dangerSaid) { dangerSaid = say; sAlert.textContent = say ? `Your Elder Wyrm could fall before your next blow.${oursAbroad() ? ' Ride home and it lives to raid again.' : ''}` : ''; }
+          oursAbroad() ? h('button', { type: 'button', class: 'btn small gold', 'data-tut': 'home', 'data-order': 'home', onclick: () => rideHome() }, 'Ride home') : null,
+          g ? h('button', { type: 'button', class: 'btn small', 'data-order': `guard:${g.id}:${myW.id}`, disabled: guarding, onclick: () => guardWyrm(g, myW) }, guarding ? 'Setting the guard…' : `Guard your Wyrm with your ${beastName(g.typeId)}`, h('span', { class: 'cost' }, `${g.type!.defendChangeCharge} breath`)) : null)));
+    } else if (!exchange && exW && !plundering) {
+      const when = answer ? 'After the counterattack' : defending() ? 'Here' : oursAbroad() ? 'While you stay' : 'On arrival';
+      const risk = exW.blows === Infinity ? 'Enemy strikes can’t hurt your Wyrm.' : !exW.blows ? 'The counterattack could fell your Wyrm.'
+        : `${when}, ${exW.blows} ${exW.blows === 1 ? 'blow' : 'blows'} could fell your Wyrm.`;
+      const strikerRisk = vulnerable ? ` Your ${beastName(vulnerable.on.typeId)} could fall in ${blowsWord(vulnerable.blows)}.` : '';
+      sBrief.append(h('p', { class: 'fc-risk ' + exTone(exW) }, glyph('ward', 16), h('span', null, risk, strikerRisk)));
+    }
+    details.hidden = !sBody.childElementCount;
+    readout.scrollTop = 0;
+    const say = warning && oursAbroad() ? warning + ' Ride home to retreat.' : warning;
+    if (say !== dangerSaid) { dangerSaid = say; sAlert.textContent = say; }
     if (strikeNote) sNote.append(h('p', { class: 'inline-err', role: 'alert' }, icon(ICON.warn, 15), h('span', null, strikeNote)));
     // the camera
     clear(viewSeg);
@@ -871,29 +1186,46 @@ export function skirmish(ctx: Ctx): Screen {
     const r = a && t ? reach(a, t) : null;
     const job = pendingStrike();
     const breath = p ? empire.charge(p) : 0;
-    let label = 'Unleash', sub = '', disabled = true, fill = 0, why = '';
+    let label = 'Unleash', sub = '', disabled = true, fill = 0, why = '', order = '';
     if (!p) why = wallet.active?.playerId ? 'Your warband is still being read.' : 'Swear the oath first.';
     else if (won && won.pid === targetPid) { label = 'Go to your Hold'; sub = 'brew what you carried home'; disabled = false; }
     else if (!f) why = targetPid ? 'Reading their hold…' : 'Choose a foe in the Sky Atlas first.';
+    else if (moving(p)) { label = 'Warband riding…'; sub = 'Waiting for the ledger'; }
+    else if (!inFight() && uncertain(p,f)) { label = 'Ride out'; why = 'Scry both warbands before riding out.'; }
     else if (!inFight() && !(wyrmOf(p) && alive(wyrmOf(p)!) && wyrmOf(p)!.online)) { label = 'Ride out'; why = wyrmOf(p) && alive(wyrmOf(p)!) ? 'Your Elder Wyrm slumbers: wake it at your Hold to ride.' : 'No raid can ride without an Elder Wyrm: hatch a new one at your Hold.'; }
     // their sky holds one raider at a time: say so before the ride, not after the ledger refuses it
     else if (!inFight() && !guarding && skyFull(f.planet, p)) { label = 'Ride out'; why = skyFull(f.planet, p)!; }
     else if (!inFight() && guarding) { label = 'Setting the guard…'; sub = 'then ride out'; }
-    else if (!inFight() && !unguardedOk && wyrmOf(p) && guardFor(p, wyrmOf(p)!)) { const g = guardFor(p, wyrmOf(p)!)!; label = 'Guard your Wyrm'; sub = `with your ${beastName(g.typeId)} · ${g.type!.defendChangeCharge} breath · then ride out`; disabled = false; }
+    else if (!inFight() && !unguardedOk && wyrmOf(p) && guardFor(p, wyrmOf(p)!)) {
+      const w = wyrmOf(p)!, g = guardFor(p, w)!;
+      order = `guard:${g.id}:${w.id}`;
+      label = 'Guard your Wyrm'; sub = `with your ${beastName(g.typeId)} · ${g.type!.defendChangeCharge} breath · then ride out`; disabled = false;
+    }
     else if (!inFight() && armed?.key === 'ride') { label = 'Ride out anyway?'; sub = `your Elder Wyrm has ${wyrmOf(p)!.health} ${wyrmOf(p)!.health === 1 ? 'heart' : 'hearts'} · press again to ride`; disabled = false; armWarn = `Ride out anyway? Their beasts can reach your Elder Wyrm over their isle, and it has only ${wyrmOf(p)!.health} ${wyrmOf(p)!.health === 1 ? 'heart' : 'hearts'} left. ${NO_MENDING} Press again to ride.`; }
-    else if (!inFight()) { label = p.fleet?.status === 'away' ? `Ride to ${foeName()}’s isle` : 'Ride out'; sub = (wyrmOf(p)?.health ?? 9) <= 2 ? `your Elder Wyrm has only ${wyrmOf(p)!.health} ${wyrmOf(p)!.health === 1 ? 'heart' : 'hearts'}` : 'you can only strike from their sky'; disabled = false; }
+    else if (!inFight()) {
+      label = p.fleet?.status === 'away' ? `Ride to ${foeName()}’s isle` : 'Ride out';
+      const cost = r?.weapon && a ? (r.weapon === 'primaryWeapon' ? a.type!.primaryWeaponCharge : a.type!.secondaryWeaponCharge) : null;
+      sub = (wyrmOf(p)?.health ?? 9) <= 2 ? `your Elder Wyrm has only ${wyrmOf(p)!.health} ${wyrmOf(p)!.health === 1 ? 'heart' : 'hearts'}`
+        : !wardKeeper(f) && !chose ? 'Their ward is open · hold their sky'
+        : cost != null ? `Strike after arrival · ${cost} breath` : 'You can strike after arrival';
+      disabled = false;
+    }
     else if (job) {
       const cost = job.chargeCost || 0;
-      if (job.status === 'waiting' || job.status === 'queued') { label = 'Gathering breath…'; sub = cost && breath < cost ? `${breath} of ${cost} · ${bellsAsTime(cost - breath)} · press to call it off` : 'press to call it off'; fill = cost ? Math.min(1, breath / cost) : 0; disabled = false; }
+      if (canCancel(job)) { label = 'Gathering breath…'; sub = cost && breath < cost ? `${breath} of ${cost} · ${bellsAsTime(cost - breath)} · press to call it off` : 'press to call it off'; fill = cost ? Math.min(1, breath / cost) : 0; disabled = false; }
       else { label = 'Striking…'; sub = 'the blow is on the wind'; fill = 1; }
     } else if (fightDefault() === 'guard') {
-      const g = guardFor(p, wyrmOf(p)!)!; label = 'Guard your Wyrm'; sub = `with your ${beastName(g.typeId)} · ${g.type!.defendChangeCharge} breath · it stands unguarded`; disabled = false;
+      const w = wyrmOf(p)!, g = guardFor(p, w)!;
+      order = `guard:${g.id}:${w.id}`;
+      label = 'Guard your Wyrm'; sub = `with your ${beastName(g.typeId)} · ${g.type!.defendChangeCharge} breath`; disabled = false;
     } else if (fightDefault() === 'home') {
+      order = 'home';
       label = 'Ride home'; sub = `your Elder Wyrm has ${wyrmOf(p)!.health} ${wyrmOf(p)!.health === 1 ? 'heart' : 'hearts'}: save it`; disabled = false;
     } else if (wardOpen() && !chose && !suggestion()) {
-      const task = pow.active.find((x) => x.kind === 'raid' && x.playerId === p.playerId);
-      const pc = task ? Math.round(pow.ripeness(task) * 100) : null;
-      label = 'Plundering…'; sub = `hold their sky${pc != null ? ` · ${pc}%` : ''} · nothing left to strike that matters`; fill = pc != null ? pc / 100 : 0;
+      const { pct:pc, note } = chant(p);
+      label = 'Hold their sky';
+      sub = 'Plunder chant · ' + (note || `${pc}%`);
+      fill = pc != null ? pc / 100 : 0;
     } else if (!a) why = 'Choose a striker from your warband.';
     else if (!t) why = 'Choose a mark in their hold.';
     else if (!a.online) why = `Your ${beastName(a.typeId)} slumbers: wake it at your Hold.`;
@@ -908,10 +1240,41 @@ export function skirmish(ctx: Ctx): Screen {
         armWarn = `Unleash anyway? This blow will ${sure ? '' : 'likely '}fell your Elder Wyrm: ${fc ? `the answer strikes for up to ${fc.backMax}, and it has ${a.health} ${a.health === 1 ? 'heart' : 'hearts'}` : 'it cannot take the answer'}. If it falls, the raid breaks. Press again to strike anyway.`;
       }
     }
+    if (canCancel(job)) {
+      disabled = false;
+      if (!inFight() || won) { label = 'Call off strike'; sub = 'Gathering breath…'; }
+    } else if (playing) {
+      disabled = true;
+      label = 'In the fray';
+      sub = 'Next strike after this exchange';
+      fill = 0;
+    }
+    const optional = !disabled && label==='Unleash' && !!wardOpen();
+    if (optional) label = 'Optional strike';
+    // An order can change when a queued action clears or an exchange ends,
+    // without a new forecast. Keep every distinct escape in reach.
+    if (sDanger.childElementCount) {
+      for (const action of sDanger.querySelectorAll<HTMLButtonElement>('button[data-order]')) {
+        const duplicate = !disabled && action.dataset.order === order;
+        if (action.hidden === duplicate) continue;
+        action.hidden = duplicate;
+        if (action.dataset.order === 'home') {
+          if (duplicate) delete action.dataset.tut;
+          else action.dataset.tut = 'home';
+        }
+      }
+    }
+    const next = job && canCancel(job) ? 'cancel-' + job.id : [label,order,p?.playerId,targetPid,atk,mark].join('|');
+    if (disabled || next !== intent) {
+      if (held) held = false;
+      spaceHeld = false;
+    }
+    intent = next;
     sBtnLabel.textContent = label; sBtnSub.textContent = sub;
-    sBtn.dataset.tut = /^(Ride|Guard|Setting)/.test(label) ? 'ride' : 'unleash';
+    sBtn.dataset.tut = !disabled && order === 'home' ? 'home' : /^(Ride|Guard|Setting)/.test(label) ? 'ride' : 'unleash';
     // Fight on only makes sense in their sky (or defending your own)
-    fightOnBtn.hidden = !inFight() || !!(won && won.pid === targetPid);
+    fightOnBtn.hidden = !inFight() || !!(won && won.pid === targetPid) || (!fightOn && !!wardOpen());
+    fightOnBtn.disabled = !fightOn && (playing || !p || !f || uncertain(p,f) || moving(p));
     fightOnBtn.setAttribute('aria-pressed', String(fightOn));
     fightOnBtn.classList.toggle('on', fightOn);
     if (fightOn && !why) { const m = autoMove(allMoves()); why = m ? `Fighting on: next, your ${beastName(m.a.typeId)} strikes their ${beastName(m.t.typeId)} when breath fills.` : ''; }
@@ -919,16 +1282,20 @@ export function skirmish(ctx: Ctx): Screen {
     if (!fightOn && fightNote && !why) why = fightNote;
     fightOnTick();
     sBtn.disabled = disabled;
+    sBtn.classList.toggle('optional', optional);
     sBtn.classList.toggle('waiting', !!job || (fill > 0 && fill < 1));
     sBtn.classList.toggle('deadly', /anyway\?$/.test(label));
     // a button that has turned from striking to keeping safe (guard the Wyrm, take it home) wears gold, not ember,
     // so a warden pressing again and again sees at once that it no longer strikes
-    sBtn.classList.toggle('safe', /^(Guard your Wyrm|Ride home)/.test(label));
+    sBtn.classList.toggle('safe', /^(Guard your Wyrm|Ride home|Hold their sky)/.test(label));
     sBtn.style.setProperty('--fill', String(fill));
     sBtn.setAttribute('aria-label', sub ? `${label}: ${sub}` : label);
     // why the button waits, in one line
     const w = why ? why : '';
     if (sPending.textContent !== w) sPending.textContent = w;
+    // A danger warning can take over Ride home. Resolve the live order
+    // before the war bar so there is always exactly one way back.
+    paintWarbar(p, f);
   }
   let view: Side | 'all' = 'all';
 
@@ -938,6 +1305,6 @@ export function skirmish(ctx: Ctx): Screen {
   paintFray();
   return {
     el, title: 'Skirmish',
-    leave: () => { left = true; framer.dispose(); offWorld(); world.dispose(); clearTimeout(slowCheck); clearTimeout(firstWait); offWon(); offTx(); settleOffs.forEach((f) => f()); pendingClaims.forEach(releaseClaim); clearTimeout(remountLater); offs.forEach((f) => f()); scene?.dispose(); tip.dispose(); bar.dispose(); for (const w of watched) empire.unwatch(w); },
+    leave: () => { left = true; shots.length = 0; clearTimeout(noticeTimer); rosterResize.disconnect(); framer.dispose(); offWorld(); world.dispose(); clearTimeout(slowCheck); clearTimeout(firstWait); offWon(); offTx(); settleOffs.forEach((f) => f()); pendingClaims.forEach(releaseClaim); clearTimeout(remountLater); offs.forEach((f) => f()); scene?.dispose(); tip.dispose(); bar.dispose(); for (const w of watched) empire.unwatch(w); },
   };
 }

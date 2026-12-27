@@ -2,6 +2,7 @@
  * read the scene through its test handle, and measure what the warden actually sees. */
 import { decodePng, measure } from './png.mjs';
 import { sleep } from './cdp.mjs';
+import { launchFirefox } from './bidi.mjs';
 
 export const ROUTES = { gate: '#/', hold: '#/hold', bestiary: '#/bestiary', atlas: '#/atlas', skirmish: '#/skirmish', leyweave: '#/leyweave', grimoire: '#/grimoire' };
 /** Storage that marks every first-visit moment as already seen, so a check meets the screen, not the tutorial. */
@@ -9,19 +10,43 @@ export const QUIET = { 'wyrmhold.prologue': 'seen', 'wyrmhold.tour.hold': 'seen'
 /** Console noise that is not the game's fault. */
 export const ALLOW = [/\[vite\]/, /favicon/, /fonts\.g(oogleapis|static)\.com/, /ERR_INTERNET_DISCONNECTED/, /net::ERR_NAME_NOT_RESOLVED/, /WebGL: INVALID_|GL Driver Message/, /GroupMarkerNotSet|Automatic fallback to software WebGL/, /\[Deprecation\]/, /the sky's music|AudioContext/, /KHR_parallel_shader_compile/, /^\[network\] Failed to load resource: the server responded with a status of 404/];
 
-export async function openGame(page, appUrl, route = '#/', { storage = QUIET, viewport, sworn = false, playerId, waitBoot = true, media } = {}) {
+export async function freshOrigin(page, appUrl, { storage = QUIET, viewport, media } = {}) {
   // a fresh target every time: nothing of the last screen (contexts, workers, timers) survives
   await page.recycle();
-  if (viewport) await page.setViewport(viewport.width, viewport.height, { mobile: !!viewport.mobile });
+  if (viewport) await page.setViewport(viewport.width, viewport.height, { mobile: !!viewport.mobile, scale: viewport.scale });
   if (media) await page.emulateMedia(media);
   // land on the origin first, so storage can be written before the game boots (and the last check's
   // keys and saved wardens are gone: every check meets a browser that has never seen the game)
   await page.goto(appUrl + 'qa/blank.html');
   await page.eval(`localStorage.clear(); sessionStorage.clear(); const st = ${JSON.stringify(storage)}; for (const k in st) localStorage.setItem(k, st[k]); for (const db of ['wyrmhold-keys', 'wyrmhold-cache']) await new Promise((r) => { const q = indexedDB.deleteDatabase(db); q.onsuccess = q.onerror = q.onblocked = r; setTimeout(r, 500); });`);
+}
+
+export async function openGame(page, appUrl, route = '#/', { storage = QUIET, viewport, sworn = false, playerId, waitBoot = true, media } = {}) {
+  await freshOrigin(page,appUrl,{ storage, viewport, media });
   await page.goto(appUrl + route);
   if (waitBoot) await page.waitFor(`!document.getElementById('boot') || document.getElementById('boot').classList.contains('gone')`, { what: 'the boot veil to lift', timeout: 60000 });
   if (sworn) await swear(page, playerId);
   return page;
+}
+
+/** Firefox BiDi cannot change this preference on an individual page.
+ * Use an isolated profile and verify the preference before measuring. */
+export async function withReducedMotion(page, url, route, options, inspect) {
+  let firefox;
+  if (page.kind === 'firefox') {
+    await page.goto(url + 'qa/blank.html');
+    firefox = await launchFirefox({prefs:{'ui.prefersReducedMotion':1}});
+  }
+  try {
+    const view = firefox ? await firefox.newPage() : page;
+    await openGame(view, url, route, {...options, media:{'prefers-reduced-motion':'reduce'}});
+    if (!await view.eval("matchMedia('(prefers-reduced-motion: reduce)').matches"))
+      throw Error('The browser did not apply reduced motion');
+    await inspect(view);
+  } finally {
+    if (firefox) await firefox.close();
+    else await page.emulateMedia({});
+  }
 }
 
 /** Give the browser a soulstone bound to a warden the mock ledger maps every address to. */
