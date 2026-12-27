@@ -78,9 +78,10 @@ body[data-route="brood"] #app > .bb {
   .bb[data-phase=striking] .bb-summary,.bb[data-phase=replay] .bb-summary { text-align:left; }
 }
 @media(max-height:580px) and (orientation:landscape) {
-  body[data-route="brood"] #app > .bb { grid-template-rows:auto minmax(0,1fr); grid-template-columns:minmax(0,1fr) min(45vw,410px); padding-inline:var(--safe-left) var(--safe-right); }
-  .bb-bar { padding:4px; grid-column:1/-1; }
-  .bb-deck { min-height:0; max-height:none; padding:7px 10px max(var(--safe-bottom),8px); gap:6px; display:block; border:0; }
+  /* The bar and sky share one column. Only the outer grid needs the notch insets. */
+  body[data-route="brood"] #app > .bb { grid-template-rows:auto minmax(0,1fr); grid-template-columns:minmax(0,1fr) min(45vw,48%,410px); padding-inline:var(--safe-left) var(--safe-right); }
+  .bb-bar { padding:4px; grid-column:1; }
+  .bb-deck { grid-column:2; grid-row:1/-1; min-height:0; max-height:none; padding:7px 10px max(var(--safe-bottom),8px); gap:6px; display:flex; min-width:0; border:0; }
   .bb-moves,.bb-acts { margin-top:8px; }
   .bb-move { min-height:45px; padding:3px 5px; }
   .bb-acts { position:sticky; bottom:0; background:#0d142a; }
@@ -112,10 +113,6 @@ body[data-route="brood"] #app > .bb {
 @media(max-width:760px) and (orientation:portrait) { .bb-deck { height:min(392px,60dvh); } }
 @media(max-width:760px) and (orientation:portrait) and (max-height:650px) { .bb-deck { height:min(338px,66dvh); } }
 @media(max-height:580px) and (orientation:landscape) {
-  .bb-bar { position:absolute; top:var(--safe-top); left:var(--safe-left); right:calc(var(--safe-right) + min(45vw,410px)); z-index:1; }
-  body[data-route="brood"] #app > .bb { grid-template-rows:minmax(0,1fr); }
-  .bb-sky { margin-top:53px; }
-  .bb-deck { display:flex; min-width:0; }
   .bb-deck>* { flex-shrink:0; }
   .bb-moves,.bb-acts { margin-top:0; }
   .bb-acts { margin-top:auto; }

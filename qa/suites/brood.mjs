@@ -26,10 +26,23 @@ export default async function(t, ctx) {
   await t.test('brood smoke · portrait and short landscape keep every blow tappable', 'S0', async c=>{
     await openGame(p,ctx.app.url,'#/brood/siren',{viewport:{width:390,height:844,mobile:true}});
     await awake(p);
-    for(const [w,h] of [[390,844],[844,320],[320,560],[768,1024],[1024,768]]) {
+    for(const [w,h] of [[390,844],[844,320],[852,343],[320,560],[768,1024],[1024,768]]) {
+      // iPhone 15 Pro with Safari's bars visible. A second inset on the
+      // battle picker used to hide most of its title while still passing hit tests.
+      const notch = w === 852;
+      await p.eval(`const root=document.querySelector('.bb');
+        root.style.setProperty('--safe-left','${notch ? 59 : 0}px');
+        root.style.setProperty('--safe-right','${notch ? 59 : 0}px');
+        root.style.setProperty('--safe-bottom','${notch ? 21 : 0}px')`);
       await p.setViewport(w,h,{mobile:true}); await sleep(580);
       await p.screenshot(c.evidencePath('phone-'+w+'.png'));
-      const misses=await p.eval(`[...document.querySelectorAll('.bb-move,.bb-fire,.bb-bar select')].filter(b=>{const r=b.getBoundingClientRect(); return r.left < -1 || r.right>innerWidth+1 || !b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))}).map(b=>b.innerText)`);
+      if (notch) {
+        const aligned = await p.eval(`const bar=document.querySelector('.bb-bar').getBoundingClientRect();
+          const sky=document.querySelector('.bb-sky').getBoundingClientRect();
+          return Math.abs(bar.left-sky.left)<1 && Math.abs(bar.right-sky.right)<1 && Math.abs(bar.bottom-sky.top)<1`);
+        expect.ok(aligned, 'picker uses the full width of the battlefield');
+      }
+      const misses=await p.eval(`[...document.querySelectorAll('.bb-move,.bb-fire,.bb-bar select,.bb-tool')].filter(b=>{const r=b.getBoundingClientRect(); return r.left < -1 || r.right>innerWidth+1 || !b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))}).map(b=>b.innerText)`);
       expect.eq(misses.length,0,w+' × '+h+' hidden actions',misses);
     }
     expect.noErrors(p.errors(ALLOW),'console');
