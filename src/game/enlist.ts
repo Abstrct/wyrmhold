@@ -4,7 +4,6 @@
  * survives a reload (the pending request is kept and resumed on boot). */
 import { wallet } from '../wallet/wallet';
 import { explore, joinGuild } from './onboard';
-import { lcd } from '../chain/lcd';
 import { empire } from './empire';
 import { toast } from '../core/dom';
 import { audio } from '../core/audio';
@@ -26,12 +25,20 @@ type Pending = Pick<Enlistment, 'index' | 'name' | 'guildId' | 'guildName'>;
 
 let current: Enlistment | null = null;
 const listeners = new Set<() => void>();
-const emit = () => safeEach(listeners, (f) => f());
+// The oath may already be telling this news in an open dialog. Only
+// use a herald if the player closed it or is looking at another step.
+let reported = false;
+function emit() {
+  reported = false;
+  safeEach(listeners, (f) => f());
+  return reported;
+}
 
 export const enlisting = {
   get current(): Enlistment | null { return current; },
   get running(): boolean { return current?.status === 'running'; },
   onChange(f: () => void) { listeners.add(f); return () => listeners.delete(f); },
+  reported() { reported = true; },
 };
 
 /** Name a commander and join a guild. Makes the vault first when there is none. Resolves once the
@@ -93,25 +100,26 @@ async function work(p: Pending) {
   const live = () => current === job;
   const step = (s: string) => { if (!live()) return; job.steps = [...job.steps, s]; emit(); };
   try {
-    const pid = await joinGuild(p.index, p.guildId, p.name, step);
+    // A read can fail after the oath has landed. Resume from the known
+    // warden in that case, without sending the signup a second time.
+    const pid = wallet.account(p.index)?.playerId || await joinGuild(p.index, p.guildId, p.name, step);
     if (!live()) return;
     job.playerId = pid;
     // A player that landed while the page was closed may not have claimed its planet yet.
-    const pl = await lcd.player(pid).catch(() => null);
+    const seek = await explore(p.index, pid, live);
     if (!live()) return;
-    if (!pl?.Player?.planetId) { step('Seeking an isle'); explore(p.index, pid); }
+    if (seek) step('Seeking an isle');
     clear();
     job.status = 'done';
-    emit();
+    const told = emit();
     audio.stinger('secure', 0.6);
-    toast(`Welcome to ${p.guildName}, ${p.name}`, 'player', 5000);
+    if (!told) toast(`Welcome to ${p.guildName}, ${p.name}`, 'player', 5000);
     void empire.refresh(pid);
   } catch (e) {
     if (!live()) return;
     job.status = 'failed';
     job.error = (e as Error).message;
-    emit();
-    toast('The oath faltered: ' + job.error, 'enemy', 7000, { label: 'Retry', run: retryEnlist });
+    if (!emit()) toast(job.playerId ? job.error : 'The oath faltered: ' + job.error, 'enemy', 7000, { label: 'Retry', run: retryEnlist });
   }
 }
 

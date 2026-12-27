@@ -106,6 +106,7 @@ export default async function (t, ctx) {
       await page.waitFor(`/While you were away: Grimwald plundered your isle, your Elder Wyrm fell and 2 sheaves of wildroot were carried off/.test(document.querySelector('.gate-welcome')?.textContent || '')`, { what: 'the welcome to carry the news', timeout: 90000 })
         .catch(async (e) => { throw new (await import('../lib/report.mjs')).Failure(e.message, [await page.eval(`document.querySelector('.gate-welcome')?.textContent || ''`), await page.eval(`localStorage.getItem('wyrmhold.raidlog.${me.pid}')`)]); });
       expect.eq(await page.eval(`document.querySelector('.gate-welcome').getAttribute('aria-live')`), 'polite', 'the welcome is heard politely');
+      expect.ok(!/keeps watch/.test(await page.eval(`document.querySelector('.gate-welcome').textContent`)), 'the fallen Wyrm is no longer standing guard');
       // beasts that were already awake are never told as newly woken (a missed warband read once made them so)
       expect.ok(!/woke/.test(await page.eval(`document.querySelector('.gate-welcome').textContent`)), 'no beast already awake is told as woken');
       await page.screenshot(c.evidencePath('gate-welcome.png'));
@@ -228,6 +229,72 @@ export default async function (t, ctx) {
     const r = await page.eval(`const e = [...document.querySelectorAll('#heralds .herald')].find((x) => /A raider strikes your beast/.test(x.textContent)); const b = e.querySelector('button'); return { text: e.textContent, button: b.textContent, label: b.getAttribute('aria-label') }`);
     expect.ok(/beast\. Defend$/.test(r.text), 'the words end before the button begins', r.text);
     expect.eq(r.button, 'Defend', 'the button has its own name');
+  });
+  await t.test('returning with a partial warband or balance never invents a loss, a brew or a delve', 'S1', async (c) => {
+    const player = w.players.get(me.pid), grid = player.gridAttributes;
+    const ore = grid.ore, rocks = player.playerInventory.rocks, initial = rocks.amount;
+    const faults = L.faults.failPaths;
+    const key = 'wyrmhold.away.' + me.pid;
+    const P = "(await import('/src/game/empire.ts')).empire.commander";
+    const ready = () => page.waitFor(`document.querySelector('.gate-welcome')?.textContent && (await import('/src/game/away.ts')).awayReady('${me.pid}')`, { what: 'the Chronicle to be read' });
+    const greeting = () => page.eval("document.querySelector('.gate-welcome').textContent");
+    const leave = async () => {
+      await page.goto(ctx.app.url + 'qa/blank.html');
+      // Age only the recorded visit, keeping the actual balances and deeds.
+      await page.eval(`const s = JSON.parse(localStorage.getItem('${key}')); s.at -= 180000; localStorage.setItem('${key}', JSON.stringify(s));`);
+    };
+    try {
+      L.faults.failPaths = [/spendable_balances/, new RegExp('/fleet/' + me.fleetId + '$')];
+      await openGame(page, ctx.app.url, '#/');
+      await swearWithWords();
+      await ready();
+      expect.ok(await page.eval(`!${P}.fleet && ${P}.retained === null`), 'both readings unavailable');
+      expect.ok(!/hatch|Elder Wyrm|unguarded/i.test(await greeting()), 'no guess about a missing warband');
+      L.faults.failPaths = [/spendable_balances/, new RegExp('/struct/' + myWyrm.Struct.id + '$')];
+      await page.eval(`await (await import('/src/game/empire.ts')).empire.refresh('${me.pid}')`);
+      await page.waitFor(`!!${P}.fleet && !${P}.structs.has('${myWyrm.Struct.id}')`);
+      expect.ok(!/hatch|Elder Wyrm|unguarded/i.test(await greeting()), 'a missing command beast is not a fallen one');
+      await leave();
+      expect.ok(await page.eval(`JSON.parse(localStorage.getItem('${key}')).spendable == null`), 'no partial total is saved');
+
+      L.faults.failPaths = faults;
+      rocks.amount = String(BigInt(initial) + 1000000n);
+      await page.goto(ctx.app.url + '?return=1#/');
+      await ready();
+      expect.ok(!/alpha|woke|summoned|no raider came/i.test(await greeting()), 'no comparison against the incomplete visit');
+      await leave();
+      // A theft was recorded. The stores still ended one sheaf higher overall.
+      grid.ore = String(Number(ore) + 1);
+      rocks.amount = String(BigInt(rocks.amount) + 9007199254740993n);
+      await strike([theft(2), raidEv('raidSuccessful', 2), fleetEv(false)]);
+      await page.setViewport(390, 844, { mobile: true });
+      await page.goto(ctx.app.url + '?return=2#/');
+      await ready();
+      const news = await greeting();
+      expect.includes(news, 'alpha rose by 9,007,199,254.740993', 'even the last millionth is exact');
+      expect.includes(news, 'wildroot stores grew by 1 sheaf', 'only the net change');
+      expect.includes(news, '2 sheaves of wildroot were carried off', 'the confirmed event is kept');
+      expect.ok(!/brewed|delved|keeps watch/.test(news), 'no invented source or all-clear');
+      await page.waitFor(`document.getElementById('boot')?.classList.contains('gone') || !document.getElementById('boot')`);
+      await sleep(450);
+      await page.screenshot(c.evidencePath('away-return.png'));
+      await go(page, '#/hold'); await awake(page);
+      await page.waitFor(`document.querySelector('.away-card')?.innerText.includes('alpha rose')`);
+      const card = await page.eval(`document.querySelector('.away-card').innerText`);
+      expect.eq(card.split('2 sheaves').length, 2, 'a lone raid states its haul once');
+      expect.eq(card.split('9,007,199,254.740993').length, 2, 'the exact gain appears once');
+      expect.eq(card.split('grew by 1 sheaf').length, 2, 'one net increase on the card');
+      expect.ok(await page.eval(`const e = document.querySelector('.away-card'); e.scrollIntoView({block:'center'});
+        const rect = e.getBoundingClientRect();
+        return rect.left >= 0 && rect.right <= innerWidth && e.scrollWidth <= e.clientWidth + 1`), 'the entire report fits on a phone');
+      await sleep(450);
+      await page.screenshot(c.evidencePath('away-stores.png'));
+      expect.noErrors(page.errors([...ALLOW, /503|stumbled/]), 'no uncaught exceptions');
+    } finally {
+      rocks.amount = initial;
+      grid.ore = ore;
+      L.faults.failPaths = faults;
+    }
   });
   await page.close();
 }

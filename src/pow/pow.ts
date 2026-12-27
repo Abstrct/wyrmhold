@@ -54,6 +54,8 @@ export interface PowTask {
   waits?: string;
   createdAt: number;
   doneAt?: number;
+  /** Missing from the last reading, without a confirmed completion. */
+  interrupted?: boolean;
 }
 
 type Fn = () => void;
@@ -212,7 +214,19 @@ class PowEngine {
         // the ledger's current numbers (a retuned catalogue, a raised ward)
         const had = this.tasks.get(t.id);
         if (!had) this.tasks.set(t.id, t);
-        else { had.range = t.range; had.waits = t.waits; if (t.daily) had.daily = t.daily; }
+        else {
+          // A temporary gap in the warden or hallow reading can hide work
+          // for a bell. Only the exact same task can resume, and a confirmed
+          // completion stays retired even if a stale reading arrives later.
+          if (had.interrupted) {
+            had.interrupted = false;
+            had.status = 'idle';
+            had.doneAt = undefined;
+            had.account = t.account;
+            had.rate = 0;
+          }
+          had.range = t.range; had.waits = t.waits; if (t.daily) had.daily = t.daily;
+        }
       }
     }
     // a raid's isle owner is followed while the raid lasts: the chant waits on their Elder Wyrm
@@ -223,7 +237,7 @@ class PowEngine {
     // A task whose condition went away (built, clock reset, raid over) retires.
     for (const [id, t] of this.tasks) {
       if (!seen.has(id) && t.status !== 'submitting') {
-        if (t.status !== 'done') { t.status = 'done'; t.doneAt = t.doneAt ?? Date.now(); }
+        if (t.status !== 'done') { t.status = 'done'; t.interrupted = true; t.doneAt = Date.now(); }
         this.release(id);
         if (Date.now() - (t.doneAt || 0) > 10 * 60_000) this.tasks.delete(id);
       }
@@ -242,6 +256,9 @@ class PowEngine {
 
   /** Submit a task's best proof if the next block would take it and nothing stands in its way. */
   private speak(t: PowTask) {
+    // A restored view can show yesterday’s work. Wait for the fresh
+    // reading to reconcile it before putting anything in the queue.
+    if (empire.players.get(t.playerId)?.restored) return;
     if (!leader.isLeader || !this.settings.autoSubmit || !this.met(t) || t.waits || (t.holdUntil && live.height < t.holdUntil)) return;
     // the day has turned: this step can no longer be paid, and the ledger would only refuse it
     if (t.daily && live.now() >= t.daily.deadline) return;
@@ -254,6 +271,10 @@ class PowEngine {
       ? { fleetId: t.objectId, proof: t.best.hash, nonce: t.best.nonce }
       : { structId: t.objectId, proof: t.best.hash, nonce: t.best.nonce };
     const type = { build: 'MsgStructBuildComplete', mine: 'MsgStructOreMinerComplete', refine: 'MsgStructOreRefineryComplete', raid: 'MsgPlanetRaidComplete' }[t.kind];
+    // A reload restores the queue separately from the chants. Let an
+    // earlier completion for the same warden and subject settle first.
+    if (txq.active.some(j => j.playerId === t.playerId && j.msgs.some(m =>
+      m.typeUrl.endsWith(type) && (m.value.structId ?? m.value.fleetId) === t.objectId))) return;
     try {
       const job = txq.enqueue({ typeUrl: `/structs.structs.${type}`, value }, { account: t.account, playerId: t.playerId, source: 'pow', label: `${t.label} · chant of ${t.best.bits}`, front: true, maxAttempts: 2 });
       t.jobId = job.id;
@@ -427,7 +448,7 @@ function tasksFor(p: PlayerState, chain: string, signer?: number): PowTask[] {
   const d = p.daily;
   if (d) for (const kind of ['mine', 'refine'] as const) {
     const r = d[kind], s = p.structs.get(r.structId);
-    if (!r.job || !s?.type || !s.built || !s.online) continue;
+    if (!r.job || r.doneToday || !s?.type || s.destroyed || !s.built || !s.online || s.locationId !== p.planetId) continue;
     add({ kind, objectId: r.structId, planetId: p.planetId, challenge: r.job.challenge, blockStart: r.job.start, range: 0,
       daily: { step: r.job.step, of: r.of, limit: BigInt(d.limit), work: d.work, deadline: d.deadline },
       label: `${kind === 'mine' ? 'Delving' : 'Brewing'} chant · ${s.type.type}`, waits: dailyWaits(p, kind) });
@@ -446,8 +467,10 @@ function tasksFor(p: PlayerState, chain: string, signer?: number): PowTask[] {
 
 /** Why the ledger would refuse today's proof though the chant is sound: it keeps until they are gone. */
 function dailyWaits(p: PlayerState, kind: 'mine' | 'refine'): string | undefined {
-  if (p.planet?.Planet.locationListStart) return 'raiders hang over your isle';
-  if (kind === 'mine' ? num(p.planet?.gridAttributes?.ore) <= 0 : p.ore <= 0) return kind === 'mine' ? 'no wildroot is left in the ground' : 'no wildroot is left to brew';
+  const blocker = p.daily?.[kind].proofBlock;
+  if (blocker === 'under_raid' || p.planet?.Planet.locationListStart) return 'raiders hang over your isle';
+  if (blocker === 'no_ore' || (kind === 'mine' ? num(p.planet?.gridAttributes?.ore) <= 0 : p.ore <= 0))
+    return kind === 'mine' ? 'no wildroot is left in the ground' : 'no wildroot is left to brew';
   return undefined;
 }
 

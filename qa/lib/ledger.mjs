@@ -19,10 +19,23 @@ export const asEvent = (e) => ({ type: 'structs.structs.' + e.type, attributes: 
 
 export class Ledger {
   constructor(world) {
+    this.sockets = new Set();
+    this.grassSockets = new Set();
+    this.ticking = 0;
+    this.reset(world);
+  }
+
+  /** Start a fresh fixture on the same loopback servers and heartbeat. */
+  reset(world) {
+    this.dropSockets();
+    this.dropGrass();
     this.world = world;
+    this.paused = false;
+    this.broadcasts = 0;
+    this.chartPageLimit = undefined;
+    this.req = this.onBroadcast = this.onSimulate = null;
     this.faults = { down: false, latencyMs: 0, failPaths: [], failStatus: 503, wsDown: false };
     this.log = [];
-    this.sockets = new Set();
     this.txs = new Map();   // hash → { height, raw }
     /** Every rite struck on the live feed, as the node's indexer keeps it for its search (`GET /cosmos/tx/v1beta1/txs?query=`). */
     this.indexed = [];
@@ -30,10 +43,8 @@ export class Ledger {
     this.searches = [];
     this.sequences = new Map();
     this.refusals = [];   // txs sealed by one key for another's messages, as the ante handler refuses them
-    this.ticking = 0;
     this.onRequest = null;
     /* GRASS and the Guild API */
-    this.grassSockets = new Set();
     this.grassDown = false;
     /** guild id → session ids its API has signed in; every API read lands in `guildReads`. */
     this.guildSessions = new Map();
@@ -82,7 +93,7 @@ export class Ledger {
 
   /* ── bells ─────────────────────────────────────────────────────────── */
   tick() {
-    if (this.paused) return;
+    if (!this.world || this.paused) return;
     const w = this.world; w.height++;
     for (const t of this.txs.values()) if (!t.height) t.height = w.height;
     if (!this.faults.wsDown) this.broadcast({ jsonrpc: '2.0', id: 1, result: { query: "tm.event='NewBlock'", data: { type: 'tendermint/event/NewBlock', value: { block: { header: { height: String(w.height), time: new Date().toISOString() }, data: { txs: [] } } } } } });
@@ -171,6 +182,7 @@ export class Ledger {
 
   /* ── the LCD ───────────────────────────────────────────────────────── */
   async handle(req, res) {
+    const world = this.world;
     const url = new URL(req.url, 'http://x');
     const path = url.pathname;
     this.log.push({ method: req.method, path, q: url.search, at: Date.now() });
@@ -181,6 +193,8 @@ export class Ledger {
     if (this.faults.failPaths.some((re) => re.test(path))) return json(res, this.faults.failStatus, { code: 13, message: 'the keeper stumbled', details: [] });
     let body = '';
     if (req.method === 'POST') { try { for await (const c of req) body += c; } catch { return; } }
+    // A delayed request from a finished suite must never touch its successor.
+    if (this.world !== world) { res.destroy(); return; }
     this.req = req;
     try { return this.route(req.method, path, url.searchParams, body, res); }
     catch (e) { return json(res, 500, { code: 2, message: String(e && e.message || e) }); }
@@ -197,6 +211,23 @@ export class Ledger {
     if (ma) return this.guildApi(ma[1], ma[2] + (q.toString() ? '?' + q.toString() : ''), method, body, res);
     if (seg[0] === 'structs') {
       const [, kind, id] = seg;
+      // The chart seeks to the first needed key. Keys sort as bytes ("5-10"
+      // precedes "5-2") and a page starts at the key itself, inclusively.
+      if (!id && ['planet', 'fleet', 'struct', 'struct_attribute'].includes(kind)) {
+        const field = { planet:'Planet', fleet:'Fleet', struct:'Struct', struct_attribute:'structAttributeRecords' }[kind];
+        const rows = kind === 'planet' ? [...w.planets.values()].map(p => p.Planet)
+          : kind === 'fleet' ? [...w.fleets.values()]
+          : kind === 'struct' ? [...w.structs.values()].map(s => s.Struct)
+          : [...w.structs.values()].flatMap(s => ['health', 'status', 'blockStartBuild'].map((name, i) => ({
+            attributeId: i + '-' + s.Struct.id, value: String(s.structAttributes?.[name] || 0)
+          })));
+        const prefix = Buffer.from(q.get('pagination.key') || '', 'base64').toString();
+        const key = r => r.attributeId || r.id;
+        const limit = Math.min(this.chartPageLimit || Infinity, Number(q.get('pagination.limit') || 100));
+        const list = rows.filter(r => key(r) >= prefix).sort((a,b) => key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0);
+        const next_key = list[limit] ? Buffer.from(key(list[limit])).toString('base64') : null;
+        return json(res, 200, { [field]: list.slice(0, limit), pagination: { next_key, total: String(rows.length) } });
+      }
       const page = (rows, field) => { const limit = Number(q.get('pagination.limit') || 100), rev = q.get('pagination.reverse') === 'true'; const list = rev ? [...rows].reverse() : rows; return json(res, 200, { [field]: list.slice(0, limit), pagination: { next_key: null, total: String(rows.length) } }); };
       switch (kind) {
         case 'player': if (id) { const p = w.players.get(dec(id)); return p ? json(res, 200, p) : notFound(res, 'player'); } return page([...w.players.values()].map((p) => p.Player).filter((p) => !p.hidden), 'Player');

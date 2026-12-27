@@ -172,7 +172,12 @@ class Browser {
 }
 
 /** WebDriver key values for the keys the suites press. */
-const KEY = { Enter: '', Tab: '', Escape: '', ' ': ' ', Backspace: '', ArrowDown: '', ArrowUp: '', ArrowLeft: '', ArrowRight: '', Shift: '', Control: '', Alt: '', Meta: '' };
+// WebDriver key actions take one code point, including for named keys.
+const KEY = {
+  Enter: '\uE007', Tab: '\uE004', Escape: '\uE00C', ' ': ' ', Backspace: '\uE003',
+  End: '\uE010', Home: '\uE011', ArrowLeft: '\uE012', ArrowUp: '\uE013', ArrowRight: '\uE014', ArrowDown: '\uE015',
+  Shift: '\uE008', Control: '\uE009', Alt: '\uE00A', Meta: '\uE03D',
+};
 
 export class Page {
   constructor(browser) { this.b = browser; this.console = []; this.exceptions = []; this.requests = []; this.failed = []; this.kind = 'firefox'; }
@@ -209,7 +214,9 @@ export class Page {
     const r = await Promise.race([nav, sleep(timeout).then(() => 'timeout')]);
     if (r === 'timeout') throw new Error(`navigate ${url}: not complete after ${timeout}ms`);
   }
-  async reload() { await this.b.send('browsingContext.reload', { context: this.ctx, ignoreCache: true, wait: 'complete' }); }
+  // Firefox rejects the optional ignoreCache flag. A regular reload
+  // replaces the document and reloads the game from the same address.
+  async reload() { await this.b.send('browsingContext.reload', { context: this.ctx, wait: 'complete' }); }
   /** Evaluate an expression (may use await); returns its JSON value. Throws with the page's error. */
   async eval(expression, { timeout = 90000 } = {}) {
     const wrap = (body) => `(async () => { const __v = await (async () => { ${body} })(); return __v === undefined ? '"__undefined__"' : JSON.stringify(__v); })()`;
@@ -258,6 +265,12 @@ export class Page {
     await this.pointer(acts);
   }
   async key(key, { modifiers = 0 } = {}) {
+    // A visible tab can lose window focus on client-side navigation.
+    // Firefox still accepts keys there, but Tab loops over the first two
+    // elements without firing focusin until the window is active again.
+    if (key === 'Tab' && !(await this.eval('document.hasFocus()'))) {
+      await this.b.send('browsingContext.activate', { context: this.ctx });
+    }
     const mods = [modifiers & 8 && KEY.Shift, modifiers & 2 && KEY.Control, modifiers & 1 && KEY.Alt, modifiers & 4 && KEY.Meta].filter(Boolean);
     const v = KEY[key] || key;
     const acts = [...mods.map((m) => ({ type: 'keyDown', value: m })), { type: 'keyDown', value: v }, { type: 'keyUp', value: v }, ...mods.reverse().map((m) => ({ type: 'keyUp', value: m }))];

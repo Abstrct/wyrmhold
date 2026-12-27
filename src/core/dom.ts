@@ -3,7 +3,7 @@
 import { speak } from '../lore';
 import { url } from './nav';
 
-type Kind = '' | 'player' | 'enemy' | 'warn';
+type Kind = '' | 'player' | 'enemy' | 'warn' | 'receipt';
 type Props = Record<string, unknown>;
 type Child = Node | string | number | null | undefined | false | Child[];
 
@@ -45,11 +45,13 @@ export function keepFocus(box: Element, rebuild: () => void) {
 
 /** A modal veil keeps the keyboard: focus goes in (to `first`, else its first control), Tab wraps inside it,
  * Escape closes it, and closing gives focus back to whatever opened it. Call once the veil is in the page. */
-export function holdFocus(veil: HTMLElement, first?: HTMLElement | null) {
+export function holdFocus(veil: HTMLElement, first?: HTMLElement | null, closed?: () => void) {
   const opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
-  const controls = () => [...veil.querySelectorAll<HTMLElement>('button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])')]
-    .filter((e) => !e.hasAttribute('disabled') && e.getClientRects().length > 0);
-  requestAnimationFrame(() => (first && first.isConnected ? first : controls()[0])?.focus());
+  const controls = () => [...veil.querySelectorAll<HTMLElement>('button, a[href], input, select, textarea, summary, [tabindex]')]
+    .filter((e) => e.tabIndex >= 0 && !e.matches(':disabled') && !e.closest('[inert]') && e.getClientRects().length > 0);
+  // Focus in the opening gesture, before a second key can reach the
+  // page behind the dialog. This also lets the phone open its keypad.
+  (first?.isConnected && first.getClientRects().length ? first : controls()[0])?.focus();
   veil.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') { e.preventDefault(); veil.remove(); return; }
     if (e.key !== 'Tab') return;
@@ -62,38 +64,81 @@ export function holdFocus(veil: HTMLElement, first?: HTMLElement | null) {
   new MutationObserver((_, mo) => {
     if (veil.isConnected) return;
     mo.disconnect();
-    if (opener?.isConnected) opener.focus({ preventScroll: true });
+    if (opener?.isConnected && document.activeElement === document.body) opener.focus({ preventScroll: true });
+    closed?.();
   }).observe(document.body, { childList: true });
 }
 
-function tray(): HTMLElement {
+export function heraldTray(): HTMLElement {
   let t = document.getElementById('heralds');
   if (!t) { t = h('div', { id: 'heralds', role: 'status', 'aria-live': 'polite' }); document.body.append(t); }
   return t;
 }
 
-const heralds = new Map<string, { el: HTMLElement; n: number; timer: ReturnType<typeof setTimeout> }>();
+interface Herald {
+  el: HTMLElement;
+  n: number;
+  hide: () => void;
+  renew: () => void;
+}
+const heralds = new Map<string, Herald>();
+
+/** Confirmed spending remains in the Chronicle. Retire only its brief
+ * receipt on route changes. Warnings, attacks and retries stay available. */
+export function dismissReceipts() {
+  for (const note of heralds.values()) if (note.el.classList.contains('receipt')) note.hide();
+}
 
 export function toast(text: string, kind: Kind = '', ms = 3600, action?: { label: string; run: () => void }) {
-  // the same word twice is one herald with a count, not a stack covering the screen
-  const key = kind + '|' + text, same = heralds.get(key);
-  const retire = (el: HTMLElement) => setTimeout(() => { el.classList.remove('on'); heralds.delete(key); setTimeout(() => el.remove(), 400); }, ms);
+  const key = [kind, text, action?.label].join('|'), same = heralds.get(key);
   if (same && same.el.isConnected) {
-    same.n++; clearTimeout(same.timer); same.timer = retire(same.el);
+    same.n++; same.renew();
     let badge = same.el.querySelector('.herald-n');
     if (!badge) { badge = h('b', { class: 'herald-n' }); same.el.prepend(badge); }
     badge.textContent = '×' + same.n;
     return;
   }
-  // the words, then the button on its own: read aloud, "…your beast. Defend", never "…your beast.Defend"
-  // (a space between flex items takes no room on screen)
-  const el = h('div', { class: `herald ${kind}` }, h('span', { class: 'herald-text' }, speak(text)),
-    action ? [' ', h('button', { type: 'button', onclick: () => { action.run(); el.remove(); heralds.delete(key); } }, speak(action.label))] : null);
-  const t = tray(); t.append(el);
-  // keep the tray short: the oldest herald steps aside when a fourth arrives
-  while (t.children.length > 3) t.firstElementChild?.remove();
-  requestAnimationFrame(() => el.classList.add('on'));
-  heralds.set(key, { el, n: 1, timer: retire(el) });
+  // A replacement can arrive while the previous herald is fading, even
+  // from the action itself. Only the owner of the timer can clear its slot.
+  let timer: ReturnType<typeof setTimeout>;
+  let hovering = false;
+  const hide = (fade = false) => {
+    clearTimeout(timer);
+    if (heralds.get(key)?.el === el) heralds.delete(key);
+    if (!fade) { el.remove(); return; }
+    el.inert = true;
+    el.classList.remove('on');
+    setTimeout(() => el.remove(), 360);
+  };
+  const renew = () => {
+    clearTimeout(timer);
+    if (!hovering && !el.contains(document.activeElement))
+      timer = setTimeout(() => hide(true), ms);
+  };
+  // A space keeps the spoken words separate from the action's name.
+  const el = h('div', { class: `herald ${kind === 'receipt' ? 'player receipt' : kind}` }, h('span', { class: 'herald-text' }, speak(text)),
+    action ? [' ', h('button', { type: 'button', onclick: () => { hide(); action.run(); } }, speak(action.label))] : null,
+    h('button', { type: 'button', class: 'herald-close', 'aria-label': 'Dismiss message', onclick: () => hide() }));
+  el.addEventListener('focusin', () => clearTimeout(timer));
+  el.addEventListener('focusout', () => queueMicrotask(() => { if (el.isConnected) renew(); }));
+  el.addEventListener('pointerenter', e => {
+    if (e.pointerType === 'mouse') { hovering = true; clearTimeout(timer); }
+  });
+  el.addEventListener('pointerleave', () => { hovering = false; if (!el.inert && el.isConnected) renew(); });
+  const t = heraldTray();
+  t.append(el);
+  // Let a warden finish using a focused action even if several bells strike.
+  while (t.children.length > 3) {
+    const oldest = [...t.children].find(child => !child.contains(document.activeElement))!;
+    const entry = [...heralds.values()].find(x => x.el === oldest);
+    if (entry) entry.hide(); else oldest.remove();
+  }
+  heralds.set(key, { el, n: 1, hide: () => hide(), renew });
+  renew();
+  requestAnimationFrame(() => {
+    if (!el.isConnected || el.inert) return;
+    el.classList.add('on');
+  });
 }
 
 /** Ask before a rite. `stay` names the safe answer ("Not now" unless given). With `safeFirst` the safe
@@ -102,8 +147,7 @@ export function toast(text: string, kind: Kind = '', ms = 3600, action?: { label
  * always answers safe (main.ts looks for data-dismiss). */
 export function confirmBox(title: string, text: string | string[], ok: string | null = 'Confirm', tone: 'player' | 'enemy' = 'enemy', o: { stay?: string; safeFirst?: boolean } = {}): Promise<boolean> {
   return new Promise((resolve) => {
-    const done = (v: boolean) => { veil.remove(); opener?.focus?.({ preventScroll: true }); resolve(v); };
-    const opener = document.activeElement as HTMLElement | null;
+    const done = (v: boolean) => { veil.remove(); resolve(v); };
     const bright = !!o.safeFirst || ok == null;
     const stay = h('button', { type: 'button', class: bright ? 'btn gold' : 'btn ghost', 'data-dismiss': '', onclick: () => done(false) }, speak(o.stay || 'Not now'));
     const go = ok == null ? null : h('button', { type: 'button', class: bright ? 'btn ghost' : `btn ${tone === 'enemy' ? 'ember' : 'gold'}`, onclick: () => done(true) }, speak(ok));
@@ -112,6 +156,8 @@ export function confirmBox(title: string, text: string | string[], ok: string | 
         h('h2', null, speak(title)), ...(Array.isArray(text) ? text : [text]).map((t) => h('p', null, speak(t))),
         h('div', { class: 'row end' }, ...(bright ? [go, stay] : [stay, go]))));
     document.body.append(veil);
-    if (bright) stay.focus({ preventScroll: true });
+    // Escape and navigation both remove the veil. Settle an unanswered
+    // question safely even if a route change removed its entire screen.
+    holdFocus(veil, stay, () => resolve(false));
   });
 }

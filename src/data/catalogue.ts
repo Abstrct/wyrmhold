@@ -1,6 +1,6 @@
 /* The bestiary's mechanics: every beast and hallow's numbers as the sky keeps them (vigor, mana
  * drawn, chant length, reach, ward-craft codes, breath costs). Names here are the realm's own. */
-import raw from './structTypes.json';
+import raw from './structTypes.json' with { type: 'json' };
 
 export type Ambit = 'space' | 'air' | 'land' | 'water';
 export const AMBITS: Ambit[] = ['space', 'air', 'land', 'water'];
@@ -33,7 +33,7 @@ export type WeaponSystem = 'primaryWeapon' | 'secondaryWeapon';
  * current numbers over it, in place, so every screen and rite reads them. The realm's names stay.
  * Resolves to how many numbers changed. */
 export async function refreshCatalogue(): Promise<number> {
-  const { lcd } = await import('../chain/lcd');
+  const { lcd } = await import('../chain/lcd.ts');
   const live = await lcd.list<Record<string, unknown>>('struct_type', 'StructType');
   let changed = 0;
   for (const l of live) {

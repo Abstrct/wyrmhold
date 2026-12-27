@@ -19,7 +19,11 @@ export default async function (t, ctx) {
       expect.ok(/Wyrmhodl/.test(title), 'title names the game: ' + title);
       const seen = await lookAtStage(page, c.evidencePath('after-boot.png'));
       if (state === 'awake') expect.ok(seen.mean > 12 && seen.dark < 0.9, `the sky is drawn (mean ${seen.mean.toFixed(1)}, ${Math.round(seen.dark * 100)}% black)`);
-      if (state === 'none' && route !== '#/grimoire') c.warn('no stage canvas on this screen');
+      if (route === '#/') {
+        expect.eq(state, 'none', 'the painted Gate needs no WebGL');
+        expect.ok(await page.eval(`document.querySelector('.gate-art img')?.naturalWidth > 1000`), 'the title art loaded');
+        expect.ok(seen.mean > 12 && seen.dark < 0.9, 'the painted sky is visible');
+      } else if (state === 'none' && route !== '#/grimoire') c.warn('no stage canvas on this screen');
       const noWorld = await page.eval(`!!document.querySelector('.stage.no-world')`);
       expect.ok(!noWorld, 'WebGL woke (no "could not draw the sky" notice)');
     });

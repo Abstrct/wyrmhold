@@ -1,15 +1,41 @@
+// Opening an output device can block the main thread for seconds. Let the
+// first activation finish and its panel appear. Share one context between
+// the chimes and the sky, even as the music is switched off and on.
+let device: AudioContext | null = null;
+let activated = false, warming = false;
+let pendingBell: (() => void) | undefined;
+
+function resume() {
+  if (device?.state === 'suspended') void device.resume().catch(() => { /* try again on the next gesture */ });
+}
+
+function warmDevice() {
+  if (warming || device) return;
+  warming = true;
+  requestAnimationFrame(() => setTimeout(() => {
+    warming = false;
+    const bell = pendingBell;
+    pendingBell = undefined;
+    if (!ambience.on && !bell) return;
+    try { device = new AudioContext(); } catch { return; }
+    resume();
+    ambience.start();
+    bell?.();
+  }, 350));
+}
+
 /* A small chime box: the ledger modules call audio.stinger() on big moments. Wyrmhodl answers
  * with a struck bell, synthesised (no samples), and only after the warden has touched the page. */
 class Chimes {
-  private ctx: AudioContext | null = null;
   muted = false;
-  private get ac(): AudioContext | null {
-    if (this.muted) return null;
-    try { this.ctx ??= new AudioContext(); } catch { return null; }
-    return this.ctx;
-  }
   bell(freq = 523.25, gain = 0.25, decay = 2.4) {
-    const ac = this.ac; if (!ac || ac.state === 'suspended') { void ac?.resume(); if (!ac) return; }
+    if (this.muted || !activated) return;
+    if (!device) {
+      pendingBell ??= () => this.bell(freq, gain, decay);
+      warmDevice();
+      return;
+    }
+    const ac = device;
     const t = ac.currentTime;
     for (const [mult, g] of [[1, 1], [2.76, 0.45], [5.4, 0.2], [0.5, 0.35]] as const) {
       const o = ac.createOscillator(), v = ac.createGain();
@@ -26,7 +52,6 @@ class Chimes {
 /* The sky's own music: a slow modal pad that drifts through four chords, with bells falling now
  * and then like drops of alpha. Synthesised, quiet, and only after the warden touches the page. */
 class Ambience {
-  private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
   private timers: number[] = [];
   private voices: { o: OscillatorNode[]; g: GainNode }[] = [];
@@ -41,9 +66,9 @@ class Ambience {
     this.listeners.forEach((f) => f());
   }
   start() {
-    if (!this.on || this.ctx) return;
-    try { this.ctx = new AudioContext(); } catch { return; }
-    const ac = this.ctx;
+    if (!activated || !this.on || this.master) return;
+    if (!device) { warmDevice(); return; }
+    const ac = device;
     const master = ac.createGain(); master.gain.value = 0; master.gain.linearRampToValueAtTime(0.055, ac.currentTime + 6);
     const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 1100; lp.Q.value = 0.6;
     const lfo = ac.createOscillator(), lfoG = ac.createGain(); lfo.frequency.value = 0.05; lfoG.gain.value = 500; lfo.connect(lfoG).connect(lp.frequency); lfo.start();
@@ -82,13 +107,32 @@ class Ambience {
   }
   stop() {
     this.timers.forEach((t) => { clearInterval(t); clearTimeout(t); }); this.timers = [];
-    const ac = this.ctx; this.ctx = null;
-    if (!ac) return;
-    try { this.master?.gain.linearRampToValueAtTime(0, ac.currentTime + 1.2); } catch { /* closed */ }
-    setTimeout(() => { void ac.close(); }, 1400);
+    const master = this.master; this.master = null;
+    if (!device || !master) return;
+    const now = device.currentTime, level = master.gain.value;
+    master.gain.cancelScheduledValues(now);
+    master.gain.setValueAtTime(level, now);
+    master.gain.linearRampToValueAtTime(0, now + 1.2);
+    setTimeout(() => master.disconnect(), 1400);
     this.voices = [];
   }
 }
 
 export const audio = new Chimes();
 export const ambience = new Ambience();
+
+/** A real click (including a tap) or keyboard activation unlocks the sky.
+ * Some browsers still require a direct gesture for a suspended context,
+ * so offer resume on subsequent gestures without starting a second song. */
+export function listenForSound() {
+  const activate = (e: MouseEvent | KeyboardEvent) => {
+    if (!e.isTrusted) return;
+    if (e instanceof KeyboardEvent && (e.repeat || e.ctrlKey || e.altKey || e.metaKey ||
+        (e.key !== 'Enter' && e.key !== ' ') || (e.target as Element)?.closest?.('input, textarea, [contenteditable]'))) return;
+    if (device) { resume(); return; }
+    activated = true;
+    if (ambience.on) warmDevice();
+  };
+  document.addEventListener('click', activate, true);
+  document.addEventListener('keydown', activate, true);
+}

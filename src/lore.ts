@@ -1,8 +1,8 @@
 /* The Grimoire in code: how Wyrmhodl names every thing the ledger knows. Mechanics come from the
  * catalogue (src/data/catalogue.ts); only the words change here. Nothing the warden reads should
  * ever speak another world's tongue: everything shown passes through speak(). */
-import { bellSeconds } from './core/bells';
-import { typeOf, type Ambit, type StructType } from './data/catalogue';
+import { bellSeconds } from './core/bells.ts';
+import { typeOf, type Ambit, type StructType } from './data/catalogue.ts';
 
 export type Realm = 'starfall' | 'skies' | 'wilds' | 'deeps';
 export const REALM_OF_AMBIT: Record<Ambit, Realm> = { space: 'starfall', air: 'skies', land: 'wilds', water: 'deeps' };
@@ -97,6 +97,8 @@ const BEAST_DO: Record<string, string> = {
   stealth_activate: 'veil itself', stealth_deactivate: 'drop its veil', ore_mine: 'delve', ore_refine: 'brew',
 };
 function beastState(_m: string, was: string, _need: string, rite: string) {
+  was = was.toLowerCase();
+  rite = rite.toLowerCase();
   // the same refusal may come back already half in the realm's words
   const now = ({ slumbering: 'offline', awake: 'online' } as Record<string, string>)[was] || was;
   // a switch already thrown: "awake but must be slumbering to awaken" means it is awake already
@@ -129,6 +131,7 @@ const STATE_WORDS: [RegExp, string | ((...a: string[]) => string)][] = [
   [new RegExp(String.raw`\b(?:planet|isle)${ID} cannot refine while under_raid\b`, 'gi'), 'raiders hang over your isle: no brewing until they leave'],
   [new RegExp(String.raw`\b(?:planet|isle)${ID} is already complete, move on bud, no work to be done here\b`, 'gi'), 'that isle is spent and left behind: there is no work to be done there'],
   [new RegExp(String.raw`\b(?:struct|beast)${ID} is (\w+) but must be (\w+) (?:for|to) (\w+)`, 'gi'), beastState],
+  [new RegExp(String.raw`\b(?:struct|beast)${ID} is (\w+) and cannot (\w+)`, 'gi'), (m,was,rite) => beastState(m,was,'',rite)],
 ];
 /** Any code that slips past every sentence still reads as words (these run last). */
 const STATE_CODES: [RegExp, string][] = [

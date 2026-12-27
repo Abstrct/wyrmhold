@@ -3,6 +3,7 @@
 import { expect } from '../lib/report.mjs';
 import { openGame, awake, go, visibleText, stage, ALLOW, sleep } from '../lib/game.mjs';
 import { addStruct, ST } from '../lib/world.mjs';
+import { fieldsOf, readTx } from '../lib/ledger.mjs';
 
 /** What the Hold shows of a warden: the beasts on the isle (with their name tags, the chosen one and the ward)
  * and the Chronicle's lines (0 while it is hidden). */
@@ -23,9 +24,14 @@ export default async function (t, ctx) {
   const page = await ctx.newPage();
   const w = ctx.sky.w;
 
-  await t.test('first visit: the prologue plays on the Gate, can be skipped, and ends on the oath or a look around', 'S1', async (c) => {
+  await t.test('first visit: the prologue plays on request and can be skipped back to the Gate', 'S1', async (c) => {
     await openGame(page, ctx.app.url, '#/', { storage: { 'wyrmhold.music': 'off' } });
+    expect.eq(await awake(page), 'none', 'no 3D scene until the tale is requested');
+    expect.ok(await page.eval(`!document.querySelector('.prologue') && !!document.querySelector('[data-tut=begin]')`), 'the oath is immediately available');
+    await page.clickSel('.play-tale');
     await page.waitFor(`document.querySelector('.prologue')`, { what: 'the prologue', timeout: 15000 });
+    expect.eq(await awake(page), 'awake', 'the tale wakes the sky');
+    expect.ok((await stage(page))?.finite, 'the prologue has a live camera');
     await sleep(2500);
     const text = await page.eval(`document.querySelector('.prologue').innerText`);
     expect.ok(text.length > 40, 'the tale is told', text.slice(0, 200));
@@ -37,6 +43,7 @@ export default async function (t, ctx) {
     await sleep(500);
     const after = await page.eval(`({ prologue: !!document.querySelector('.prologue'), oath: !!document.querySelector('.veil [role=dialog]'), seen: localStorage.getItem('wyrmhold.prologue') })`);
     expect.ok(!after.prologue, 'the prologue closed');
+    expect.eq(await awake(page), 'none', 'the tale releases its sky');
     expect.eq(after.seen, 'seen', 'the prologue is remembered as seen');
     expect.noErrors(page.errors(ALLOW), 'console');
   });
@@ -45,7 +52,7 @@ export default async function (t, ctx) {
     // the mock scribe makes a new warden for whoever signs up
     let made = null;
     w.anyAddressPlayer = null;
-    w.enlist = (b) => { const { addWarden } = ctx.worldLib; const nw = addWarden(w, { name: b.username, guildId: b.guild_id, noPlanet: true, beasts: [], address: b.primary_address }); made = nw; return nw.pid; };
+    w.enlist = (b) => { const { addWarden } = ctx.worldLib; const nw = addWarden(w, { name: b.username, guildId: b.guild_id, noPlanet: true, beasts: [[1]], address: b.primary_address }); made = nw; return nw.pid; };
     const before = ctx.ledger.broadcasts || 0;
     try {
       await openGame(page, ctx.app.url, '#/', { storage: { 'wyrmhold.prologue': 'seen', 'wyrmhold.music': 'off' } });
@@ -87,6 +94,17 @@ export default async function (t, ctx) {
       await sleep(200);
       expect.ok(/Swear the oath/.test(await swearLabel()), 'the swear button is ready');
       await page.screenshot(c.evidencePath('oath-3-coven.png'));
+      // A toast or a pair of overlapping announcements can vanish between two screenshots.
+      await page.eval(`const first = window.firstArrival = { premature: false, hatched: false, overlap: false };
+        const watch = new MutationObserver(() => {
+          if (/Find your first isle.*done/i.test(document.querySelector('#heralds')?.textContent)) first.premature = true;
+          if ([...document.querySelectorAll('.proclaim-title')].some(el => /Your Elder Wyrm hatches/i.test(el.textContent))) first.hatched = true;
+          if (document.querySelector('.tour')) {
+            first.overlap = !!document.querySelector('.proclaim');
+            watch.disconnect();
+          }
+        });
+        watch.observe(document.body, { childList: true, subtree: true });`);
       await page.clickSel('.veil .btn.gold.block');
       // step 4: the scribe writes the warden in, the client seeks an isle on its own
       await page.waitFor(`(await import('/src/wallet/wallet.ts')).wallet.active && (await import('/src/wallet/wallet.ts')).wallet.active.playerId`, { what: 'the scribe to write the warden in', timeout: 60000 });
@@ -97,7 +115,8 @@ export default async function (t, ctx) {
       // the isle is a rite of its own: until the ledger grants it, the oath says it is being sought, never that it awaits
       const oathText = `document.querySelector('.veil [role=dialog]') ? document.querySelector('.veil [role=dialog]').innerText : ''`;
       await page.waitFor(`/The Oath is sworn/i.test(${oathText})`, { what: 'the oath sworn', timeout: 30000 });
-      await sleep(2500);
+      await page.waitFor(`(await import('/src/wallet/queue.ts')).txq.jobs.some(j => j.status === 'success' && j.msgs.some(m => m.typeUrl.endsWith('MsgPlanetExplore')))`, { what: 'the first search accepted', timeout: 30000 });
+      expect.eq(await page.eval('window.firstArrival.premature'), false, 'no success herald while the isle is still being sought');
       text = await page.eval(oathText);
       expect.ok(/Seeking your isle/i.test(text) && !/Your isle awaits|Enter your Hold|stirs on a fresh isle/i.test(text), 'before the isle exists, the oath says it is being sought', text.slice(0, 300));
       await page.screenshot(c.evidencePath('oath-4-seeking.png'));
@@ -109,6 +128,8 @@ export default async function (t, ctx) {
       expect.ok(!/\b\d+-\d+\b/.test(text.replace(/Warden \d+-\d+/g, '')), 'no ledger marks shown during the oath', text.match(/\b\d+-\d+\b/g));
       await page.clickSel('.veil .btn.gold.block', { text: 'Enter your Hold' });
       await page.waitFor(`document.body.dataset.route === 'hold'`, { what: 'the Hold' });
+      await page.waitFor(`document.querySelector('.tour')`, { what: 'the first tour after the hatching', timeout: 40000 });
+      expect.same(await page.eval('window.firstArrival'), { premature: false, hatched: true, overlap: false }, 'the hatching speaks before the tour appears');
       expect.noErrors(page.errors(ALLOW), 'console');
     } finally { w.anyAddressPlayer = ctx.sky.me.pid; w.enlist = null; }
   });
@@ -119,7 +140,7 @@ export default async function (t, ctx) {
     const nw = addWarden(w, { name: 'Hatchling', guildId: ctx.sky.guilds.hearth.id, beasts: [[1]], planetOre: 5 });
     w.anyAddressPlayer = nw.pid;
     try {
-    await openGame(page, ctx.app.url, '#/hold', { storage: { 'wyrmhold.prologue': 'seen', 'wyrmhold.music': 'off' }, sworn: true, playerId: nw.pid });
+    await openGame(page, ctx.app.url, '#/hold', { viewport: { width: 390, height: 844, mobile: true }, storage: { 'wyrmhold.prologue': 'seen', 'wyrmhold.music': 'off' }, sworn: true, playerId: nw.pid });
     await awake(page);
     // the first look begins a moment after the isle wakes: wait for it (or for it to have been walked)
     await page.waitFor(`document.querySelector('.tour') || localStorage.getItem('wyrmhold.tour.hold') === 'seen'`, { what: 'the first-look tour', timeout: 40000 });
@@ -127,13 +148,167 @@ export default async function (t, ctx) {
     await page.screenshot(c.evidencePath('first-hold.png'));
     expect.ok(r.touring || r.tour || r.seen === 'seen', 'the first-look tour speaks (or has spoken)', r);
     // finish the tour
-    for (let i = 0; i < 10 && await page.eval(`document.body.classList.contains('touring')`); i++) { await page.eval(`(() => { const b = [...document.querySelectorAll('button')].filter((x) => x.offsetParent !== null).find((x) => /next|go on|done|got it|close|begin|finish/i.test(x.textContent)); if (b) b.click(); })()`); await sleep(500); }
+    for (let i = 0; i < 10 && await page.eval(`document.body.classList.contains('touring')`); i++) { await page.clickSel('.tour .btn.gold'); await sleep(500); }
+    await page.waitFor(`!document.querySelector('.tour') && localStorage.getItem('wyrmhold.tour.hold') === 'seen'`, { what: 'the completed tour' });
     await page.waitFor(`document.querySelector('.path')`, { what: 'Ysolde', timeout: 10000 });
     const path = await page.eval(`document.querySelector('.path').innerText`);
     // the pill and the card both count the steps walked ("3/13", "3 of 13 walked")
     expect.ok(/\d+\/13|\d+ OF 13/i.test(path), 'the path counts its steps', path);
     expect.ok(/Next:|Meet your Elder Wyrm|Summon|Root Delver/.test(path), 'the path names the next step', path);
-    } finally { w.anyAddressPlayer = ctx.sky.me.pid; }
+    const before = ctx.ledger.broadcasts;
+    await page.clickSel('.path-show');
+    await page.waitFor(`document.activeElement?.dataset.tut === 'wyrm'`, { what: 'Ysolde pointing to the Elder Wyrm' });
+    await page.screenshot(c.evidencePath('wyrm-meet-phone.png'));
+    await page.clickSel('.hold-welcome');
+    await page.waitFor(`document.querySelector('.hold-card .hold-back')`, { what: 'the chosen Wyrm', timeout: 5000 });
+    await page.waitFor(`(() => {
+      const first = document.querySelector('.hold-card [data-key="first-delver"]');
+      const rect = first?.getBoundingClientRect();
+      return rect && rect.bottom <= innerHeight && first.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+    })()`, { what: 'the first Delver action in view after meeting the Wyrm', timeout: 5000 });
+    await page.screenshot(c.evidencePath('wyrm-delver-phone.png'));
+    await page.clickSel('.hold-card [data-key="first-delver"]');
+    await page.waitFor(`document.querySelectorAll('.veil .card-btn').length === 1 && /Root Delver/.test(document.querySelector('.veil .card-btn:not(:disabled)')?.textContent)`, { what: 'a single preview of the first Delver' });
+    await page.clickSel('.veil [aria-label=Close]');
+    expect.eq(ctx.ledger.broadcasts, before, 'the Wyrm’s suggestion only opens a preview');
+    } finally { w.anyAddressPlayer = ctx.sky.me.pid; await page.setViewport(1280, 800); }
+  });
+
+  await t.test('Ysolde suggests a second summoning while the Delver ripens, then points to its first daily wake', 'S1', async (c) => {
+    const { addWarden, removeWarden } = ctx.worldLib;
+    const nw = addWarden(w, { name: 'Dawnkeeper', guildId: ctx.sky.guilds.hearth.id, beasts: [[1]], hallows: [[14, ST.building]], planetOre: 5 });
+    const delver = nw.hallows[0], previous = w.anyAddressPlayer;
+    const wasPaused = ctx.ledger.paused;
+    ctx.ledger.paused = true;
+    w.anyAddressPlayer = nw.pid;
+    const path = 'document.querySelector(".path-body .path-pill, .path-body h2")?.textContent || ""';
+    const storage = { 'wyrmhold.tour.hold': 'seen', 'wyrmhold.music': 'off', 'wyrmhold.path.hidden': '0' };
+    try {
+      await openGame(page, ctx.app.url, '#/hold', { storage, sworn: true, playerId: nw.pid });
+      await awake(page);
+      await page.clickSel('.roster-panel [data-tut=wyrm]');
+      await page.waitFor(`/Raise a Dawn Cauldron/.test(${path})`, { what: 'a step that can be taken before the Delver arrives', timeout: 15000 });
+      expect.eq(await page.eval('document.querySelectorAll(".hold-card [data-key=first-delver]").length'), 0, 'a Delver already on the way is never offered twice');
+      await page.clickSel('.path-show');
+      await page.waitFor(`document.activeElement?.dataset.tut === "summon"`, { what: 'the Summon button' });
+      expect.eq(await page.eval('document.querySelectorAll("[data-tut=delve]").length'), 0, 'no wake yet');
+      await page.screenshot(c.evidencePath('delver-ripening.png'));
+      const before = ctx.ledger.broadcasts;
+      await page.clickSel('[data-tut=summon]');
+      await page.waitFor(`/Dawn Cauldron/.test(document.querySelector('.veil .card-btn.rec:not(:disabled)')?.textContent)`);
+      await page.clickSel('.veil [aria-label=Close]');
+      Object.assign(delver.structAttributes, { status: String(ST.offline), blockStartBuild: '0', isBuilt: true, isOnline: false });
+      await page.eval(`(await import('/src/game/empire.ts')).empire.refresh(${JSON.stringify(nw.pid)})`);
+      await page.waitFor(`/Wake your Root Delver/.test(${path})`, { what: 'the first daily wake to take precedence' });
+      await page.clickSel('.path-show');
+      await page.waitFor(`document.activeElement?.dataset.tut === "delve"`, { what: 'the actual wake button', timeout: 10000 });
+      await page.screenshot(c.evidencePath('delver-ready.png'));
+      // Wildroot may be plunder, not a harvest. On phones the warning about it hides the second notice.
+      await page.setViewport(390, 844, { mobile: true });
+      w.players.get(nw.pid).gridAttributes.ore = '1';
+      await page.eval(`(await import('/src/game/empire.ts')).empire.refresh(${JSON.stringify(nw.pid)})`);
+      await page.waitFor(`!!document.querySelector('.omens-more[aria-expanded=false]') && !!document.querySelector('.path-pill')`);
+      expect.ok(await page.eval(`/Wake your Root Delver/.test(${path})`), 'a sheaf in store is not proof of a first wake');
+      await page.clickSel('.path-show');
+      await page.waitFor(`document.activeElement?.dataset.tut === "delve" && !!document.querySelector('.omens-more[aria-expanded=true]')`, { what: 'the second notice opened and the wake button focused', timeout: 10000 });
+      await page.screenshot(c.evidencePath('delver-phone.png'));
+      expect.eq(ctx.ledger.broadcasts, before, 'pointing never commits a rite');
+      expect.noErrors(page.errors(ALLOW), 'console');
+    } finally {
+      ctx.ledger.paused = wasPaused;
+      w.anyAddressPlayer = previous;
+      removeWarden(w, nw.pid);
+      await page.setViewport(1280, 800);
+    }
+  });
+
+  await t.test('Ysolde credits a wellspring tithe only, then guides a first raid without sending any orders herself', 'S1', async (c) => {
+    const { addWarden, removeWarden } = ctx.worldLib;
+    const nw = addWarden(w, { name: 'Wayfinder', guildId: ctx.sky.guilds.hearth.id, beasts: [[1], [2]], hallows: [[14, ST.offline], [15, ST.offline], [20]] });
+    const foe = addWarden(w, { name: 'Daydreamer', guildId: ctx.sky.guilds.watch.id, beasts: [[1, ST.offline]], ore: 1 });
+    nw.beasts[1].structAttributes.protectedStructIndex = nw.beasts[0].Struct.index;
+    nw.beasts[0].structDefenders = [nw.beasts[1].Struct.id];
+    const previous = w.anyAddressPlayer;
+    w.anyAddressPlayer = nw.pid;
+    const storage = { 'wyrmhold.tour.hold': 'seen', 'wyrmhold.music': 'off', 'wyrmhold.path.hidden': '0', ['wyrmhold.path.' + nw.pid]: JSON.stringify({ wyrm: true, delve: true, grimoire: true }) };
+    const path = 'document.querySelector(".path-body .path-pill, .path-body h2")?.textContent || ""';
+    const prior = ctx.ledger.onBroadcast;
+    const orders = [];
+    const show = async tag => {
+      if (await page.eval('!!document.querySelector(".path-pill")')) await page.clickSel('.path-pill');
+      await page.clickSel('.path-show');
+      await page.waitFor(`document.activeElement?.dataset.tut === "${tag}"`, { what: 'Show me to focus ' + tag, timeout: 10000 });
+    };
+    try {
+      await openGame(page, ctx.app.url, '#/hold', { storage, sworn: true, playerId: nw.pid });
+      await awake(page);
+      await page.waitFor(`/Tithe to your wellspring/.test(${path})`);
+      await page.clickSel('.roster-panel [data-key="' + nw.hallows[2].Struct.id + '"]');
+      await page.clickSel('.hold-card button', { text: 'Feed' });
+      await page.clickSel('.veil button', { text: 'Feed it' });
+      await page.waitFor(`(await import('/src/wallet/queue.ts')).txq.jobs.some(j => j.spend?.kind === 'feed' && j.status === 'success')`);
+      expect.ok(!await page.eval(`(await import('/src/ui/guide.ts')).pathHas('tithe')`), 'feeding a spring is not a tithe');
+      await show('tithe');
+      await page.clickSel('[data-tut=tithe]');
+      await page.clickSel('.veil .btn.gold', { text: 'Tithe' });
+      await page.waitFor(`/Read the sky/.test(${path})`);
+      const before = ctx.ledger.broadcasts;
+      await show('rich');
+      await page.clickSel('[data-tut=rich]');
+      await page.waitFor(`(await import('/src/ui/guide.ts')).pathHas('atlas')`);
+      await page.waitFor(`/Ride out/i.test(${path})`);
+      await show('atlas');
+      await page.waitFor(`/Daydreamer/.test(document.querySelector('[data-tut=atlas]')?.textContent)`);
+      await page.clickSel('[data-tut=atlas] .item', { text: 'Daydreamer' });
+      await page.waitFor('!!document.querySelector("[data-tut=ride]")');
+      await page.clickSel('[data-tut=ride]');
+      await page.waitFor(`/Ride out/.test(document.querySelector('.ub-l')?.innerText)`);
+      await awake(page);
+      await show('ride');
+      expect.eq(ctx.ledger.broadcasts, before, 'pointing to Ride out never sends a warband');
+      // Move only after a real tap reaches the mock ledger. Check the wire
+      // destination, then let the game's own confirmation drive the guide.
+      ctx.ledger.onBroadcast = (hash, raw) => {
+        prior?.(hash,raw);
+        for (const m of readTx(raw)?.msgs || []) {
+          const fields = fieldsOf(m.value);
+          if (m.type.endsWith('MsgFleetMove')) {
+            orders.push(['ride', fields[2], fields[3]]);
+            if (fields[2] !== nw.fleetId || fields[3] !== foe.planetId) continue;
+            ctx.worldLib.raid(w, nw.pid, foe.pid);
+          }
+          if (m.type.endsWith('MsgStructAttack')) orders.push(['strike', fields[2], fields[3]]);
+        }
+      };
+      await page.screenshot(c.evidencePath('guide-ride.png'));
+      await page.clickSel('.unleash[data-tut=ride]');
+      await page.waitFor(`(await import('/src/ui/guide.ts')).pathHas('ride')`, {what:'the warband to ride'});
+      expect.same(orders, [['ride', nw.fleetId, foe.planetId]], 'one move to the hold the warden chose');
+      // A sleeping Wyrm needn't be fought. The guide should wait until
+      // the defender actually wakes and closes the ward.
+      await page.waitFor(`/Hold their sky/i.test(${path})`, {what:'a ward already open'});
+      await page.waitFor(`document.querySelector('.unleash')?.disabled && document.querySelector('.ub-l')?.innerText === 'Hold their sky'`, {what:'waiting without spending breath'});
+      expect.ok(await page.eval("document.querySelector('.fight-on')?.hidden"),'no automatic strikes against a sleeping Wyrm');
+      expect.ok(!await page.eval("/warband rides/i.test(document.querySelector('#heralds')?.innerText)"),'the flight stays visible without a second arrival announcement');
+      await page.screenshot(c.evidencePath('guide-wait.png'));
+      const guard = foe.beasts[0];
+      guard.structAttributes.status = String(ST.awake);
+      ctx.ledger.emitTx([{type:'EventStruct',key:'structure',data:{
+        id:guard.Struct.id, owner:foe.pid, locationId:foe.fleetId
+      }}]);
+      await page.waitFor(`/Strike/i.test(${path}) && !!document.querySelector('.unleash[data-tut=unleash]:enabled')`, {what:'the first strike'});
+      await show('unleash');
+      expect.eq(orders.length, 1, 'showing the first strike never deals it');
+      await page.screenshot(c.evidencePath('guide-strike.png'));
+      await page.clickSel('.unleash[data-tut=unleash]');
+      await page.waitFor(`(await import('/src/ui/guide.ts')).pathHas('strike')`, {what:'a landed strike'});
+      expect.eq(orders.length, 2, 'exactly one further order');
+      expect.ok(nw.beasts.some(s => s.Struct.id === orders[1][1]), 'one of our strikers', orders);
+      expect.same([orders[1][0],orders[1][2]], ['strike',foe.beasts[0].Struct.id], 'the chosen Wyrm only');
+      await sleep(800);
+      await page.screenshot(c.evidencePath('guide-complete.png'));
+      expect.noErrors(page.errors(ALLOW), 'console');
+    } finally { ctx.ledger.onBroadcast = prior; w.anyAddressPlayer = previous; removeWarden(w, nw.pid); removeWarden(w, foe.pid); }
   });
 
   await t.test('a summoning: Summon → a kind the warden may bind → the circle rite queues, is signed, broadcast, and appears as "Being summoned"', 'S0', async (c) => {

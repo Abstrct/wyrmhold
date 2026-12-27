@@ -7,6 +7,7 @@
 import type { DailyRig, OwnedStruct, PlayerState } from './empire';
 import type { StructType } from '../data/catalogue';
 import { num } from '../chain/lcd';
+import { live } from '../chain/live';
 import { fmtMana } from '../lore';
 
 export type RigKind = 'mine' | 'refine';
@@ -37,13 +38,19 @@ export function rigDay(p: PlayerState, s: OwnedStruct): RigDay | null {
   const kind = rigKind(s.type);
   if (!kind || !s.built || s.destroyed) return null;
   const d = p.daily, dig = kind === 'mine';
-  if (!d) return { kind, state: s.online ? 'working' : 'unknown', day: 0, of: 0, line: 'The ledger has not said how its work stands today.' };
+  const checking = (line: string): RigDay => ({ kind, state: 'unknown', day: 0, of: 0, line });
+  if (!d || p.restored) return checking('Read today’s work from the ledger before changing this hallow.');
+  if (live.now() >= d.deadline) return checking('The day has turned. Check today’s work before waking this hallow.');
   const r: DailyRig = d[kind], at = dayTurns(d.deadline), own = r.structId === s.id;
+  if ((r.doneToday && r.job) || s.locationId !== p.planetId)
+    return checking('The ledger has not confirmed today’s work for this hallow.');
   const yields = dig ? 'a sheaf of wildroot comes up' : 'a sheaf becomes alpha';
   if (own && s.online && r.job) return { kind, state: 'working', day: r.job.step, of: r.of,
     line: `Day ${r.job.step} of ${r.of}. ${r.job.step === r.of ? `When today’s chant lands, ${yields}.` : `Today’s chant must land before the day turns at ${at}.`}` };
   if (r.doneToday) return { kind, state: 'done', day: r.kept || r.of, of: r.of,
     line: r.kept ? `Day ${r.kept} of ${r.of} is done. Wake it again once the day turns at ${at}, or the run starts over.` : `Its run is done${dig ? ': a sheaf came up' : ': a sheaf became alpha'}. A new one can begin once the day turns at ${at}.` };
+  if (s.online || (own && r.job) || (dig && p.planet?.gridAttributes?.ore == null && p.planet?.Planet.status !== 'complete'))
+    return checking('The ledger has not confirmed today’s work for this hallow.');
   const day = own ? r.next : 1;
   if (dig ? num(p.planet?.gridAttributes?.ore) <= 0 : p.ore <= 0) return { kind, state: 'barred', day, of: r.of,
     line: dig ? 'No wildroot is left in the ground for it to dig.' : 'It has no wildroot to brew. It works on a sheaf in your stores.' };
@@ -57,6 +64,6 @@ export function rigDay(p: PlayerState, s: OwnedStruct): RigDay | null {
 
 /** Its state in a word or two, as the roster says it. */
 export const RIG_WORD: Record<RigKind, Record<RigDay['state'], string>> = {
-  mine: { working: 'Delving', done: 'Done for today', idle: 'Waits to be woken', barred: 'Nothing to dig', unknown: 'Slumbering' },
-  refine: { working: 'Brewing', done: 'Done for today', idle: 'Waits to be woken', barred: 'Nothing to brew', unknown: 'Slumbering' },
+  mine: { working: 'Delving', done: 'Done for today', idle: 'Waits to be woken', barred: 'Nothing to dig', unknown: 'Checking' },
+  refine: { working: 'Brewing', done: 'Done for today', idle: 'Waits to be woken', barred: 'Nothing to brew', unknown: 'Checking' },
 };

@@ -11,7 +11,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Plugin } from 'vite';
-import { NAME, PAGES, type Page, type Part } from '../src/pages';
+import { NAME, PAGES, type Page, type Part } from '../src/pages.ts';
 
 const REPO = 'https://github.com/Abstrct/wyrmhold';
 // Discord paints its embed stripe in the page's theme-color; the game sets the browser's own night colour when it boots.
@@ -58,6 +58,7 @@ function headHtml(page: Page, opts: { site: string; card: (key: string) => strin
   const m = (k: string, v: string, attr = 'name') => `<meta ${attr}="${k}" content="${esc(v)}">`;
   return [
     `<title>${esc(page.title)}</title>`,
+    page.route === '/' ? `<link rel="preload" as="image" href="${base}img/awakening.webp" fetchpriority="high">` : '',
     m('description', page.description),
     m('robots', opts.lost ? 'noindex, follow' : 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1'),
     opts.lost ? '' : `<link rel="canonical" href="${here}">`,
@@ -162,7 +163,7 @@ ${beasts.map(line).join('\n')}
 
 ## For builders
 
-${NAME} is a fantasy-themed browser client for Structs, a strategy game whose world lives on a public ledger. It is drawn in three.js and its source is open: ${REPO}
+${NAME} is a strategy game of beasts and floating isles. A shared public ledger keeps every warden’s rites. The source is open at ${REPO}
 `;
 }
 

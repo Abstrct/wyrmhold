@@ -2,7 +2,7 @@
  * likely to do before it is struck, which blow is wisest, and what the ledger says a blow did.
  * The Skirmish asks; nothing here signs. Numbers come from the catalogue; words from the lore. */
 import { bellsIn } from '../core/bells';
-import { AMBIT_FLAG, type Ambit, type StructType, type WeaponSystem } from '../data/catalogue';
+import { AMBITS, AMBIT_FLAG, type Ambit, type StructType, type WeaponSystem } from '../data/catalogue';
 import type { OwnedStruct, PlayerState } from './empire';
 import { REALM_NAME, REALM_OF_AMBIT, WARD_CRAFT, beastName, type Realm } from '../lore';
 
@@ -265,6 +265,8 @@ export function exposure(on: OwnedStruct, foes: OwnedStruct[], owner: PlayerStat
 /** A raid played out on paper: the wisest blow that lands on their Elder Wyrm or its guard, each time, every
  * answer at its worst, until their Wyrm falls or ours does. Their own blows are not struck here (see exposure). */
 export function raidRun(me: PlayerState, foe: PlayerState, limit = 16): { wins: boolean; blows: number; breath: number; left: number; reached: boolean } {
+  if (!warbandKnown(me) || !warbandKnown(foe))
+    return { wins:false, blows:0, breath:0, left:wyrmOf(me)?.health ?? 0, reached:false };
   const copy = (p: PlayerState): PlayerState => ({ ...p, structs: new Map([...p.structs].map(([k, s]) => [k, { ...s }])) });
   const m = copy(me), f = copy(foe);
   const myW = wyrmOf(m), tw = wyrmOf(f);
@@ -295,7 +297,7 @@ export function raidRun(me: PlayerState, foe: PlayerState, limit = 16): { wins: 
 export interface RaidOdds {
   /** A warband like this one comes home from it with its Elder Wyrm, by this reckoning. */
   safe: boolean;
-  why: 'fallen' | 'open' | 'asleep' | 'unreached' | 'guarded' | 'reached' | 'answers' | 'unreachable';
+  why: 'unknown' | 'fallen' | 'open' | 'asleep' | 'unreached' | 'guarded' | 'reached' | 'answers' | 'unreachable';
   /** Their beasts that can reach your Elder Wyrm while you hang over their isle, and how hard. */
   ex: Exposure | null;
   /** Your blows to break their ward, and the hearts your Wyrm keeps from their answers alone. */
@@ -306,6 +308,8 @@ export interface RaidOdds {
 /** Would a raid on `foe` cost `me` the Elder Wyrm? Safe when they have long slept, when nothing of theirs can
  * reach it, or when its guards hold out longer than the raid takes; never when their answers alone fell it. */
 export function raidOdds(me: PlayerState, foe: PlayerState, height: number): RaidOdds {
+  if (!warbandKnown(me) || !warbandKnown(foe))
+    return { safe:false, why:'unknown', ex:null, run:null, asleep:false };
   const w = wyrmOf(me);
   if (!w || !alive(w)) return { safe: false, why: 'fallen', ex: null, run: null, asleep: false };
   const asleep = !!foe.lastAction && height - foe.lastAction > longAsleep();
@@ -418,6 +422,24 @@ export function tellBlow(bw: Blow, who: (structId: string, typeId: number, owner
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /* ── Where a raid stands ─────────────────────────────────────────────── */
+
+/** The owner, fleet and individual beasts arrive in separate reads. A gap
+ * in any occupied place can change both the ward and the forecast. A truly
+ * empty command slot, in contrast, is a valid result after a Wyrm falls. */
+export function warbandKnown(p: PlayerState): boolean {
+  if (p.restored) return false;
+  const f=p.fleet;
+  if (!f) return !p.fleetId;
+  if (f.id!==p.fleetId || f.owner!==p.playerId || !['away','onStation'].includes(f.status)) return false;
+  if (f.status==='onStation' && f.locationId!==p.planetId) return false;
+  const known=(id:string)=>{
+    if (!id) return true;
+    const unit=p.structs.get(id);
+    return unit?.locationId===f.id && unit.type?.category==='fleet' && !!unit.status;
+  };
+  if (f.commandStruct && (!known(f.commandStruct) || !isWyrm(wyrmOf(p)))) return false;
+  return AMBITS.every(k=>Array.isArray(f[k]) && f[k].every(known));
+}
 
 /** Their Elder Wyrm, if it stands at home guarding their isle (the one thing that keeps a plunder out). */
 export function wardKeeper(p: PlayerState | null): OwnedStruct | null {

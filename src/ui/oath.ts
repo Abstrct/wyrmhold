@@ -1,13 +1,14 @@
 /* The Oath: binding a soulstone (the wallet), keeping its soul-words, swearing to a coven (guild
  * signup through the guild's signer) and seeking an isle (MsgPlanetExplore) — and, once sworn, the
  * soulstone itself: its address, its soul-words, and forgetting it. Keys never leave this tab. */
-import { h, clear, confirmBox, toast, keepFocus } from '../core/dom';
+import { h, clear, confirmBox, toast, keepFocus, holdFocus } from '../core/dom';
 import { ROUTE_EVENT, go, here } from '../core/nav';
 import { wallet } from '../wallet/wallet';
 import { enlist, enlisting, retryEnlist } from '../game/enlist';
 import { explore } from '../game/onboard';
 import { guilds, guildsNow, DEFAULT_GUILD, type GuildEntry } from '../guild/directory';
 import { covenColor, covenName, speak } from '../lore';
+import { portrait } from './portrait';
 import { icon, ICON, sigil } from './frame';
 import { empire } from '../game/empire';
 import { txq } from '../wallet/queue';
@@ -36,8 +37,9 @@ function sparks() {
 /** Why a name won't do, or '' when it will. */
 function nameProblem(n: string) {
   if (!n) return 'empty';
-  if (/[^A-Za-z0-9_-]/.test(n)) return 'Only letters, digits, - and _';
+  if (/[^A-Za-z0-9_-]/.test(n)) return 'Use A–Z, a–z, 0–9, - or _. Leave out accents.';
   if (n.length < 3) return 'At least 3 characters';
+  if (n.length > 20) return 'At most 20 characters';
   return '';
 }
 
@@ -46,12 +48,18 @@ export function openOath(start?: unknown) {
   if (open) return;
   const body = h('div');
   const veil = h('div', { class: 'veil', onclick: (e: Event) => { if (e.target === veil) close(); } },
-    h('section', { class: 'scroll', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'oath-title' }, body));
+    h('section', { class: 'scroll soulstone', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'oath-title' }, body));
   open = veil;
   document.body.append(veil);
   let offs: (() => unknown)[] = [];
-  function close() { offs.forEach((f) => f()); if (seekClaim) releaseClaim(seekClaim); veil.remove(); open = null; document.removeEventListener('keydown', esc); window.removeEventListener(ROUTE_EVENT, close); }
-  const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
+  function close() {
+    if (open !== veil) return;
+    open = null;
+    offs.forEach((f) => f());
+    if (seekClaim) releaseClaim(seekClaim);
+    veil.remove();
+    window.removeEventListener(ROUTE_EVENT, close);
+  }
 
   let mode: 'choose' | 'speak' | 'keep' | 'coven' | 'words' | 'pass' = start === 'words' ? 'words' : 'choose';
   let passNext: 'keep' | 'words' | 'choose' | 'speak' | 'coven' | 'pass' = 'words';
@@ -62,6 +70,7 @@ export function openOath(start?: unknown) {
   let revealing = false;
   let busy = false;
   let sworeHere = false;
+  let checkingIsle = false;
   let sparked = false;
   let detailsOpen = false;
   let passTyped = ''; // survives the ledger repainting the dialog mid-typing
@@ -70,13 +79,13 @@ export function openOath(start?: unknown) {
   let spoken = '';
   let seekClaim = '';   // the isle rite, whose failure this dialog tells while it is open
 
-  const head = (eyebrow: string, title: string) => h('div', { class: 'row between', style: { alignItems: 'flex-start', flexWrap: 'nowrap' } },
-    h('div', null, h('p', { class: 'eyebrow' }, eyebrow), h('h2', { id: 'oath-title', style: { marginTop: '6px' } }, title)),
+  const head = (eyebrow: string, title: string) => h('div', { class: 'row between oath-head' },
+    h('div', null, h('p', { class: 'eyebrow' }, eyebrow), h('h2', { id: 'oath-title', tabindex: '-1', style: { marginTop: '6px' } }, title)),
     h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Close', onclick: close }, icon(ICON.close)));
 
   /** Where this step sits on the road: 0 soulstone, 1 soul-words, 2 coven, 3 isle. */
   const road = (at: number, running = false) => h('ol', { class: 'stepper oath-steps', 'aria-label': 'Steps of the oath' },
-    ...STEPS.map((t, i) => h('li', { class: i < at ? 'done' : i === at ? (running ? 'run' : 'now') : '', 'aria-current': i === at ? 'step' : null },
+    ...STEPS.map((t, i) => h('li', { class: i < at ? 'done' : i === at ? (running ? 'run' : 'now') : '', 'aria-label': t, 'aria-current': i === at ? 'step' : null },
       h('span', { class: 'n' }, i < at ? '✓' : String(i + 1)), h('span', { class: 't' }, t))));
 
   async function reveal(next: typeof mode, passphrase?: string) {
@@ -124,18 +133,31 @@ export function openOath(start?: unknown) {
     if (!covens) return h('p', { class: 'italic' }, 'Reading the covens from the ledger…');
     if (!covens.length) return h('p', { class: 'muted' }, 'No coven answered. The ledger may be quiet — try again in a moment.');
     const list = h('div', { class: 'stack', role: 'radiogroup', 'aria-label': 'Covens' });
+    const choices = covens.map((g) => {
+      const nm = covenName(g.id, g.meta?.name);
+      return h('button', { type: 'button', role: 'radio', 'data-key': g.id, class: 'choice', onclick: () => { coven = g.id; draw(); onPick(); } },
+        h('span', { class: 'row' }, h('span', { class: 'gem', style: { background: covenColor(g.id), boxShadow: `0 0 12px ${covenColor(g.id)}` } }),
+          // each coven's own words about itself, when it has published some
+          // shown only when it reads true as written: the word-swapper would garble a coven's own sentence
+          h('span', null, nm, g.meta?.description && speak(g.meta.description) === g.meta.description ? h('small', null, short(g.meta.description)) : '')),
+        g.id === DEFAULT_GUILD ? h('span', { class: 'rec' }, 'Good for a first oath') : null);
+    });
+    list.append(...choices);
     const draw = () => {
-      clear(list);
-      list.append(...covens!.map((g) => {
-        const nm = covenName(g.id, g.meta?.name);
-        return h('button', { type: 'button', role: 'radio', 'aria-checked': String(coven === g.id), class: 'choice' + (coven === g.id ? ' on' : ''), onclick: () => { coven = g.id; draw(); onPick(); } },
-          h('span', { class: 'row', style: { flexWrap: 'nowrap', minWidth: '0' } }, h('span', { class: 'gem', style: { background: covenColor(g.id), boxShadow: `0 0 12px ${covenColor(g.id)}` } }),
-            // each coven's own words about itself, when it has published some
-            // shown only when it reads true as written: the word-swapper would garble a coven's own sentence
-            h('span', { style: { minWidth: '0' } }, nm, g.meta?.description && speak(g.meta.description) === g.meta.description ? h('small', null, short(g.meta.description)) : '')),
-          g.id === DEFAULT_GUILD ? h('span', { class: 'rec' }, 'Good for a first oath') : coven === g.id ? h('span', { style: { color: 'var(--gold)' } }, '✓') : '');
-      }));
+      for (const b of choices) {
+        const selected = coven === b.dataset.key;
+        b.classList.toggle('on', selected);
+        b.setAttribute('aria-checked', String(selected));
+        b.tabIndex = selected ? 0 : -1;
+      }
     };
+    list.addEventListener('keydown', e => {
+      if (!['ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown'].includes(e.key)) return;
+      e.preventDefault();
+      const step = e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 1;
+      const next = choices[(choices.indexOf(e.target as HTMLButtonElement) + step + choices.length) % choices.length];
+      next.click(); next.focus();
+    });
     draw();
     return list;
   }
@@ -150,15 +172,26 @@ export function openOath(start?: unknown) {
   }
 
   // The ledger can repaint this at any moment: keep the caret where the warden left it.
+  let title = '';
   function paint() {
+    if (!veil.isConnected) return;
     const was = document.activeElement;
     const at = was instanceof HTMLInputElement || was instanceof HTMLTextAreaElement ? was : null;
     const keep = at && body.contains(at) && at.id ? { id: at.id, s: at.selectionStart, e: at.selectionEnd } : null;
     // the ledger redraws this dialog every few bells: a focused button ("Enter your Hold") keeps its focus,
     // or a keyboard press lands on nothing (a screen-reader player found it dead)
     keepFocus(body, draw);
+    const heading = body.querySelector<HTMLElement>('#oath-title');
+    const next = heading?.textContent || '';
+    if (title && next !== title) {
+      // "Next" is at the foot of the previous scroll. Start the new step
+      // at the top, with the cursor in its field when there is one.
+      body.parentElement!.scrollTop = 0;
+      (body.querySelector<HTMLElement>('input:not([type=checkbox]), textarea, button.choice') || heading)?.focus({ preventScroll: true });
+    }
+    title = next;
     const back = keep && document.getElementById(keep.id);
-    if (back instanceof HTMLInputElement || back instanceof HTMLTextAreaElement) { back.focus(); try { back.setSelectionRange(keep!.s, keep!.e); } catch { /* not a text field */ } }
+    if (back instanceof HTMLInputElement || back instanceof HTMLTextAreaElement) { back.focus({ preventScroll: true }); try { back.setSelectionRange(keep!.s, keep!.e); } catch { /* not a text field */ } }
   }
 
   function draw() {
@@ -189,19 +222,30 @@ export function openOath(start?: unknown) {
 
     // Sworn in this very dialog: a finish line, not a ledger entry.
     if (sworeHere && (a?.playerId || job?.status === 'done')) {
+      enlisting.reported();
       const guildName = job?.guildName || covenOf(coven);
       // The scribe writing the warden in is not the isle: that is a rite of its own, a few bells later.
       if (!empire.commander?.planetId) {
         const seek = txq.jobs.filter((j) => a?.playerId && j.playerId === a.playerId && j.msgs.some((m) => /MsgPlanetExplore$/.test(m.typeUrl))).pop();
-        const failed = seek?.status === 'failed' ? seek : null;
+        const readFailed = job?.status === 'failed' && job.playerId === a?.playerId;
+        const failed = readFailed ? job : seek?.status === 'failed' ? seek : null;
         if (seek && !failed) claimJob(seekClaim = seek.id);
-        body.append(head('The Oath is sworn', failed ? 'No isle yet' : 'Seeking your isle…'),
+        body.append(head('The Oath is sworn', readFailed ? 'Check for your isle' : failed ? 'No isle yet' : 'Seeking your isle…'),
           road(3, !failed),
-          h('p', null, `${job?.name || name}, ${guildName} has written you into the ledger. ` + (failed ? 'But the sky did not give you an isle:' : 'Now the sky is finding you a fresh isle, where your Elder Wyrm will stir. This takes a few moments.')),
+          h('p', null, `${job?.name || name}, ${guildName} has written you into the ledger. ` + (failed ? '' : 'Now the sky is finding you a fresh isle, where your Elder Wyrm will stir. This takes a few moments.')),
           failed ? h('p', { class: 'inline-err', role: 'alert' }, icon(ICON.warn, 15), h('span', null, speak(failed.error || 'the ledger refused'))) : '',
           h('div', { class: 'row end', style: { marginTop: '12px' } }, failed
-            // a fresh seek, never the old rite sent again (a warden with no isle has nothing to lose by it)
-            ? h('button', { type: 'button', class: 'btn gold', onclick: () => { if (a?.playerId) explore(a.index, a.playerId); } }, 'Seek an isle again')
+            ? h('button', { type: 'button', class: 'btn gold', disabled: checkingIsle, onclick: async () => {
+              if (!a?.playerId || checkingIsle) return;
+              if (readFailed) { retryEnlist(); return; }
+              checkingIsle = true;
+              paint();
+              try {
+                const sent = await explore(a.index, a.playerId, () => veil.isConnected && wallet.active?.playerId === a.playerId);
+                if (!sent) void empire.refresh(a.playerId);
+              } catch (e) { toast((e as Error).message, 'warn'); }
+              finally { checkingIsle = false; if (veil.isConnected) paint(); }
+            } }, checkingIsle ? 'Checking your isle…' : readFailed ? 'Check for an isle again' : 'Seek an isle again')
             : h('button', { type: 'button', class: 'btn ghost small', onclick: close }, 'Look around while it finishes')));
         return;
       }
@@ -235,6 +279,7 @@ export function openOath(start?: unknown) {
     }
 
     if (job && job.status !== 'done' && !(a?.playerId)) {
+      enlisting.reported();
       body.append(head('The oath is being sworn', job.status === 'failed' ? 'The oath faltered' : `Welcome, ${job.name}`),
         road(3, job.status !== 'failed'),
         h('p', null, `${job.guildName} is writing you into the ledger and finding you an isle. This takes about a minute, and it carries on if you close this.`),
@@ -268,7 +313,7 @@ export function openOath(start?: unknown) {
           h('dl', { class: 'facts' },
             h('div', null, h('dt', null, 'Warden mark'), h('dd', { class: 'mono' }, a.playerId)),
             h('div', null, h('dt', null, 'Isle mark'), h('dd', { class: 'mono' }, empire.commander?.planetId || 'none yet')),
-            h('div', { style: { gridColumn: 'span 2' } }, h('dt', null, 'Soulstone mark'), h('dd', { class: 'mono', style: { fontSize: '13px' } }, '…' + a.address.slice(-12)))),
+            h('div', { style: { gridColumn: '1/-1' } }, h('dt', null, 'Soulstone mark'), h('dd', { class: 'mono', style: { fontSize: '13px' } }, '…' + a.address.slice(-12)))),
           h('button', { type: 'button', class: 'btn ghost small', style: { marginTop: '14px', color: 'var(--ember-ink)' }, onclick: async () => {
             // the most dangerous button in the game: a young player once pressed it to "start fresh". The safe choice is
             // the bright one, and the words say what is lost, plainly
@@ -290,7 +335,7 @@ export function openOath(start?: unknown) {
     if (mode === 'choose') {
       body.append(head('The Oath', 'Bind your soulstone'),
         road(0),
-        h('p', null, 'Your soulstone is your name in the sky. It stays sealed in this browser; Wyrmhodl only asks it to set its seal on the rites you choose.'),
+        h('div', { class: 'stone-intro' }, portrait('soulstone', 68), h('p', null, 'Your soulstone seals the rites you choose. It stays in this browser. Keep its secret words to bring your warden to another device.')),
         h('div', { class: 'stack', style: { marginTop: '14px' } },
           h('button', { type: 'button', class: 'choice', disabled: busy, onclick: async () => {
             busy = true; paint();
@@ -298,9 +343,9 @@ export function openOath(start?: unknown) {
             catch (e) { toast((e as Error).message, 'enemy', 6000); }
             busy = false; paint();
           } },
-            h('span', null, busy ? 'Forging…' : 'I’m new: forge a soulstone', h('small', null, 'Made for you in a moment, sealed to this browser'))),
+            h('span', null, busy ? 'Forging…' : 'I’m new. Let me forge a soulstone', h('small', null, 'Start a new warden on this device'))),
           h('button', { type: 'button', class: 'choice', onclick: () => { mode = 'speak'; paint(); } },
-            h('span', null, 'I’ve played before: speak my soul-words', h('small', null, 'Bring back a warden you already hold')))));
+            h('span', null, 'Return to my warden', h('small', null, 'Speak my soul-words to restore a soulstone')))));
       return;
     }
 
@@ -332,12 +377,14 @@ export function openOath(start?: unknown) {
     }
 
     // coven (soulstone bound, no warden yet)
-    const rule = h('p', { class: 'rule', id: 'name-rule' });
+    const rule = h('p', { class: 'rule', id: 'name-rule', role: 'status' });
     const sworn = h('button', { type: 'button', class: 'btn gold block', style: { marginTop: '18px', minHeight: '52px' }, onclick: swear }) as HTMLButtonElement;
     const check = () => {
       const why = nameProblem(name);
       rule.className = 'rule' + (why && why !== 'empty' ? ' bad' : !why ? ' ok' : '');
-      rule.textContent = why === 'empty' ? '3–20 letters or digits. Spaces become _' : why || '✓ A fine name';
+      nameIn.setAttribute('aria-invalid', String(!!why && why !== 'empty'));
+      const hint = why === 'empty' ? '3–20 characters. Spaces become _' : why || '✓ A fine name';
+      if (rule.textContent !== hint) rule.textContent = hint;
       sworn.disabled = busy || !coven || !!why;
       sworn.textContent = busy ? 'Swearing…' : !coven ? 'Choose a coven' : why ? 'Name your warden' : 'Swear the oath and seek my isle';
     };
@@ -350,7 +397,7 @@ export function openOath(start?: unknown) {
     const roll = h('button', { type: 'button', class: 'btn small', title: 'Suggest a name', onclick: () => { name = pick(FIRST) + pick(LAST); nameIn.value = name; check(); } }, 'Suggest one');
     body.append(head('The Oath', 'Name your warden'),
       road(2),
-      h('div', { class: 'field' }, h('label', { for: 'warden-name' }, 'Your warden’s name'), h('div', { class: 'row', style: { flexWrap: 'nowrap', gap: '8px' } }, nameIn, roll), rule),
+      h('div', { class: 'field' }, h('label', { for: 'warden-name' }, 'Your warden’s name'), h('div', { class: 'row oath-name' }, nameIn, roll), rule),
       h('p', { class: 'label', style: { marginTop: '18px' } }, 'Choose a coven'),
       h('p', { class: 'muted', style: { margin: '4px 0 10px', fontSize: '14px' } }, 'A coven shares its leyline so your first rites have mana. Unsure? Take the first one.'),
       covenPicker(check),
@@ -364,9 +411,7 @@ export function openOath(start?: unknown) {
   }
   // empire.onChange calls back at once: wire listeners only after the state above exists.
   offs = [wallet.onChange(() => paint()), enlisting.onChange(() => paint()), empire.onChange(() => paint()), txq.onChange(() => { if (sworeHere) paint(); })];
-  // keyboard and screen-reader users land inside the dialog, on its first real choice
-  // the first field, choice or gold button; else (the soulstone's own view has none of those) its first control
-  setTimeout(() => ((body.querySelector('input:not([type=checkbox]), button.choice, .btn.gold') || body.querySelector('button, a[href]')) as HTMLElement | null)?.focus(), 60);
-  document.addEventListener('keydown', esc);
+  // A second confirmation, such as Forget, owns Escape while it is open.
+  holdFocus(veil, body.querySelector('input:not([type=checkbox]), textarea, button.choice, .btn.gold'), close);
   window.addEventListener(ROUTE_EVENT, close);
 }

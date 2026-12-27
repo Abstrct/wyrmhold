@@ -1,7 +1,7 @@
 /* The Grimoire's words: the tale of the broken sky, the things of the realm, every rite, and the
  * laws of war with the odds the realm actually keeps. The Grimoire screen shows them, and the
  * built pages carry them for readers that never wake the world (seo/seo.ts). */
-import { typeOf } from './data/catalogue';
+import { typeOf } from './data/catalogue.ts';
 
 export const TALE = [
   'Before the bells, there was one sky, and it was whole. Then it broke — no song remembers why — and its shards fell upward into the dark and stayed there, drifting above the cloud-sea. Each shard is an isle.',
@@ -56,7 +56,8 @@ export function laws(): [string, string][] {
     ['Windslip', `The Storm Gryphon. ${turned(R(w).unguidedDefensiveSuccessRateNumerator, R(w).unguidedDefensiveSuccessRateDenominator)} flung blows aimed at it fly wide. Seeking blows always land.`],
     ['Stone-skin', `The Stone Troll and the great springs. Every blow is softened by ${tr.attackReduction}.`],
     ['The song cracks stone', `The Void Behemoth’s ${bh.primaryWeaponArmourPiercing ? 'low song' : 'blow'} ignores stone-skin.`],
-    ['Veil', 'A veiled beast can only be marked by beasts of its own realm. Striking drops the veil.'],
+    ['Reading the Sky Atlas', 'Choose a warden to see the hallows on their isle and the beasts still at home. Select a portrait to look closer. A shrouded isle may hold more than you see. Scry again before you ride.'],
+    ['Veil', 'The Sky Atlas leaves veiled beasts off a rival’s map. In Skirmish only a beast of the same realm can mark them. Striking drops the veil.'],
     ['Rootbound', 'Whatever the Siege Treant strikes cannot answer it.'],
     ['Answer', `A struck beast that lives strikes back, if it is awake and can reach its striker’s realm. The Siege Treant is the exception both ways: nothing answers its blows, and it never answers. The Siren answers ${sr.counterAttackSameAmbit} in its own waters.`],
     ['Guard', 'A guard strikes back at whoever strikes its ward, if it can reach them, and takes the blow itself when it stands in the ward’s own realm. Fell the guard first.'],

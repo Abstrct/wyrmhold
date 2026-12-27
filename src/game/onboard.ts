@@ -76,8 +76,19 @@ export async function joinGuild(index: number, guildId: string, username: string
   throw new Error('The coven took your oath, but no warden appeared in 4 minutes. It may yet — look again soon.');
 }
 
-/** Claim a fresh planet (a player with none, or whose planet is spent). */
-export function explore(index: number, playerId: string) {
+/** Only the first isle can be claimed without discussing what would be lost.
+ * A resumed oath or a retry can arrive long after an isle was granted. */
+export async function explore(index: number, playerId: string, current: () => boolean = () => true) {
+  const row = await lcd.player(playerId).catch(() => null);
+  if (!current()) return null;
+  if (row?.Player?.id !== playerId || typeof row.Player.planetId !== 'string') {
+    throw new Error('The ledger did not say whether you already have an isle. Try again in a moment.');
+  }
+  if (row.Player.planetId) return null;
+  if (!wallet.unlocked || wallet.account(index)?.playerId !== playerId) {
+    throw new Error('Return to your soulstone and unseal it before seeking your isle.');
+  }
+  if (txq.active.some(j => j.playerId === playerId && j.msgs.some(m => m.typeUrl.endsWith('MsgPlanetExplore')))) return null;
   return txq.enqueue({ typeUrl: '/structs.structs.MsgPlanetExplore', value: { playerId } }, { account: index, playerId, label: 'Find your first isle', source: 'you' });
 }
 

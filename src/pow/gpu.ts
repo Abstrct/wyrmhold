@@ -267,6 +267,10 @@ export class GpuHasher {
     const job = task.job, base = task.row;
     const rows = Math.min(this.rows, ROWS_PER_EPOCH - base);
     const done = this.launch(slot, pipe, job, base, rows, task.floor);
+    // Destruction cancels every pending read at once. Observe the rejection
+    // now even when spin() is awaiting an earlier slot, or has already exited.
+    // The original promise still rejects at the normal readback error handler.
+    void done.catch(() => {});
     task.row += rows;
     if (task.row >= ROWS_PER_EPOCH) {
       task.job = epochJob(task.challenge, randomEpoch());

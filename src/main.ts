@@ -9,8 +9,8 @@ import { empire } from './game/empire';
 import { pow } from './pow/pow';
 import { txq } from './wallet/queue';
 import { resumeEnlist } from './game/enlist';
-import { toast } from './core/dom';
-import { audio, ambience } from './core/audio';
+import { dismissReceipts, h, toast } from './core/dom';
+import { listenForSound } from './core/audio';
 import { retell, retellError } from './lore';
 import { openOath } from './ui/oath';
 import { mountGuide } from './ui/guide';
@@ -47,21 +47,41 @@ function parse(): { name: string; param?: string; path: string } {
   const [name = '', param] = here().slice(1).split('/');
   if (name === 'prologue') { mark('/'); return { name: '', param: 'prologue', path: '/' }; }
   if (name === 'codex') mark(param ? `/grimoire/${param}` : '/grimoire');
-  if (!MAKERS[name]) { if (name) mark('/'); return { name: '', path: '/' }; }
+  if (!Object.hasOwn(MAKERS, name)) { if (name) mark('/'); return { name: '', path: '/' }; }
   const known = name === 'codex' ? 'grimoire' : name;
   return { name, param: param || undefined, path: '/' + known };
 }
 
+/** A dropped connection or an older open tab can leave a page script
+ * unavailable. A fresh document can fetch the current set of assets.
+ * Never reload automatically or repeat an action on the player's behalf. */
+function missingPage(atGate: boolean): Screen {
+  const heading = h('h1', { class: 'display', tabindex: '-1' }, 'The way is clouded');
+  const reload = h('button', { type: 'button', class: 'btn gold', onclick: () => location.reload() }, 'Reload this page');
+  const el = h('main', { class: 'lost-road' },
+    h('section', { class: 'glass' },
+      h('img', { src: import.meta.env.BASE_URL + 'img/crest.svg', width: 62, height: 62, alt: '' }),
+      heading,
+      h('p', null, 'Part of the game didn’t reach you. Check your connection and reload to try again.'),
+      reload,
+      atGate ? null : h('a', { href: '/' }, 'Return to the Gate')));
+  return { el, enter() { heading.focus(); }, leave() {} };
+}
+
 async function route() {
   const my = ++routing;
+  dismissReceipts();
   const r = parse();
-  const make = await MAKERS[r.name]();
+  const make = await MAKERS[r.name]().catch((error) => {
+    if (my === routing) console.warn('Unable to load the requested screen', error);
+    return null;
+  });
   if (my !== routing) return;
   current?.leave();
   app.textContent = '';
-  document.body.dataset.route = r.name || 'gate';
+  document.body.dataset.route = make ? r.name || 'gate' : 'unavailable';
   const ctx: Ctx = { route: r.path, param: r.param, go: (p) => go(p), oath: openOath };
-  current = make(ctx);
+  current = make ? make(ctx) : missingPage(!r.name);
   app.append(current.el);
   current.enter?.();
   // a page the sky builds keeps the title it was found by in search; a warden's own hold names itself
@@ -70,8 +90,23 @@ async function route() {
 
 /* The herald: rites that land or fail, told once, wherever the warden is. */
 txq.onSettled((j) => {
+  // The Atlas follows the accepted flight on the island card. Let it
+  // finish the journey before showing the arrival.
+  if (j.source === 'atlas' && j.status === 'success' && document.body.dataset.route === 'atlas') return;
+  // In battle the move button, flight and live war bar already announce
+  // the journey. Once the warden leaves, the herald takes over again.
+  if (j.source === 'skirmish' && j.status === 'success' && document.body.dataset.route === 'skirmish') return;
+  // The Oath waits for the actual island to appear. An accepted search
+  // can precede that reading by a few bells.
+  if (j.status === 'success' && j.msgs.some((m) => m.typeUrl.endsWith('MsgPlanetExplore')) && takeClaim(j.id)) return;
   // a chant sung to its end is told once, in plain words: a beast wakes, a sheaf is delved or brewed
   if (j.source === 'pow' && j.status === 'success') { chantSung(j); return; }
+  if (j.status === 'success' && j.spend) {
+    const what = retell(j.label).replace(/^Tithe /,'Tithed ').replace(/^Feed /,'Fed ')
+      .replace(/^Send /,'Sent ').replace(/^Unbind /,'Started unbinding ');
+    toast(what + '.', 'receipt', 3600);
+    return;
+  }
   // a drawn circle is only the start: say what comes next, not "done"
   if (j.status === 'success' && j.msgs.some((m) => /StructBuildInitiate/.test(m.typeUrl))) {
     const beast = retell(j.label).replace(/^.*circle · /i, '').replace(/^The /, '') || 'beast';
@@ -122,7 +157,7 @@ async function boot() {
   const b = document.getElementById('boot');
   b?.classList.add('gone');
   setTimeout(() => b?.remove(), 900);
-  document.addEventListener('pointerdown', () => { audio.bell(880, 0.0001, 0.05); ambience.start(); }, { once: true });
+  listenForSound();
 }
 
 void boot();

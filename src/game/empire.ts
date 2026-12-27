@@ -14,11 +14,12 @@
  * Your own wardens are kept as last seen (IndexedDB) so the next visit paints them at once. A
  * warden shown that way is `restored` until the ledger answers, and no rite of theirs is sent
  * before then: what the screen shows may be old, what is signed never is. */
-import { lcd, big, num, attributeEvent, type AttrRecord, type PlayerFull, type PlanetFull, type RawFleet, type RawProduction, type RawProductionView, type StructFull } from '../chain/lcd';
+import { lcd, big, num, STATUS_FLAGS, attributeEvent, type AttrRecord, type PlayerFull, type PlanetFull, type RawFleet, type RawProduction, type RawProductionView, type StructFull } from '../chain/lcd';
 import { fromB64, toHex, type Opening } from '../pow/work';
 import { live } from '../chain/live';
 import { grass, grassGrid, grassTouches, type GrassMsg } from '../chain/grass';
 import { cache } from '../cache/idb';
+import { confirmSight, sightOrder } from './sight';
 import { wallet } from '../wallet/wallet';
 import { txq } from '../wallet/queue';
 import { safeEach, sleep } from '../core/util';
@@ -110,6 +111,7 @@ class Empire {
   private listeners = new Set<Fn>();
   private dirty = new Set<string>();
   private reading = new Set<string>();
+  private missing = new Set<string>();
   private lastFull = 0;
   private lastRetry = 0;
   /** Object ids (isles, warbands, beasts) → owning warden of ours, for event routing. */
@@ -190,8 +192,10 @@ class Empire {
       const touch = () => { w.hit = true; };
       if (r.store === 'grid') {
         if (r.objectId === p.playerId || r.objectId === p.substationId) {
-          if (r.objectId === p.playerId && r.name === 'ore') set(p, 'ore', num(v));
-          else if (r.objectId === p.playerId && r.name === 'lastAction') set(p, 'lastAction', num(v));
+          if (r.objectId === p.playerId && (r.name === 'ore' || r.name === 'lastAction')) {
+            set(p, r.name, num(v));
+            if (!dry) confirmSight(p.playerId,{[r.name]:num(v)});
+          }
           else if (r.objectId === p.playerId && (r.name === 'load' || r.name === 'structsLoad')) set(p, r.name, big(v));
           else if (r.objectId === p.playerId && r.name === 'capacity') { const c = big(v) - (p.unbacked ?? 0n); set(p, 'capacity', c > 0n ? c : 0n); }
           // a hold's secondary capacity is its shrine's per-connection share
@@ -209,7 +213,7 @@ class Empire {
         if (st) {
           const n = num(v);
           if (r.name === 'health') set(st, 'health', n);
-          else if (r.name === 'status' && (n === 0 || n & 256)) {
+          else if (r.name === 'status' && (n === 0 || n & STATUS_FLAGS.shippedOut)) {
             // Gone from the ledger: sold to a depot (256, then 0; no wreck, its place is free at once), or
             // its wreck swept away. The read that follows says what stands there now.
             w.hit = true;
@@ -323,14 +327,19 @@ class Empire {
     const n = this.watched.get(playerId) || 0;
     if (n > 1) { this.watched.set(playerId, n - 1); return; }
     if (!this.watched.delete(playerId) || wallet.byPlayer(playerId)) return;
+    this.missing.delete(playerId);
     this.players.delete(playerId);
     for (const [k, v] of this.owner) if (v === playerId) this.owner.delete(k);
     this.emit();
   }
   /** True when this wallet can sign for the player. */
   commands(playerId: string) { return !!wallet.byPlayer(playerId); }
+  /** A failed first reading of a watched Hold is different from an empty
+   * island or a request that is still on its way. */
+  watchFailed(playerId: string) { return this.missing.has(playerId); }
 
   refresh(playerId?: string) {
+    if (playerId && this.missing.delete(playerId)) this.emit();
     if (playerId) this.dirty.add(playerId); else { for (const a of wallet.accounts) if (a.playerId) this.dirty.add(a.playerId); for (const w of this.watched.keys()) this.dirty.add(w); }
     return this.flush();
   }
@@ -354,6 +363,7 @@ class Empire {
     if (!acct && !this.watched.has(playerId)) return;
     this.reading.add(playerId);
     try {
+      const began=sightOrder();
       const pf: PlayerFull = await lcd.player(playerId);
       const P = pf.Player;
       const g = pf.gridAttributes || {};
@@ -375,30 +385,47 @@ class Empire {
       const target = fleet && fleet.status === 'away' && fleet.locationType === 'planet' && fleet.locationId
         ? await lcd.planet(fleet.locationId).catch(() => null) : null;
       const ids = new Set<string>();
-      const add = (list?: string[]) => { for (const s of list || []) if (s) ids.add(s); };
+      const add = (list?: string[]) => { if (Array.isArray(list)) for (const s of list) if (/^5-\d+$/.test(s)) ids.add(s); };
       if (planet) { add(planet.Planet.space); add(planet.Planet.air); add(planet.Planet.land); add(planet.Planet.water); }
-      if (fleet) { add(fleet.space); add(fleet.air); add(fleet.land); add(fleet.water); if (fleet.commandStruct) ids.add(fleet.commandStruct); }
+      if (fleet) { add(fleet.space); add(fleet.air); add(fleet.land); add(fleet.water); add([fleet.commandStruct]); }
       const structs = new Map<string, OwnedStruct>();
       const list = [...ids];
+      const gone: string[] = [];
       for (let i = 0; i < list.length; i += 8) {
         const chunk = await Promise.all(list.slice(i, i + 8).map((id) => lcd.struct(id).catch(() => null)));
-        for (const s of chunk) if (s) { const o = toOwned(s); if (o.typeId) structs.set(o.id, o); }
+        for (const [n, s] of chunk.entries()) {
+          // A slot and its occupant are separate reads. A transfer between them
+          // must not give this warden another player's piece. Missing status
+          // is unreadable. Position zero may be omitted by protobuf JSON.
+          if (!s?.Struct || s.Struct.id !== list[i+n] || s.Struct.owner !== playerId ||
+              !/^\d+$/.test(s.structAttributes?.status ?? '') ||
+              (s.Struct.slot !== undefined && !/^\d+$/.test(s.Struct.slot))) continue;
+          const o = toOwned(s);
+          if (!Number.isSafeInteger(o.status) || !Number.isSafeInteger(o.slot)) continue;
+          if (!o.status || (o.status & STATUS_FLAGS.shippedOut)) gone.push(o.id);
+          else if (o.typeId) structs.set(o.id, o);
+        }
       }
       const height = live.height || (await lcd.latestHeight().then((r) => r.height).catch(() => 0));
+      const rocks = pf.playerInventory?.rocks;
+      const inVault = rocks?.denom === 'ualpha' && typeof rocks.amount === 'string' && /^\d+$/.test(rocks.amount) ? BigInt(rocks.amount) : undefined;
       const st: PlayerState = {
         playerId, account: acct ? acct.index : -1, address,
         name: P.name || playerId, pfp: P.pfpClientRenderAttributes, guildId: P.guildId, substationId: P.substationId,
         planetId: P.planetId, fleetId: P.fleetId,
-        alpha: big(pf.playerInventory?.rocks?.amount) + (retained ?? 0n), inVault: big(pf.playerInventory?.rocks?.amount), retained, ore: num(g.ore),
+        alpha: (inVault ?? 0n) + (retained ?? 0n), inVault, retained, ore: num(g.ore),
         load: big(g.load), structsLoad: big(g.structsLoad), capacity: stored - unbacked, unbacked, connectionCapacity: share,
         lastAction: num(g.lastAction),
         online: big(g.load) + big(g.structsLoad) <= stored - unbacked + share,
         daily, planet, fleet, target, structs, readAt: Date.now(), readHeight: height,
       };
+      for (const id of gone) vacate(st, id);
       // unwatched (or its soulstone forgotten) while the read was in flight: do not keep a stale warden
       if (!wallet.byPlayer(playerId) && !this.watched.has(playerId)) return;
       this.players.set(playerId, st);
+      this.missing.delete(playerId);
       this.own(st);
+      if (pf.gridAttributes) confirmSight(playerId,{ore:st.ore,lastAction:st.lastAction},began);
       // your own wardens are kept for the next visit (a watched one is someone else's business)
       if (acct) void cache.set(keepKey(playerId), st, KEEP_MS, KEEP_NS);
       // Keep the vault's label in step with the chain name.
@@ -406,6 +433,10 @@ class Empire {
       this.emit();
     } catch (e) {
       console.warn('[empire] read failed', playerId, e);
+      if (this.watched.has(playerId) && !this.players.has(playerId) && !this.missing.has(playerId)) {
+        this.missing.add(playerId);
+        this.emit();
+      }
       await sleep(2000);
     } finally {
       this.reading.delete(playerId);
@@ -448,7 +479,9 @@ function toDaily(r: RawProduction): Daily {
 
 /** Free the place a beast or hallow stood in. */
 function vacate(p: PlayerState, id: string) {
-  for (const at of [p.planet?.Planet, p.fleet]) if (at) for (const k of ['space', 'air', 'land', 'water'] as const) at[k] = (at[k] || []).map((x) => (x === id ? '' : x));
+  for (const at of [p.planet?.Planet, p.fleet]) if (at) for (const k of ['space', 'air', 'land', 'water'] as const) {
+    if (Array.isArray(at[k])) at[k] = at[k].map(x => x === id ? '' : x);
+  }
   if (p.fleet?.commandStruct === id) p.fleet.commandStruct = '';
 }
 

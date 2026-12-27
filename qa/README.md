@@ -7,7 +7,7 @@
 
 The proving ground is a self-contained test rig in `qa/`. It needs nothing the repo does not already have:
 Node 22+ and a Chrome on the machine. It starts a **mock ledger** it fully controls, serves the game against
-it, drives **headless Chrome with software WebGL** over the DevTools protocol, and runs fifteen suites that
+it, drives **headless Chrome with software WebGL** over the DevTools protocol, and runs eighteen suites that
 together cover what a studio's QA department covers: art, logic, stability, every screen, player journeys,
 clarity, accessibility, devices, resilience and performance. Every run writes a report with evidence.
 
@@ -19,12 +19,48 @@ node qa/run.mjs smoke --headed --keep       # watch it; leave the servers up aft
 node qa/run.mjs logic --net                 # also diff the shipped catalogue against the public ledger
 node qa/run.mjs flows --grep tab            # only the checks of a suite whose name matches
 node qa/run.mjs hold skirmish --gpu          # draw on this machine's GPU (Metal on a Mac): far faster than software WebGL
+node qa/run.mjs flows bestiary atlas --gpu   # optional tale, oath, practice, previews and local stars
+node qa/run.mjs chart --gpu                  # 400 isles, 3,992 figures, picking and resource release
 node qa/run.mjs --browser firefox            # the same suites in Firefox (see "Firefox" below)
 node qa/browsers.mjs                         # Chrome and Firefox side by side: load, frames, CPU, memory, chant speed
 ```
 
 Reports land in `qa/reports/<timestamp>/` as `report.md`, `report.json` and an `evidence/` folder of
 screenshots. The exit code is non-zero when any S0 or S1 check fails.
+
+The Gate and Grimoire use painted art. The smoke checks verify that the Gate opens without starting a 3D scene. The performance suite opens the optional Prologue to measure that scene. Older Gate measurements below describe the former animated landing screen. The responsive suite uses emulated viewports. Verify thermal behavior, touch latency and real browser chrome on phones before release.
+
+Run `node qa/studies.mjs` to render all 22 runes and Ysolde under consistent studio lights from two angles in `qa/reports/studies/`. To inspect a detail, `node qa/studies.mjs 1,4,ysolde 34,123 0.75 1.6` sets the subjects, camera angles in degrees, animation time in seconds and zoom. See the [form and material studies](STUDIES.md) for visual references.
+
+### Repeating a visual review
+
+Run these from the repository root. The first three checks work offline in Node. The rest launch headless Chrome locally. Run one at a time with the source tree still. A saved render can tell you whether the posture reads clearly. Geometry checks catch collisions hidden behind the nearest surfaces.
+
+```bash
+node qa/footing.mjs                                      # soles, slopes and sightlines
+node qa/meadows.mjs                                      # palette changes preserve terrain and planting
+node qa/crossings.mjs                                    # dense regions and distant camera paths
+node qa/studies.mjs --pairs 1,11,12,14,15,ysolde 34,123  # near and distant rigs in both lights
+node qa/rig-poses.mjs 96                                 # animated rig measurements
+node qa/formation.mjs qa/reports/formation desk phone     # crowded Hold and Skirmish
+node qa/formation.mjs qa/reports/turn --turn-only phone   # manual rotations
+node qa/formation.mjs qa/reports/lake --swim-only desk phone tiny  # follow three full circuits per layout
+node qa/encounter.mjs qa/reports/encounter                # a held strike and its result
+node qa/lookbook.mjs --gpu 1440x900 390x844              # both layouts against one local sky
+node qa/voyage.mjs --gpu 1440x900 390x844                 # label taps and four crossings per size
+node qa/voyage.mjs --gpu --interrupt 390x844 844x390     # turn, skip, change destination and motion
+node qa/magnifier.mjs qa/reports/magnifier --gpu          # enlarged type and reduced keyboard space
+node qa/still-sky.mjs                                    # no WebGL
+node qa/delivery.mjs --gpu                               # cold local bundle, delayed assets
+node qa/delivery.mjs --gpu --nested                      # the same bundle under a path prefix
+node qa/render-profile.mjs qa/reports/profile            # run alone with the GPU idle
+```
+
+An optional WebKit playthrough uses a separately installed Playwright with its WebKit browser. Set `WY_PLAYWRIGHT` to the absolute path of Playwright’s `index.mjs` if it is installed outside this project. Run `node qa/webkit.mjs 390x844 1440x900` to exercise touch and pointer controls, capture the seven screens and check for unexpected orders. This runs desktop WebKit with emulated viewports. Hardware checks on Apple devices remain useful.
+
+Run `node qa/webkit.mjs --no-webgl 844x390 320x568` separately to exercise the illustrated panels on small screens. It makes WebGL unavailable before navigation, checks that camera controls disappear and taps through the roster and Atlas. The regular 3D run checks a blank canvas before starting. If that check fails, record the viewport as unverified for 3D even if the panel run succeeds.
+
+The formation checks use selected sampling intervals. Review the adjacent frames, particularly through a fall, a change of target and the first return to the whole island. The voyage script exercises the cinematic directly. Run `node qa/run.mjs atlas chart work --gpu` for the separate mock-ledger checks covering receipt, refusal, interruptions and daily work. Simulated phone settings still use the host GPU. Keep QA captures out of a public build, especially any screens that exercise recovery words.
 
 ---
 

@@ -51,21 +51,20 @@ export async function judge(): Promise<{ before: number | null; after?: number |
   return { before, after, glass: helped ? 'clear' : 'frosted' };
 }
 
-/** Judge once per visit, a second after the first sky wakes (its shaders have settled by then); on a screen
- *  with no sky (the Grimoire, its small portraits under the same glass), once it has stood a moment. */
+/** Measure an actual 3D scene once its shaders have settled. A painted Gate or a portrait in
+ *  the Grimoire is much cheaper to draw and tells us little about a moving view of the Hold. */
 export function watchFrames() {
-  let shown = '', since = 0;
   const look = async () => {
     if (judged || judging || document.visibilityState !== 'visible') return;
-    const route = document.body.dataset.route || '';
-    if (route !== shown) { shown = route; since = performance.now(); }
-    const sky = document.querySelector('#app .stage canvas');
-    if (sky ? !sky.classList.contains('awake') : performance.now() - since < 2500) return;
+    const sky = document.querySelector('#app .stage canvas.awake');
+    if (!sky || document.body.dataset.route === 'gate') return;
     judging = true;
     await wait(1000);
-    const r = await judge().catch(() => null);
+    const sameScene = () => sky.isConnected && sky.classList.contains('awake') && document.visibilityState === 'visible';
+    const r = sameScene() ? await judge().catch(() => null) : null;
     judging = false;
-    if (r && r.before != null) judged = true;   // a hidden page judged nothing: try again on a later sky
+    if (r && sameScene() && r.before != null && r.after !== null) judged = true;
+    else if (r?.glass === 'clear') document.documentElement.classList.remove('clear-glass');
   };
   const timer = setInterval(() => { if (judged) clearInterval(timer); else void look(); }, 1500);
 }

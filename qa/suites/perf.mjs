@@ -14,18 +14,45 @@ export default async function (t, ctx) {
     if (name === 'grimoire') continue;
     await t.test(`${name}: draw calls, triangles, programs and textures within budget`, 'S2', async (c) => {
       await go(page, route === '#/skirmish' ? '#/skirmish/' + ctx.sky.foe.pid : route);
+      // A slow module import can leave the previous (already awake) canvas
+      // mounted while the new route loads. Count only the destination.
+      await page.waitFor(`document.body.dataset.route === ${JSON.stringify(name)}`, {what: name+' mounted'});
+      if (name === 'gate') {
+        expect.eq(await awake(page), 'none', 'the Gate at rest has no canvas');
+        await page.clickSel('.play-tale');
+        await page.waitFor("!!document.querySelector('.tale-sky canvas')", {what:'the prologue stage'});
+      }
       await awake(page); await sleep(2500);
       const st = await stage(page);
       expect.ok(st, 'a stage');
-      census[name] = st;
+      census[name === 'gate' ? 'prologue' : name] = st;
       for (const k of Object.keys(BUDGET)) if (st[k] > BUDGET[k]) c.warn(`${k} ${st[k]} over budget ${BUDGET[k]}`);
       const ft = await frameTimes(page, 45);
-      census[name].frame = ft;
+      st.frame = ft;
       // software rendering: pacing is reported, only a stall counts
       if (ft.max > 1500) c.warn(`a frame took ${Math.round(ft.max)} ms`);
     });
   }
   ctx.report.note('draw census: ' + Object.entries(census).map(([k, v]) => `${k}: ${v.calls} calls, ${(v.triangles / 1000).toFixed(0)}k▲, ${v.programs} programs, ${v.textures} tex, ${v.geometries} geo, frame mean ${v.frame?.mean.toFixed(0)} ms p95 ${v.frame?.p95.toFixed(0)}`).join(' · '));
+
+  await t.test('Bestiary swaps release old models on a single canvas', 'S1', async () => {
+    await go(page, '#/bestiary/1');
+    await awake(page);
+    const samples = await page.eval(`
+      const k = document.querySelector('.stage canvas').__wyrmCtl, st = window.__wyrmStage;
+      const samples = [];
+      for (let lap = 0; lap < 10; lap++) {
+        for (const id of [1, 10, 3, 2]) { k.show(id); st.renderFrame(); }
+        const { geometries, textures } = st.renderer.info.memory;
+        samples.push({ geometries, textures });
+      }
+      return samples;`, { timeout: 180000 });
+    const first = samples[0], last = samples.at(-1);
+    ctx.report.note(`Bestiary after 4 and 40 swaps: ${first.geometries} → ${last.geometries} geometries, ${first.textures} → ${last.textures} textures`);
+    expect.lte(last.geometries, first.geometries + 4, 'retained geometries stay bounded', samples);
+    expect.lte(last.textures, first.textures + 2, 'retained textures stay bounded', samples);
+    expect.noErrors(page.errors(ALLOW), 'console after repeated changes');
+  });
 
   /* Frosted glass over a moving sky costs nothing on a GPU compositor and everything on a software one (Firefox
    * headless, or on a blocklisted driver: 7 fps → 60 with the blur off). ui/smooth.ts judges the frames once a sky

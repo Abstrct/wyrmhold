@@ -14,7 +14,8 @@ const PAGED = new Set(['bestiary']);
 
 /** The route the warden is on: '/', '/hold', '/hold/1-1000'. */
 export function here(): string {
-  const p = decodeURI(location.pathname);
+  let p: string;
+  try { p = decodeURI(location.pathname); } catch { return '/'; }
   const rel = p.startsWith(BASE) ? p.slice(BASE.length) : p.replace(/^\/+/, '');
   const route = '/' + rel.replace(/\/index(\.html)?$|\.html$/, '').replace(/^index$/, '').replace(/\/+$/, '');
   const warden = new URLSearchParams(location.search).get('warden');
@@ -69,7 +70,7 @@ export function startNav() {
   document.addEventListener('click', (e) => {
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     const a = (e.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null;
-    if (!a || (a.target && a.target !== '_self') || a.hasAttribute('download')) return;
+    if (!a || (a.target && a.target !== '_self') || a.hasAttribute('download') || a.hasAttribute('data-reload')) return;
     const to = new URL(a.href, location.href);
     if (to.origin !== location.origin || !to.pathname.startsWith(BASE) || /\.\w+$/.test(to.pathname)) return;
     if (to.pathname === location.pathname && to.search === location.search && to.hash && !to.hash.startsWith('#/')) return;   // an anchor within the page

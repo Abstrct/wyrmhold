@@ -20,6 +20,24 @@ export default async function (t, ctx) {
   const roster = (id) => page.eval(`document.querySelector('.roster-panel .item[data-key=${JSON.stringify(id)}]')?.innerText.replace(/\\s+/g, ' ') || ''`);
   const until = async (f, what, ms = 40000) => { const t0 = Date.now(); while (!f()) { if (Date.now() - t0 > ms) throw new Error('timed out waiting for ' + what + ' · judged: ' + JSON.stringify(J.judged.slice(-4))); await sleep(200); } };
   const daily = (expr) => `(async () => { const p = (await import('/src/game/empire.ts')).empire.commander, d = p?.daily; return !!d && (${expr}); })()`;
+  const herald = (message) => page.waitFor(`document.getElementById('heralds')?.innerText.includes(${JSON.stringify(message)})`, { what: message, timeout: 10000 });
+  // The fixture changes the world on submission. The two receipts can
+  // arrive much later, even after the Hold already says "Done for today".
+  // Only advance the clock once both orders and a fresh reading agree.
+  const confirmed = (kind, count) => {
+    const id = kind === 'mine' ? delver : cauldron;
+    const finish = kind === 'mine' ? 'MsgStructOreMinerComplete' : 'MsgStructOreRefineryComplete';
+    return page.waitFor(`(async () => {
+      const p = (await import('/src/game/empire.ts')).empire.commander;
+      const day = p?.daily?.${kind};
+      if (!day?.doneToday || day.job || p.structs.get('${id}')?.online !== false) return false;
+      const { txq } = await import('/src/wallet/queue.ts');
+      return ['MsgStructActivate', '${finish}'].every(verb => {
+        const sent = txq.jobs.filter(j => j.playerId === p.playerId && j.msgs.some(m => m.typeUrl.endsWith(verb) && m.value.structId === '${id}'));
+        return sent.length === ${count} && sent.every(j => j.status === 'success' && j.updatedAt <= p.readAt);
+      });
+    })()`, { what: `${kind} step ${count} credited and both receipts confirmed`, timeout: 20000 });
+  };
   const turnDay = (n = 1) => { J.daily.day += n; J.daily.deadline = Math.floor(Date.now() / 1000) + 86_400; };
   const reread = () => page.eval(`(await import('/src/game/empire.ts')).empire.refresh(${JSON.stringify(me.pid)})`);
 
@@ -34,8 +52,9 @@ export default async function (t, ctx) {
       await until(() => said('MsgStructOreMinerComplete', delver).length, 'the day’s proof');
       expect.same(said('MsgStructActivate', delver).map((x) => x.ok), [true], 'woken once');
       expect.same(said('MsgStructOreMinerComplete', delver).map((x) => x.ok), [true], 'the first proof sent is the one the ledger takes', J.judged);
-      await page.waitFor(daily(`d.mine.doneToday && d.mine.kept === 1 && !d.mine.job`), { what: 'day one kept', timeout: 20000 });
-      await page.waitFor(`/Day 1 of 3 is done\\. Wake your Root Delver again once the day turns at/.test(document.getElementById('heralds')?.innerText || '')`, { what: 'the day told', timeout: 10000 });
+      await confirmed('mine', 1);
+      expect.ok(await page.eval(daily('d.mine.kept === 1')), 'day one kept');
+      await herald('Day 1 of 3 is done. Wake your Root Delver again once the day turns at');
       await page.eval(`document.querySelector('.roster-panel .item[data-key=${JSON.stringify(delver)}]').click()`); await sleep(400);
       const text = await card();
       expect.ok(/Done for today/.test(text) && /Day 1 of 3 is done/.test(text) && !/Awaken/.test(text), 'its card says so, and offers no waking the ledger would refuse', text);
@@ -47,9 +66,13 @@ export default async function (t, ctx) {
     await t.test('three days kept lift one sheaf; the chain’s clock turns the day, not this device’s', 'S0', async () => {
       for (const day of [2, 3]) {
         turnDay(); await reread();
-        await page.waitFor(`(() => { const b = document.querySelector('button[data-tut="delve"]'); return !!b && /day ${day} of 3/.test(document.body.innerText); })()`, { what: `the notice for day ${day}`, timeout: 20000 });
-        await page.clickSel('button[data-tut="delve"]');
+        const wake = '.hold-omens button[data-tut="delve"]:enabled';
+        await page.waitFor(`/day ${day} of 3/.test(document.querySelector('${wake}')?.parentElement.innerText || '')`, { what: `the enabled notice for day ${day}`, timeout: 20000 });
+        await page.clickSel(wake);
         await until(() => said('MsgStructOreMinerComplete', delver).filter((x) => x.ok).length >= day, `day ${day}’s proof`);
+        await confirmed('mine', day);
+        expect.ok(await page.eval(daily(`d.mine.kept === ${day % 3}`)), `progress after day ${day}`);
+        await herald(day === 2 ? 'Day 2 of 3 is done.' : 'A sheaf of wildroot came up.');
       }
       expect.eq(P.gridAttributes.ore, '1', 'a sheaf came up on the third day');
       expect.ok(said('MsgStructOreMinerComplete').every((x) => x.ok), 'no proof was refused', J.judged);
@@ -70,6 +93,7 @@ export default async function (t, ctx) {
       await reread();
       await until(() => said('MsgStructOreRefineryComplete', cauldron).length, 'the brew once they left');
       expect.same(said('MsgStructOreRefineryComplete').map((x) => x.ok), [true], 'the same chant lands');
+      await confirmed('refine', 1);
     });
 
     await t.test('a missed day sends the run back to its first; six kept days brew one alpha into the vault', 'S1', async () => {
@@ -80,12 +104,13 @@ export default async function (t, ctx) {
       for (let d = 1; d <= 6; d++) {
         expect.ok(await wakeIt(), `day ${d}: it may be woken`);
         await until(() => done() === from + d, `day ${d} of the brew`);
-        await page.waitFor(daily(`d.refine.doneToday`), { what: `day ${d} read back`, timeout: 15000 });
+        await confirmed('refine', from + d);
         expect.ok(!(await wakeIt()), `day ${d}: not twice in a day`);
         if (d < 6) { turnDay(); await reread(); await page.waitFor(daily(`!d.refine.doneToday && d.refine.next === ${d + 1}`), { what: `day ${d + 1} open`, timeout: 15000 }); }
       }
       expect.eq(Number(P.playerInventory.rocks.amount) - alpha, 1_000_000, 'one alpha, on the sixth day');
       expect.eq(P.gridAttributes.ore, '0', 'the sheaf is spent');
+      await herald('A sheaf of wildroot was brewed into alpha.');
     });
 
     await t.test('when the day turns by the ledger’s clock, a rig still awake is read again as asleep, with no event to say so', 'S1', async () => {

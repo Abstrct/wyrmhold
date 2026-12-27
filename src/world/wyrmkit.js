@@ -4,9 +4,16 @@
  * post) lives in look.js, the land in land.js, the great beasts in beasts.js; this file holds
  * the bestiary index and the scenes. Every scene returns a small controller the page drives. */
 import * as T from 'three';
-import { TAU, rng, hashStr, makeNoise, clamp, lerp, smooth, M, G, mesh, glowSprite, softDot, runeDisc, runeTexture, Stage, mood, sky, cloudSea, cloudscape, cloudBank, lights, motes, U, MOODS, seaShadow, shootingStars, nameplate, holdTextureHooks, lightTier } from './look.js';
-import { isle, dressIsle, crystal, keep, waterfall, floraGeo, CANOPIES, prep, rgb, mixc, at, taperTube, hamlet, lanterns, flock as birdFlock } from './land.js';
+import { TAU, rng, hashStr, makeNoise, clamp, lerp, smooth, M, G, mesh, glowSprite, softDot, runeDisc, runeTexture, Stage, mood, sky, cloudSea, cloudscape, cloudBank, lights, motes, U, MOODS, seaShadow, shootingStars, nameplate, holdTextureHooks, lightTier, releaseModel } from './look.js';
+import { isle, dressIsle, crystal, keep, waterfall, prep, rgb, mixc, at, taperTube, hamlet, lanterns, footprint, flock as birdFlock } from './land.js';
 import { wyrm, SpineBody, onFrame, keys, BESTIARY } from './beasts.js';
+import { canopySight } from './sight.js';
+import { clearings, spaceOrbits, laneAngle, flightClearance, inRealm } from './flight.js';
+import { unitTags } from './unit-labels.js';
+import { battlefield, muster, span, march, sealOffsets } from './formation.js';
+import { landmarks } from './landmarks.js';
+import { chartPosition, chartFigures, chartMaterial, detailedIsland, chartAzimuth, meadows, miniature, frameIslands, compareIslands, crossing, scoutModels } from './atlas-models.js';
+import { summoningCircle } from './circle.js';
 import { hallow } from './hallows.js';
 import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js';
 
@@ -23,12 +30,22 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
   /* ---------------------------------------------------- the bestiary index */
   // type id (the chain's struct type) -> how its beast is shaped
   var BEASTS = {
-    1: function (o) { return wyrm(Object.assign({ color: 0xd2a043, belly: 0xf6e2b0, wing: 0xa83048, eye: 0xfff6b0, span: 5.2 }, o || {})); }
+    1: wyrm
+  };
+
+  // The Hold looks along the same bearing as the open book. Keep the
+  // long-bodied flyers in profile through the downstroke, and frame the
+  // smaller faces between both wings. Only the book poses the wings.
+  const flightPortrait = {
+    1: { angle: 1.23, phase: 19.05, drift: .055, lead: .91, bank: -.10 },
+    5: { angle: .27, phase: 1.06 },
+    6: { angle: .20, phase: 1.89 },
+    7: { angle: 1.44, phase: 2.15, drift: .041, lead: .71, bank: .06 }
   };
 
   function beast(type, o) {
     type = +type;
-    var b = BESTIARY[type] ? BESTIARY[type](o) : BEASTS[type] ? BEASTS[type](o) : hallow(type, {});
+    var b = BESTIARY[type] ? BESTIARY[type](o) : BEASTS[type] ? BEASTS[type](o) : hallow(type, o);
     return sane(b, type);
   }
   /* A mesh with a NaN in it is never drawn, but it poisons everything that measures it: the seat on
@@ -62,22 +79,23 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
     var list = [];
     stage.add(function (t, dt) {
       for (var i = list.length - 1; i >= 0; i--) {
-        var b = list[i]; b.age += dt;
+        var b = list[i]; b.age = stage.motion.matches ? b.life : b.age + dt;
         var k = b.age / b.life;
         if (k >= 1) { stage.scene.remove(b.pts); b.pts.geometry.dispose(); b.pts.material.dispose(); list.splice(i, 1); continue; }
-        var p = b.pos;
+        var p = b.pos, drag = Math.exp(-dt * (b.drag || 0.6));
+        if (b.swirl) { var c = Math.cos(dt * b.swirl), s = Math.sin(dt * b.swirl); }
         for (var j = 0; j < b.n; j++) {
           b.vel[j * 3 + 1] += b.grav * dt;
-          var drag = Math.exp(-dt * (b.drag || 0.6));
           b.vel[j * 3] *= drag; b.vel[j * 3 + 2] *= drag;
           p[j * 3] += b.vel[j * 3] * dt; p[j * 3 + 1] += b.vel[j * 3 + 1] * dt; p[j * 3 + 2] += b.vel[j * 3 + 2] * dt;
-          if (b.swirl) { var x = p[j * 3] - b.o.x, z = p[j * 3 + 2] - b.o.z, c = Math.cos(dt * b.swirl), s = Math.sin(dt * b.swirl); p[j * 3] = b.o.x + x * c - z * s; p[j * 3 + 2] = b.o.z + x * s + z * c; }
+          if (b.swirl) { var x = p[j * 3] - b.o.x, z = p[j * 3 + 2] - b.o.z; p[j * 3] = b.o.x + x * c - z * s; p[j * 3 + 2] = b.o.z + x * s + z * c; }
         }
         b.pts.geometry.attributes.position.needsUpdate = true;
         b.pts.material.uniforms.fade.value = 1 - k * k;
       }
     });
     return function burst(origin, o) {
+      if (stage.motion.matches) return;
       o = o || {};
       var n = o.count || 80, pos = new Float32Array(n * 3), vel = new Float32Array(n * 3), sz = new Float32Array(n), sp = o.speed || 6;
       for (var i = 0; i < n; i++) {
@@ -91,7 +109,7 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
       var g = new T.BufferGeometry(); g.setAttribute('position', new T.BufferAttribute(pos, 3)); g.setAttribute('sz', new T.BufferAttribute(sz, 1));
       var mat = new T.ShaderMaterial({
         transparent: true, depthWrite: false, blending: T.AdditiveBlending,
-        uniforms: { color: { value: new T.Color(o.color || 0xffe08a).multiplyScalar(o.i || 2.6) }, size: { value: (o.size || 0.6) * 40 }, fade: { value: 1 }, pr: { value: stage.renderer.getPixelRatio() } },
+        uniforms: { color: { value: new T.Color(o.color || 0xffe08a).multiplyScalar(o.i || 2.6) }, size: { value: (o.size || 0.6) * 40 }, fade: { value: 1 }, pr: stage.pixelRatio },
         vertexShader: 'attribute float sz; uniform float size; uniform float pr; void main(){ vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_PointSize = size * sz * pr / -mv.z * 10.0; gl_Position = projectionMatrix * mv; }',
         fragmentShader: 'uniform vec3 color; uniform float fade; void main(){ float d = length(gl_PointCoord - 0.5); float a = smoothstep(0.5, 0.0, d); a = a * a * fade; gl_FragColor = vec4(color * a, a); }'
       });
@@ -107,7 +125,7 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
   function Orbit(stage, o) {
     o = o || {};
     var cam = stage.camera, canvas = stage.canvas;
-    var cur = { az: o.az || 0.7, el: o.el || 0.35, dist: o.dist || 50, target: (o.target || new T.Vector3()).clone() };
+    var cur = { az: o.az ?? 0.7, el: o.el ?? 0.35, dist: o.dist || 50, target: (o.target || new T.Vector3()).clone() };
     var goal = { az: cur.az, el: cur.el, dist: cur.dist, target: cur.target.clone() };
     var drag = false, px = 0, py = 0, moved = 0, idle = 0, life = 0;
     // where the view began (the way back to the whole scene), whether it has strayed from there since, and how
@@ -115,25 +133,36 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
     var home0 = { az: goal.az, el: goal.el, dist: goal.dist, target: goal.target.clone() }, strayed = false, fitK = 1, fitGoal = 1;
     function stray(v) { if (v === strayed) return; strayed = v; if (o.onMoved) o.onMoved(v); }
     // each scene opens a little further out, higher and turned, and settles in slowly
-    var intro = o.intro !== false && !(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
-    if (intro) { cur.dist *= 1.7; cur.el = Math.min(1.2, cur.el + 0.28); cur.az -= 0.45; }
+    var still = stage.motion;
+    var intro = o.intro !== false && !still.matches;
+    if (intro) { cur.dist *= 1.3; cur.el = Math.min(1.2, cur.el + 0.14); cur.az -= 0.24; }
     // one finger (or the mouse) turns the view; two fingers pinch to zoom; a tap picks
     var pts = new Map(), pinch = null, pinched = false;
     // where the page scrolls under the sky (an upright phone, touch-action pan-y), an upright swipe belongs to the
     // page: the camera only takes a finger that sets off sideways, and then only turns (it never tips into a bush)
-    var pageY = false, claimed = false, sx = 0, sy = 0;
+    var pageY = false, claimed = false, sx = 0, sy = 0, consumed = false;
     var span = function () { var a = Array.from(pts.values()); return Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y) || 1; };
+    function atPointer(e) {
+      const r = canvas.getBoundingClientRect();
+      return new T.Vector2(((e.clientX-r.left)/r.width)*2-1,1-((e.clientY-r.top)/r.height)*2);
+    }
     function down(e) {
+      consumed = false;
+      intro = false;
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
       try { canvas.setPointerCapture(e.pointerId); } catch (x) { }
       if (pts.size === 1) {
+        // A flyer may move out from under a stationary fingertip. Remember
+        // what the player touched, but do nothing until a tap is confirmed.
+        if (o.onPress) pts.get(e.pointerId).press=o.onPress(atPointer(e));
         drag = true; pinched = false; px = e.clientX; py = e.clientY; moved = 0;
         pageY = e.pointerType === 'touch' && /pan-y/.test(getComputedStyle(canvas).touchAction || ''); claimed = !pageY; sx = sy = 0;
       }
-      else if (pts.size === 2) { pinch = { span: span(), dist: goal.dist }; pinched = true; idle = 0; }
+      else if (pts.size === 2) { o.onControl?.(); pinch = { span: span(), dist: goal.dist }; pinched = true; idle = 0; }
     }
     function move(e) {
       var p = pts.get(e.pointerId); if (!p) return;
+      stage.wake();
       p.x = e.clientX; p.y = e.clientY;
       if (pinch && pts.size >= 2) { goal.dist = clamp(pinch.dist * pinch.span / span(), o.min || 10, o.max || 200); idle = 0; stray(true); return; }
       if (!drag) return;
@@ -144,40 +173,72 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
         if (!claimed) { if (Math.abs(sx) + Math.abs(sy) < 10) return; if (Math.abs(sy) >= Math.abs(sx)) { drag = false; return; } claimed = true; dx = sx; }
         dy = 0;
       }
+      if (moved>6) o.onControl?.();
       goal.az -= dx * 0.006; goal.el = clamp(goal.el + dy * 0.004, o.minEl == null ? 0.02 : o.minEl, o.maxEl || 1.35);
       idle = 0;
       if (moved > 6) stray(true);
     }
     function up(e) {
-      if (!pts.has(e.pointerId)) return;
+      const point=pts.get(e.pointerId);
+      if (!point) return;
       pts.delete(e.pointerId);
       if (pts.size >= 2) { pinch = { span: span(), dist: goal.dist }; return; }
       pinch = null;
       // one finger stays after a pinch: it carries on turning from where it is, without a jump
       if (pts.size === 1) { var r0 = pts.values().next().value; px = r0.x; py = r0.y; return; }
       drag = false;
-      if (e.type === 'pointerup' && !pinched && moved < 6 && o.onTap) {
-        var r = canvas.getBoundingClientRect();
-        o.onTap(new T.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1));
+      // Some touches deliver their final movement only on release.
+      const last=Math.abs(e.clientX-point.x)+Math.abs(e.clientY-point.y);
+      if (e.type === 'pointerup' && !pinched && moved+last < 6 && o.onTap) {
+        consumed = e.pointerType === 'touch';
+        o.onTap(atPointer(e),point.press);
       }
+    }
+    // Selection on pointerup can put a button under the finger. Suppress
+    // the synthetic click on that button only when we consumed this tap.
+    function touchEnd(e) {
+      if (!consumed) return;
+      consumed = false;
+      if (e.cancelable) e.preventDefault();
     }
     // Firefox often counts a mouse wheel in lines (3 a notch) where Chrome counts ~100 px: read both as pixels,
     // and cap one event so a page-sized jump can't flip the factor below zero.
     function wheel(e) {
+      if (e.ctrlKey || e.metaKey) return;
       e.preventDefault();
+      o.onControl?.();
+      stage.wake();
+      intro = false;
       var dy = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1);
       goal.dist = clamp(goal.dist * Math.exp(clamp(dy, -400, 400) * 0.0012), o.min || 10, o.max || 200); idle = 0; stray(true);
     }
+    function keyTurn(e) {
+      const key=e.detail;
+      o.onControl?.();
+      if (key==='ArrowLeft' || key==='ArrowRight') goal.az+=key==='ArrowLeft' ? .16 : -.16;
+      else if (key==='ArrowUp' || key==='ArrowDown') goal.el=clamp(goal.el+(key==='ArrowUp' ? .09 : -.09),o.minEl ?? .02, o.maxEl || 1.35);
+      else if (key==='+' || key==='=' || key==='-') goal.dist=clamp(goal.dist*(key==='-' ? 1.16 : 1/1.16),o.min || 10,o.max || 200);
+      else return;
+      intro=false; idle=0; stray(true); stage.wake();
+    }
+    canvas.addEventListener('wyrm-orbit',keyTurn);
     canvas.addEventListener('pointerdown', down);
     canvas.addEventListener('pointermove', move);
     canvas.addEventListener('pointerup', up);
     canvas.addEventListener('pointercancel', up);
+    canvas.addEventListener('lostpointercapture', up);
+    canvas.addEventListener('touchend', touchEnd, { passive: false });
     canvas.addEventListener('wheel', wheel, { passive: false });
     canvas.style.touchAction = 'none';
     stage.add(function (t, dt) {
       idle += dt; life += dt;
-      if (!drag && o.auto && idle > 2.5) goal.az += dt * o.auto;
-      var k = 1 - Math.exp(-dt * (o.ease || 3) * (intro && !drag ? 0.22 + 0.78 * smooth(0, 4, life) : 1));
+      if (!still.matches && !drag && !strayed && o.auto && idle > 2.5) {
+        goal.az += dt * (typeof o.auto === 'function' ? o.auto(idle-2.5) : o.auto);
+      }
+      // Let a gesture take over immediately during the opening move. A direct drag needs
+      // less easing than a cinematic move to a different beast.
+      var speed = drag ? 18 : (o.ease || 5) * (intro ? 0.45 + 0.55 * smooth(0, 2, life) : 1);
+      var k = still.matches ? 1 : 1 - Math.exp(-dt * speed);
       cur.az = lerp(cur.az, goal.az, k); cur.el = lerp(cur.el, goal.el, k); cur.dist = lerp(cur.dist, goal.dist, k);
       cur.target.lerp(goal.target, k);
       fitK = lerp(fitK, fitGoal, k);
@@ -189,22 +250,46 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
       goal: goal,
       // a target that is not a number would carry the camera off into nothing for good: refuse it
       // (`quiet` moves are the scene's own, such as following a flyer: they do not count as the view straying)
-      to: function (target, dist, el, az, quiet) { if (target && isFinite(target.x) && isFinite(target.y) && isFinite(target.z)) goal.target.copy(target); else if (target) console.error('[wyrmhold] the camera was asked to look at nowhere', target); if (dist && isFinite(dist)) goal.dist = dist; if (el != null && isFinite(el)) goal.el = el; if (az != null && isFinite(az)) goal.az = az; idle = 0; if (!quiet) stray(true); },
-      /** Back to the view the scene opened on: the whole isle (a turning sky keeps its turn). */
+      to: function (target, dist, el, az, quiet) {
+        if (target && isFinite(target.x) && isFinite(target.y) && isFinite(target.z)) goal.target.copy(target);
+        else if (target) console.error('[wyrmhold] the camera was asked to look at nowhere', target);
+        if (dist && isFinite(dist)) goal.dist = dist;
+        if (el != null && isFinite(el)) goal.el = el;
+        if (az != null && isFinite(az)) goal.az = az;
+        idle = 0; if (!quiet) stray(true);
+        stage.wake();
+      },
+      /** Back to the opening view, taking the shortest turn. */
       home: function () {
         goal.target.copy(home0.target); goal.dist = home0.dist; goal.el = home0.el;
-        if (!o.auto) goal.az = home0.az + Math.round((goal.az - home0.az) / TAU) * TAU;
-        idle = 0; stray(false);
+        goal.az = home0.az + Math.round((goal.az - home0.az) / TAU) * TAU;
+        idle = 0; stray(false); stage.wake();
       },
       /** Stand further back by k (≥ 1) when the open sky between the panels is narrow. */
-      fit: function (k) { if (isFinite(k) && k > 0) fitGoal = clamp(k, 0.5, 2); },
+      fit: function (k, snap = false) {
+        if (!isFinite(k) || k <= 0) return;
+        k = clamp(k, 0.5, o.maxFit ?? 2);
+        if (snap) fitK = k;
+        if (fitGoal !== k) { fitGoal = k; stage.wake(); }
+      },
       /** Carry the eye along with something that moves (where it is and where it is going alike), so a slow frame
        * rate never leaves it behind. */
-      shift: function (d) { if (d && isFinite(d.x) && isFinite(d.y) && isFinite(d.z)) { cur.target.add(d); goal.target.add(d); } },
+      shift: function (d) {
+        if (d && isFinite(d.x) && isFinite(d.y) && isFinite(d.z)) {
+          cur.target.add(d); goal.target.add(d);
+          // Follow callbacks run after the orbit update. Translate this
+          // frame's eye too, without waiting another frame to catch up.
+          cam.position.add(d);
+        }
+      },
+      cut: function (distanceFactor=1) {
+        cur.az=goal.az; cur.el=goal.el; cur.dist=goal.dist*distanceFactor;
+        cur.target.copy(goal.target); fitK=fitGoal;
+      },
       /** The eye has arrived where it was sent. */
       settled: function () { return cur.target.distanceTo(goal.target) < 0.3 && Math.abs(cur.dist - goal.dist) < 0.3 && Math.abs(fitK - fitGoal) < 0.01; },
       strayed: function () { return strayed; },
-      dispose: function () { canvas.removeEventListener('pointerdown', down); canvas.removeEventListener('pointermove', move); canvas.removeEventListener('pointerup', up); canvas.removeEventListener('pointercancel', up); canvas.removeEventListener('wheel', wheel); }
+      dispose: function () { pts.clear(); canvas.removeEventListener('pointerdown', down); canvas.removeEventListener('pointermove', move); canvas.removeEventListener('pointerup', up); canvas.removeEventListener('pointercancel', up); canvas.removeEventListener('lostpointercapture', up); canvas.removeEventListener('touchend', touchEnd); canvas.removeEventListener('wheel', wheel); canvas.removeEventListener('wyrm-orbit',keyTurn); }
     };
   }
   K.Orbit = Orbit;
@@ -226,40 +311,44 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
   /* What can be touched should say so: while the mouse moves (at most once a frame) find what is under
    * it, show a pointer, and tell the scene so it can mark the thing. */
   function hoverable(stage, pick, onHover) {
-    var canvas = stage.canvas, ndc = new T.Vector2(), pending = false, last = null, inside = false;
+    var canvas = stage.canvas, ndc = new T.Vector2(), pending = 0, last = null, inside = false;
     function run() {
-      pending = false;
+      pending = 0;
       var id = inside ? pick(ndc) : null;
       if (id === undefined) id = null;
-      if (id !== last) { last = id; canvas.style.cursor = id != null ? 'pointer' : ''; if (onHover) onHover(id); }
+      if (id !== last) { last = id; stage.wake(); canvas.style.cursor = id != null ? 'pointer' : ''; if (onHover) onHover(id); }
     }
     function mv(e) {
       if (e.pointerType === 'touch' || e.buttons) return;
       var r = canvas.getBoundingClientRect();
       ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1); inside = true;
-      if (!pending) { pending = true; requestAnimationFrame(run); }
+      if (!pending) pending = requestAnimationFrame(run);
     }
-    function lv() { inside = false; run(); }
+    function lv() { inside = false; cancelAnimationFrame(pending); run(); }
     canvas.addEventListener('pointermove', mv); canvas.addEventListener('pointerleave', lv);
-    return function () { canvas.removeEventListener('pointermove', mv); canvas.removeEventListener('pointerleave', lv); canvas.style.cursor = ''; };
+    return function () { cancelAnimationFrame(pending); canvas.removeEventListener('pointermove', mv); canvas.removeEventListener('pointerleave', lv); canvas.style.cursor = ''; };
   }
 
   /* The open sky between a screen's panels is rarely the middle of the canvas: the lens shifts the picture by
    * (dx, dy) pixels so what the camera looks at sits in that gap (a view offset, so picking and tags agree).
-   * It eases there, except under reduced motion. */
+   * A scrolling HUD already eases its own travel. Follow it in the same
+   * frame so a second interpolation can't drag the actors under a panel. */
   function Lens(st) {
     var cam = st.camera, cur = { x: 0, y: 0 }, goal = { x: 0, y: 0 }, lw = 0, lh = 0;
-    var still = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
     st.add(function (t, dt) {
       var w = st.canvas.clientWidth || 1, h = st.canvas.clientHeight || 1;
       if (cur.x === goal.x && cur.y === goal.y && w === lw && h === lh) return;
-      var k = still ? 1 : 1 - Math.exp(-dt * 7);
+      var k = !lw || w !== lw || h !== lh || w <= 720 || st.motion.matches ? 1 : 1 - Math.exp(-dt * 7);
       cur.x += (goal.x - cur.x) * k; cur.y += (goal.y - cur.y) * k;
       if (Math.abs(goal.x - cur.x) < 0.5 && Math.abs(goal.y - cur.y) < 0.5) { cur.x = goal.x; cur.y = goal.y; }
       lw = w; lh = h; cam.filmOffset = 0;
       if (cur.x === 0 && cur.y === 0) cam.clearViewOffset(); else cam.setViewOffset(w, h, -cur.x, -cur.y, w, h);
     });
-    return { set: function (dx, dy) { goal.x = isFinite(dx) ? Math.round(dx) : 0; goal.y = isFinite(dy) ? Math.round(dy) : 0; } };
+    return { set: function (dx, dy, snap=false) {
+      if (snap) lw=0;
+      goal.x = isFinite(dx) ? Math.round(dx) : 0; goal.y = isFinite(dy) ? Math.round(dy) : 0;
+      if (cur.x !== goal.x || cur.y !== goal.y) st.wake();
+    } };
   }
   K.Lens = Lens;
 
@@ -322,21 +411,21 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
     var rgeo = new T.BufferGeometry(); rgeo.setAttribute('position', new T.BufferAttribute(rpos, 3)); rgeo.setAttribute('vel', new T.BufferAttribute(rvel, 1));
     var rmat = new T.ShaderMaterial({
       transparent: true, depthWrite: false, blending: T.AdditiveBlending,
-      uniforms: { color: { value: new T.Color(0xffd98a).multiplyScalar(3.4) }, level: { value: 0 }, pr: { value: st.renderer.getPixelRatio() } },
+      uniforms: { color: { value: new T.Color(0xffd98a).multiplyScalar(3.4) }, level: { value: 0 }, pr: st.pixelRatio },
       vertexShader: 'attribute float vel; uniform float pr; void main(){ vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_PointSize = clamp((7.0 + vel * 0.5) * pr * (60.0 / -mv.z), 2.0, 64.0); gl_Position = projectionMatrix * mv; }',
       fragmentShader: 'uniform vec3 color; uniform float level; void main(){ vec2 p = gl_PointCoord - 0.5; float core = smoothstep(0.5, 0.0, length(p * vec2(4.0, 0.62))); float head = smoothstep(0.22, 0.0, length((p - vec2(0.0, 0.32)) * vec2(2.2, 1.6))); float a = (core * 0.7 + head) * level; gl_FragColor = vec4(mix(color, vec3(3.0, 2.8, 2.4), head * 0.5) * a, a); }'
     });
     var rain = new T.Points(rgeo, rmat); rain.frustumCulled = false; st.scene.add(rain);
     var on = 0, lvl = 0;
     st.add(function (t, dt) {
-      lvl += ((on ? 1 : 0) - lvl) * Math.min(1, dt * 1.2);
+      lvl = st.motion.matches ? on : lvl + (on - lvl) * Math.min(1, dt * 1.2);
       rmat.uniforms.level.value = lvl;
-      if (lvl > 0.01) {
+      if (lvl > 0.01 && !st.motion.matches) {
         for (var q = 0; q < RN; q++) { rpos[q * 3 + 1] -= rvel[q] * dt; rpos[q * 3] += Math.sin(t + q) * dt * 0.6; if (rpos[q * 3 + 1] < -35) rpos[q * 3 + 1] = 75; }
         rgeo.attributes.position.needsUpdate = true;
       }
     });
-    return { set: function (v) { on = v ? 1 : 0; }, level: function () { return lvl; } };
+    return { set: function (v) { on = v ? 1 : 0; st.wake(); }, level: function () { return lvl; } };
   }
 
   /* ============================================================== SCENES */
@@ -359,7 +448,7 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
     I.group.add(hamlet(I, homes, { seed: 3 }));
     I.group.add(lanterns(I, [{ x: 0.3, z: 0.4 }, { x: 1.7, z: 2.0 }, { x: 0.6, z: -3.0 }, { x: 3.3, z: -4.5 }, { x: -4.2, z: 2.4 }, { x: -7.2, z: 4.6 }]));
     var birds = birdFlock(16, { radius: 42, y: 17, size: 0.55, seed: 8 }); st.scene.add(birds); st.add(birds.userData.update);
-    var whale = BESTIARY[2](); whale.obj.scale.setScalar(4.2); st.scene.add(whale.obj);
+    var whale = BESTIARY[2]({distant:true}); whale.obj.scale.setScalar(4.2); st.scene.add(whale.obj);
     st.add(function (t) { var wa = 1.25 + t * 0.004; whale.obj.position.set(Math.cos(wa) * 420, 58 + Math.sin(t * 0.1) * 8, Math.sin(wa) * 420 - 900); whale.obj.rotation.y = -wa; whale.update(t * 0.5); });
     seaShadow(st, 0, 0, 46);
     var kp = keep(); kp.position.set(kx, I.heightAt(kx, kz) - 0.1, kz); kp.scale.setScalar(0.92); kp.rotation.y = 0.4; st.scene.add(kp);
@@ -373,7 +462,7 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
     wy.obj.scale.setScalar(1.25);
     st.scene.add(wy.obj);
     var flock = [];
-    for (var i = 0; i < 6; i++) { var h = BESTIARY[5](); h.obj.scale.setScalar(0.32); st.scene.add(h.obj); flock.push(h); }
+    for (var i = 0; i < 6; i++) { var h = BESTIARY[5]({distant:true}); h.obj.scale.setScalar(0.32); st.scene.add(h.obj); flock.push(h); }
     var px = 0, py = 0;
     function pm(e) { var r = canvas.getBoundingClientRect(); px = ((e.clientX - r.left) / r.width - 0.5); py = ((e.clientY - r.top) / r.height - 0.5); }
     window.addEventListener('pointermove', pm);
@@ -416,22 +505,43 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
     };
   };
 
+  // Keep a given island's grass, lake, leaves and flowers recognisable
+  // across the chart, the Hold and war. Allegiance still colours the flags.
+  const meadowOf=id=>id ? meadows[hashStr(id)%meadows.length] : undefined;
+
   /* ---- The Hold: your isle, your hallows, your warband ---- */
   K.hold = function (canvas, o) {
     o = o || {};
     var md = mood('hold');
     var st = Stage(canvas, { mood: md, fov: 38 });
-    sky(st, md); cloudSea(st, md); lights(st, md, { span: 40 });
+    sky(st, md); cloudSea(st, md);
+    var fill = lights(st, md, { span: 40 }).fill;
+    var restingFill = fill.position.clone(), fillColor = fill.color.clone(), closeColor = new T.Color(0xffe0c4);
+    var eye = new T.Vector3(), keyBlend = 0;
     cloudscape(st, { seed: 19, mid: 16, midR0: 90, midR1: 420, midY: 2, midYR: 30, extra: [
       { x: -46, y: -28, z: 26, w: 64, h: 32, v: 1, a: 0.95, s: 0.15 }, { x: 52, y: -32, z: -20, w: 72, h: 36, v: 4, a: 0.95, s: 0.1 }
     ] });
     var R = 19;
     var plots = [];
-    for (var i = 0; i < 9; i++) { var a = 2.0 + i * 0.52, d = i % 2 ? R * 0.62 : R * 0.36; plots.push({ x: Math.cos(a) * d, z: Math.sin(a) * d, r: 3 }); }
-    var I = isle({ radius: R, seed: o.seed || 17, lake: true, lakeAngle: 0.5, lakeSize: 0.28, paths: [plots.map(function (p) { return [p.x, p.z]; })] });
-    var wildSpots = [];
-    for (i = 0; i < 14; i++) { a = -1.6 + i * 0.32 + (i % 2) * 0.1; d = R * (0.76 + (i % 3) * 0.05); wildSpots.push({ x: Math.cos(a + 3.6) * d, z: Math.sin(a + 3.6) * d, r: 2 }); }
-    var homes = [{ x: 2.0, z: 9.0, ry: 0.4 }, { x: 4.8, z: 11.6, ry: -0.3 }, { x: -0.6, z: 1.4, ry: 1.0 }];
+    for (var i = 0; i < 9; i++) {
+      const a = 2.18 + i*.413, d = R * (i%2 ? .643 : .36);
+      // The inner bend makes room for the mill, the shore and full-size vaults.
+      if (i===0) plots.push({ x:-3.33, z:4.65, r:3 });
+      else if (i===4) plots.push({ x:-2.45, z:-3.47, r:3 });
+      else if (i===6) plots.push({ x:.35, z:-7.46, r:3 });
+      else plots.push({ x:Math.cos(a)*d, z:Math.sin(a)*d, r:3 });
+    }
+    const meadow=meadowOf(o.planetId);
+    const homes = [{ x: 2.0, z: 9.0, ry: 0.4 }, { x: 4.8, z: 11.6, ry: -0.3 }, { x: -0.6, z: 1.4, ry: 1.0 }];
+    const terraces = [
+      ...homes.map(p => ({ ...p, r:2.24, y:.6 })),
+      ...plots.map(p => ({ ...p, r:3.9, y:.45 }))
+    ];
+    var I = isle({ meadow, radius: R, seed: o.seed || 17, lake: true, wakes:true, lakeAngle: 0.5, lakeSize: 0.28, hills:1.09, terraces, paths: [plots.map(function (p) { return [p.x, p.z]; })] });
+    const wakes = I.water.material.uniforms;
+    // Spread the first works around the outer arc. Slots stay tied to
+    // their plots even when a neighbour falls or is being rebuilt.
+    plots = [1,5,7,3,8,0,4,2,6].map(i => plots[i]);
     // the Elder Wyrm's lair: the stretch of rim with the most room, its body lying along the edge
     var lair = (function () {
       var best = null, WL = 4.4, WT = 2.0;
@@ -448,11 +558,16 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
       }
       return best;
     })();
-    if (lair) wildSpots = wildSpots.filter(function (w) { return Math.hypot(w.x - lair.x, w.z - lair.z) > lair.half + 2; });
     var lairAvoid = lair ? [-1, -0.33, 0.33, 1].map(function (k) { return { x: lair.x + lair.tx * lair.half * k, z: lair.z + lair.tz * lair.half * k, r: 2.6 }; }) : [];
-    dressIsle(I, { trees: 58, seed: 5, avoid: plots.concat(wildSpots).concat(lairAvoid).concat(homes.map(function (h) { return { x: h.x, z: h.z, r: 1.8 }; })) });
+    const tallH=canvas.clientWidth/Math.max(1,canvas.clientHeight)<.9;
+    const az0 = tallH && lair ? Math.atan2(-lair.x,-lair.z) : .9;
+    const wildSpots = clearings(I,plots,homes,lairAvoid,az0);
+    dressIsle(I, {meadow, seasonal:true, trees:44, treeScale:.85, seed:5,
+      avoid:plots.concat(wildSpots,lairAvoid,homes.map(h=>({x:h.x,z:h.z,r:1.8})))});
+    I.group.add(hamlet(I, homes, { seed: 9, clearView:true }));
+    const sight = canopySight(I), clearingsInView = [];
+    const steer = flightClearance(st);
     st.scene.add(I.group); st.add(I.update);
-    I.group.add(hamlet(I, homes, { seed: 9 }));
     I.group.add(lanterns(I, plots.filter(function (_, k) { return k % 2 === 0; }).map(function (p) { return { x: p.x * 0.86 + 1.2, z: p.z * 0.86 }; })));
     seaShadow(st, 0, 0, 52);
     var holdBirds = birdFlock(12, { radius: 34, y: 24, size: 0.5, seed: 21 }); st.scene.add(holdBirds); st.add(holdBirds.userData.update);
@@ -482,24 +597,86 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
     });
     var rings = new T.Mesh(mergeGeo(ringParts), M(null, { vc: true, r: 0.95, grain: { scale: 5.0, amt: 0.14 } })); rings.receiveShadow = true; rings.castShadow = true; st.scene.add(rings);
     motes(st, { count: 260, box: 54, h: 24, y: -2 });
-    farIsles(st, [{ r: 4, x: -80, y: 4, z: -70 }, { r: 3, x: 70, y: 16, z: -90 }, { r: 5.5, x: 95, y: -6, z: 40 }, { r: 3.2, x: -60, y: 20, z: 80 }]);
+    const horizon=farIsles(st, [{ r: 4, x: -80, y: 4, z: -70 }, { r: 3, x: 70, y: 16, z: -90 }, { r: 5.5, x: 95, y: -6, z: 40 }, { r: 3.2, x: -60, y: 20, z: 80 }]);
     var dome = wardDome(R * 1.35); dome.obj.position.y = -2; st.scene.add(dome.obj);
     var burst = Bursts(st);
     // a tall phone screen sees a narrow slice of the isle, and its panels cover the near rim: open with
     // the Wyrm's lair on the far rim, high in the window, so the beast a new warden is asked to touch is
     // in view from the first moment
-    var cw = canvas.clientWidth || window.innerWidth, chh = canvas.clientHeight || window.innerHeight;
-    var tallH = cw / Math.max(1, chh) < 0.9;
-    var az0 = tallH && lair ? Math.atan2(-lair.x, -lair.z) : 0.9;
     // (and holds that view: a phone does not drift the Wyrm out of its narrow window; a drag still turns it)
-    var orbit = Orbit(st, { dist: 74, el: 0.5, az: az0, target: new T.Vector3(0, 3, 0), min: 18, max: 140, auto: tallH ? 0 : 0.025, onMoved: o.onView, onTap: function (ndc) { var id = pick(ndc); if (o.onPick) o.onPick(id); } });
+    const overviewDistance = 93;
+    // Rock gently through the clear opening angle. A continuous orbit
+    // would eventually put one tower directly behind another.
+    const sail = seconds => .005*Math.sin(seconds/20);
+    var orbit = Orbit(st, {
+      dist: overviewDistance, el: 0.65, az: az0, target: new T.Vector3(0, 10.5, 0),
+      min: 8, max: 165, auto: tallH ? 0 : sail, onMoved: o.onView,
+      onPress(ndc) { return units[pick(ndc)]?.holder; },
+      onTap(ndc, pressed) {
+        const id=pressed?.userData.pick ?? null;
+        if (pressed && (!pressed.visible || units[id]?.holder!==pressed)) return;
+        o.onPick?.(id);
+      }
+    });
     var lens = Lens(st);
 
     var units = {}, roots = [];
-    var counters = { skies: 0, starfall: 0, wilds: 0, deeps: 0, hallow: 0 };
+    let dirty = true;
+    // Reuse the vacancy after a dismissal. A monotonically increasing counter
+    // eventually wraps onto a living unit when a status change replaces a rig.
+    function freeSlot(kind, length, preferred=0) {
+      const used = new Set(Object.values(units).map(u => u[kind]));
+      for (let n=0; n<length; n++) {
+        const slot = (preferred+n)%length;
+        if (!used.has(slot)) return slot;
+      }
+      return -1;
+    }
+    function onRim(info) {
+      if (info.meadow!=null) return wildSpots[info.meadow];
+      // Leave the first four places for the land rank. Alternate the
+      // remaining sites to keep offshore works clear of the nearest tree.
+      const preferred=info.type>=14 ? 4+2*((info.u.plot || 0)%3) : 0;
+      const slot=freeSlot('meadow',wildSpots.length,preferred);
+      if (slot<0) {
+        const [extra]=clearings(I,plots,homes,lairAvoid.concat(wildSpots),az0);
+        wildSpots.push(extra);
+      }
+      info.meadow=slot<0 ? wildSpots.length-1 : slot;
+      return wildSpots[info.meadow];
+    }
     var selRing = runeDisc(2.2, '#e8c872', 0.95, 2.4); selRing.visible = false; st.scene.add(selRing);
-    var selBeam = new T.Mesh(new T.CylinderGeometry(0.6, 0.6, 30, 24, 1, true), G(0xe8c872, { t: true, o: 0.1, add: true, ds: true, i: 2 })); selBeam.visible = false; st.scene.add(selBeam);
-    var selected = null;
+    // Keep the inscription in front of the transparent cloud bank.
+    selRing.renderOrder=3;
+    // The same texture, cut to its outer inscriptions. Don't light up the
+    // swimmer's face or tail through the reflection.
+    const swimRing = new T.Mesh(new T.RingGeometry(1.46,2.2,64),selRing.material);
+    swimRing.rotation.x=-Math.PI/2;
+    swimRing.renderOrder=3;
+    swimRing.visible=false;
+    st.scene.add(swimRing);
+    let portrait=0;
+    // The Whole isle button returns to the wide view while the selected beast's card stays open.
+    var selected = null, closeUp = false, quest = null;
+    let realmView=null, realmAngle=null;
+    // Vertical FOV is fixed. Back up on a tall display until the island fits across
+    // its narrow edge, keeping a tighter framing for an individual creature.
+    var panelFit = 1, windowFit = 1, skyWindow;
+    // Before the first panel measurement, or in a standalone view,
+    // clear the silhouettes within the whole canvas.
+    const fullSky = {};
+    function fitHold() {
+      var aspect = canvas.clientWidth / Math.max(1, canvas.clientHeight);
+      var fit = closeUp ? Math.min(1.4, 0.61 / aspect) : Math.min(1.9, 0.81 / aspect);
+      // Spend the spare width on modelling detail, leaving room for a full
+      // wing beat above and below. Narrow gaps keep the normal lens.
+      const base=Math.max(panelFit, fit, closeUp ? 1 : windowFit);
+      if (closeUp && skyWindow) {
+        const { w,h,ch }=skyWindow;
+        const margin=clamp((Math.min(w,h*1.12)/ch-.48)*3.2,0,1);
+        orbit.fit(base * (1-.285*margin));
+      } else orbit.fit(base);
+    }
     // an empty circle glows faintly with runes, so it reads as a place where a hallow may rise
     var plotGlows = plots.map(function (p, k) { var d = runeDisc(2.0, '#e8c872', 0.25, 1.5); d.position.set(p.x, I.heightAt(p.x, p.z) + 0.14, p.z); st.scene.add(d); return d; });
     st.add(function (t) {
@@ -530,47 +707,66 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
       return c;
     }
     // one key for "is this the same unit as before": placeUnit and sync must agree, or every bell rebuilds everything
-    function unitKey(u) { var t = +u.type; return [t, u.realm || K.REALM[t], !!u.offline, !!u.building, u.label || ''].join('|'); }
+    function unitKey(u) { var t = +u.type; return [t, u.realm || K.REALM[t], !!u.offline, !!u.building, u.label || '', u.plot].join('|'); }
     function placeUnit(u) {
       var type = +u.type, realm = u.realm || K.REALM[type];
+      const prior = units[u.id];
       var perch = type === 1 && realm === 'wilds' && lair;
-      var b = beast(type, perch ? { pose: 'perch' } : undefined);
+      // Keep a creature's wingbeat continuous when a status change
+      // replaces its rig, without synchronising every member of a flock.
+      var b = beast(type, { distant: true, building:u.building, phase:rng(hashStr(u.id))()*TAU, pose: perch ? 'perch' : 'fly' });
       var holder = new T.Group(); holder.add(b.obj);
       holder.userData.pick = u.id;
       b.obj.scale.multiplyScalar(SCALE[type] || 0.6);
-      var info = { u: u, b: b, holder: holder, realm: realm, type: type };
+      var info = { u: u, b: b, holder: holder, realm: realm, type: type, meadow:prior?.meadow };
       if (type >= 14) {
-        var slot = (u.plot != null ? u.plot : counters.hallow++) % plots.length, p = plots[slot];
-        // a warden's own works should stand above the grove, not hide in it
-        if (type !== 16 && type !== 17) { info.slot = slot; b.obj.scale.multiplyScalar(1.35); }
+        // Three specializes every lit shader by the number of lights.
+        // If a hallow moves out of sight during an inspection, substitute
+        // unlit lamps for its lights to keep that count constant.
+        holder.traverse(m => {
+          if (!m.isPointLight) return;
+          const placeholder = new T.PointLight(0, 0);
+          placeholder.visible = false;
+          st.scene.add(placeholder);
+          (info.placeholders ||= []).push(placeholder);
+        });
         if (type === 16 || type === 17) {
-          info.orbit = { r: R * 0.9 + (slot % 3) * 2, y: 20 + (slot % 2) * 4, s: 0.06, ph: slot * 1.7 };
+          info.orbit = { s:.072 };
         } else {
+          // A fully built coast and inland can outnumber the nine paved
+          // sites. Reserve a clearing for each extra work, just like a beast.
+          const slot=prior ? prior.slot ?? -1 : freeSlot('slot',plots.length,u.plot || 0);
+          const p=slot<0 ? onRim(info) : plots[slot];
+          if (slot>=0) info.slot=slot;
+          const width=slot<0 ? 2.8 : 4.5;
+          b.obj.scale.multiplyScalar(Math.min(1.15,width/(Math.max(...span(type))*b.obj.scale.y)));
           holder.position.copy(I.surface(p.x, p.z)); holder.rotation.y = Math.atan2(-p.x, -p.z) + Math.PI;
         }
       } else if (perch) {
         // the Wyrm lies along the rim in its lair, head to the wind
-        holder.position.set(lair.x, 0, lair.z); holder.rotation.y = Math.atan2(lair.tx, lair.tz);
+        // The tail extends further than the head. Bring the shoulders toward
+        // the open end of the lair so the tail clears the rear works.
+        holder.position.set(lair.x+1.24*lair.tx, 0, lair.z+1.24*lair.tz);
+        holder.rotation.y = Math.atan2(lair.tx, lair.tz);
         seat(holder);
       } else if (realm === 'wilds') {
-        var ws = wildSpots[counters.wilds++ % wildSpots.length];
+        var ws = onRim(info);
         holder.position.set(ws.x, 0, ws.z); holder.rotation.y = Math.atan2(ws.x, ws.z);
-        seat(holder);
+        const {floor,sole}=footprint(holder);
+        let ground=-Infinity;
+        for (const [x,z] of sole) ground=Math.max(ground,I.groundAt(x,z));
+        holder.position.y=(Number.isFinite(ground) ? ground : I.heightAt(ws.x,ws.z))-floor-.04;
       } else if (realm === 'deeps') {
-        var n = counters.deeps++;
-        info.swim = { r: I.lake.r * (0.25 + (n % 3) * 0.22), s: 0.25 + n * 0.05, ph: n * 2.1 };
-      } else if (realm === 'skies') {
-        n = counters.skies++;
-        info.orbit = { r: R * 0.85 + (n % 3) * 4, y: 9 + (n % 4) * 2.2, s: 0.16 + (n % 2) * 0.05, ph: n * 1.3, dir: n % 2 ? -1 : 1 };
+        info.swim = { s:.176 };
       } else {
-        n = counters.starfall++;
-        info.orbit = { r: R * 1.35 + (n % 3) * 5, y: 22 + (n % 3) * 3, s: 0.07 + (n % 2) * 0.03, ph: n * 2.2, dir: n % 2 ? -1 : 1 };
+        info.orbit = { s:realm === 'skies' ? .162 : .072 };
       }
       if (u.offline) holder.traverse(function (m) { if (m.material && m.material.color) { m.material = ownCopy(m.material); m.material.color.multiplyScalar(0.35); if (m.material.emissive) m.material.emissiveIntensity *= 0.2; } });
       if (u.building) {
         holder.traverse(function (m) { if (m.material && !m.isSprite) { m.material = ownCopy(m.material); m.material.transparent = true; m.material.opacity = 0.32; m.material.depthWrite = false; } });
         info.rune = runeDisc(2.6 / (SCALE[type] || 0.6), '#e8c872', 0.9, 2.4); info.rune.position.y = 0.2; b.obj.add(info.rune);
       }
+      if (u.quest) quest = u.id;
       info.key = unitKey(u);
       st.scene.add(holder);
       units[u.id] = info; roots.push(holder);
@@ -579,176 +775,393 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
       var bb = new T.Box3().setFromObject(holder), bs = bb.getBoundingSphere(new T.Sphere());
       info.mid = isFinite(bs.center.y) ? bs.center.y - holder.position.y : 0.6;
       info.rad = isFinite(bs.radius) && bs.radius > 0 ? Math.min(bs.radius, 8) : 1.5;
-      // a small name floats over each thing on the isle, so it says what it is without a hover
-      if (u.label && tagBox) {
-        info.tagY = Math.max(1.2, bb.max.y - holder.position.y) + 0.5;
-        info.tag = document.createElement('span'); info.tag.className = 'unit-tag'; info.tag.textContent = u.label;
-        // hidden until its first frame places it, or it shows for a moment in the corner of the screen
-        info.tag.style.opacity = '0';
-        tagBox.appendChild(info.tag);
+      info.scale=b.obj.scale.y;
+      info.emphasis=prior?.emphasis ?? 1;
+      info.appear=prior?.appear ?? 1;
+      info.initialMid=info.mid;
+      info.initialRad=info.rad;
+      if (prior && (info.orbit || info.swim)) {
+        // Changing clothes (a veil, a building rune, a slumber) doesn't
+        // change the path, current bank or camera target.
+        for (const key of ['orbit','swim','bank','turn','glide','guideOffset','welcome']) info[key]=prior[key];
+        holder.position.copy(prior.holder.position);
+        holder.quaternion.copy(prior.holder.quaternion);
       }
+      dirty=true;
+      tags.add(u.id, holder, u.label, '', type);
       return info;
     }
-    var tagBox = canvas.parentElement ? document.createElement('div') : null;
-    if (tagBox) { tagBox.className = 'unit-tags'; tagBox.setAttribute('aria-hidden', 'true'); canvas.parentElement.appendChild(tagBox); }
+    function releaseUnit(id) {
+      const u=units[id];
+      if (u.placeholders) st.scene.remove(...u.placeholders);
+      st.scene.remove(u.holder); roots.splice(roots.indexOf(u.holder), 1);
+      tags.remove(id); dirty=true; st.wake();
+      st.retire(u.holder);
+    }
+    var tags = unitTags(st, canvas, o.tooltip);
     (o.units || []).forEach(placeUnit);
 
     function worldPos(info) { var v = new T.Vector3(); info.holder.getWorldPosition(v); return v; }
     // where the body is now, altitude and all (a flyer is wherever its circle has carried it this frame)
     function centerOf(info) { var v = worldPos(info); v.y += (info.mid || 0) * info.holder.scale.y; return v; }
-    var still = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const rangeFor = u => clamp(u.rad*6.45,10.5,30);
+    function portraitCenter(u) {
+      const v=centerOf(u);
+      // Aim between wing beats. A resting box puts the head of the Wyrm
+      // well below the centre of the window during the downstroke.
+      if (u.orbit) {
+        if (u.type===1) v.y-=rangeFor(u)*.045;
+        if (u.type===7) v.y-=rangeFor(u)*.017;
+      }
+      return v;
+    }
     // the camera keeps a roaming flyer (or a swimmer) in the middle of the view while it is the chosen one: it is
     // carried along with it frame by frame, and eases in only for the first approach
-    var follow = null, followAt = null;
+    var follow = null, followAt = null, heading = null, tracking = null;
     var _tv = new T.Vector3();
-    // projected last each frame (registered just before ctl), after the camera and units have moved
-    function projectTags() {
-      if (!tagBox) return;
-      var w = canvas.clientWidth, h = canvas.clientHeight, cam = st.camera;
-      cam.updateMatrixWorld();
-      var list = [];
-      for (var id in units) {
-        var info = units[id]; if (!info.tag) continue;
-        info.holder.getWorldPosition(_tv); _tv.y += info.tagY * info.holder.scale.y;
-        var d = _tv.distanceTo(cam.position);
-        _tv.project(cam);
-        // near the edges a name would be cut off or float over nothing: let it go
-        var off = _tv.z > 1 || Math.abs(_tv.x) > 0.88 || Math.abs(_tv.y) > 0.9;
-        var on = id === selected || id === hovered;
-        info.tag.classList.toggle('on', on);
-        if (off) { info.tag.style.opacity = '0'; continue; }
-        if (!info.tagW) info.tagW = info.tag.offsetWidth || 90;
-        list.push({ info: info, x: (_tv.x + 1) / 2 * w, y: (1 - _tv.y) / 2 * h, d: d, on: on });
-      }
-      // a crowded hold would stack its names into an unreadable heap: the chosen one first, then the
-      // nearest, and any name that would land on one already placed waits until the view turns
-      list.sort(function (a, b) { return (b.on - a.on) || (a.d - b.d); });
-      var placed = [];
-      for (var k = 0; k < list.length; k++) {
-        var it = list[k], r = { l: it.x - it.info.tagW / 2 - 3, r: it.x + it.info.tagW / 2 + 3, t: it.y - 24, b: it.y };
-        var clash = !it.on && placed.some(function (q) { return r.l < q.r && r.r > q.l && r.t < q.b && r.b > q.t; });
-        it.info.tag.style.opacity = clash ? '0' : String(clamp((160 - it.d) / 70, 0.3, 1));
-        if (clash) continue;
-        placed.push(r);
-        it.info.tag.style.transform = 'translate(' + it.x.toFixed(1) + 'px,' + it.y.toFixed(1) + 'px) translate(-50%,-100%)';
-      }
-    }
-    var pickBody = picker(st, function () { return roots; });
-    // a tap that misses every body still takes a flyer it nearly touched: small, fast things are hard to hit
+    var pickBody = picker(st, function () { return roots.filter(root=>root.visible); });
+    // On a small screen the ground ranks also need a fingertip's margin.
     var pick = function (ndc) {
       var id = pickBody(ndc);
       if (id != null) return id;
-      var near = [];
-      for (var k in units) if (units[k].orbit || units[k].swim) near.push({ id: k, at: centerOf(units[k]) });
+      if (quest && !selected && tags.goalAt(ndc)===quest) return quest;
+      var near = [], touch = lightTier();
+      for (var k in units) if (units[k].holder.visible && (touch || units[k].orbit || units[k].swim)) near.push({ id: k, at: centerOf(units[k]) });
       return nearPick(st, near, ndc);
     };
     var hoverRing = runeDisc(2.0, '#f6e7bf', 0.55, 1.6); hoverRing.visible = false; st.scene.add(hoverRing);
+    hoverRing.renderOrder=3;
+    const hoverWater = new T.Mesh(new T.RingGeometry(1.38,2,48),hoverRing.material);
+    hoverWater.rotation.x=-Math.PI/2;
+    hoverWater.visible=false;
+    hoverWater.renderOrder=3;
+    st.scene.add(hoverWater);
     var hovered = null;
     var unhover = hoverable(st, pick, function (id) { hovered = id; if (o.onHover) o.onHover(id); });
-    st.add(function (t) {
-      var hu = hovered && units[hovered];
-      hoverRing.visible = !!hu && hovered !== selected;
-      if (hoverRing.visible) { var hp = worldPos(hu); hoverRing.position.set(hp.x, hp.y + 0.15, hp.z); hoverRing.rotation.z = -t * 0.8; hoverRing.material.opacity = 0.45 + 0.15 * Math.sin(t * 4); }
-    });
-
-    st.add(function (t) {
-      for (var id in units) {
-        var u = units[id];
+    let sceneTime=0;
+    function move(u,t,dt) {
+      const id=u.u.id;
+      // With just one realm in view, the small figures can take more
+      // space. Ease back to the portrait scale as the eye flies in.
+      const target=realmView && !closeUp ? u.prominence : 1;
+      if (u.emphasis!==target) {
+        const k=st.motion.matches ? 1 : 1-Math.exp(-dt*8);
+        u.emphasis=lerp(u.emphasis,target,k);
+        if (Math.abs(u.emphasis-target)<.001) u.emphasis=target;
+      }
+      u.holder.scale.setScalar(u.emphasis*(u.spawn ?? 1));
+      if (u.orbit) {
+        var a = laneAngle(u.orbit,t,dt,st.motion.matches);
+        // The first encounter is a shallow banking circle over the lake.
+        // Hold this course through the first close-up. Unwinding the
+        // phase offset while tracking can spin the camera half a turn.
+        const guide = quest === id && !selected && !orbit.strayed();
+        if (guide) {
+          const turn=Math.PI/2-orbit.goal.az+Math.sin(t*.53)*.56;
+          u.guideOffset=Math.atan2(Math.sin(turn-a),Math.cos(turn-a));
+          u.welcome=1;
+        } else if (u.welcome && follow !== id) {
+          u.welcome=st.motion.matches ? 0 : u.welcome * Math.exp(-dt*.74);
+        }
+        let radius=u.orbit.r, height=u.orbit.y;
+        if (u.welcome>.001) {
+          a+=u.guideOffset*u.welcome;
+          radius=lerp(radius,6.8,u.welcome);
+          height=lerp(height,24.5,u.welcome);
+        }
+        u.holder.position.set(Math.cos(a)*radius,height+Math.sin(t*.7+u.orbit.ph)*.8,Math.sin(a)*radius);
+        if (u.b.flying) {
+          var a2 = a + .05;
+          u.holder.lookAt(Math.cos(a2) * radius, u.holder.position.y, Math.sin(a2) * radius);
+        }
+      }
+      if (u.rune) u.rune.rotation.z = t * 0.8;
+      if (u.swim) {
+        var sa = laneAngle(u.swim,t,dt,st.motion.matches);
+        // The lowest row of arms parts the water. Leave the Siren's
+        // barbel at the surface and the Wight's lantern clear of it.
+        const draft=(u.type===11 ? -.17 : u.type===12 ? .105 : .21)+.05*Math.sin(t*1.4+u.swim.ph);
+        u.holder.position.set(I.lake.x + Math.cos(sa) * u.swim.r, I.water.position.y+draft*u.holder.scale.y, I.lake.z + Math.sin(sa) * u.swim.r);
+        u.holder.rotation.y = -sa;
+      }
+    }
+    function prepareLanes() {
+      if (!dirty) return;
+      const fresh=spaceOrbits(units,I.lake,R);
+      for (const id in units) {
+        const u=units[id], [w,h]=span(u.type);
+        const length=Math.max(w,h)*u.b.obj.scale.y;
+        u.prominence=u.orbit ? clamp(6.9/length,1,1.72)
+          : u.realm==='wilds' && u.type<14 ? clamp(6.5/length,1,1.56) : 1;
+      }
+      dirty=false;
+      // A camera may be requested before the first frame, even when a
+      // player opens a link straight to a moving creature.
+      for (const u of fresh) move(u,sceneTime,0);
+    }
+    st.add(function (t, dt) {
+      sceneTime=t;
+      prepareLanes();
+      wakes.wakeCount.value=0;
+      for (const id in units) {
+        const u=units[id];
         u.b.update(t);
-        if (u.orbit) {
-          var a = t * u.orbit.s * (u.orbit.dir || 1) + u.orbit.ph;
-          u.holder.position.set(Math.cos(a) * u.orbit.r, u.orbit.y + Math.sin(t * 0.7 + u.orbit.ph) * 0.8, Math.sin(a) * u.orbit.r);
-          if (u.b.flying) {
-            var a2 = a + 0.05 * (u.orbit.dir || 1);
-            u.holder.lookAt(Math.cos(a2) * u.orbit.r, u.holder.position.y, Math.sin(a2) * u.orbit.r);
-          }
+        move(u,t,dt);
+      }
+      const flash = dome.mat.uniforms.flash;
+      flash.value *= Math.pow(0.95, dt * 60);
+      if (flash.value > .001) st.wake();
+      else flash.value = 0;
+      // The soft fill rises toward the eye in a close-up, so a beast backlit by the
+      // sunset still has a face. Reuse the existing light to avoid new shader variants.
+      portrait=lerp(portrait,Number(closeUp),st.motion.matches ? 1 : 1-Math.exp(-dt*6));
+      keyBlend = lerp(keyBlend, closeUp ? 1 : .63, st.motion.matches ? 1 : 1 - Math.exp(-dt * 5));
+      st.camera.getWorldDirection(eye).multiplyScalar(-60);
+      eye.y += 28;
+      fill.position.copy(restingFill).lerp(eye, keyBlend);
+      fill.color.copy(fillColor).lerp(closeColor, keyBlend);
+      // When the camera orbits into the sun's own light, the two sources
+      // combine on pale feathers. Ease off the fill and reserve bloom for
+      // the brightest glints, keeping the darker eye markings intact.
+      const alignment=md.sunV.dot(fill.position)/fill.position.length();
+      const daylight=clamp((alignment+.22)/1.13,0,1);
+      fill.intensity = lerp(md.fillI,2.55,keyBlend)*(1-.68*daylight*daylight*portrait);
+      st.bloom.threshold=md.bloomT+.46*portrait;
+      st.bloom.strength=md.bloom*(1-.44*portrait);
+      const highlighted = selected || quest;
+      const watchingRealm=realmView && realmAngle && realmAngle.az===orbit.goal.az &&
+        realmAngle.el===orbit.goal.el && realmAngle.dist===orbit.goal.dist;
+      if (!skyWindow && (fullSky.w!==canvas.clientWidth || fullSky.h!==canvas.clientHeight)) {
+        fullSky.w=canvas.clientWidth;
+        fullSky.ch=fullSky.h=canvas.clientHeight;
+        fitHold();
+      }
+      const opening=skyWindow || (fullSky.w && fullSky.h ? fullSky : null);
+      const protect=steer(units,units[highlighted],closeUp,dt,!closeUp && orbit.strayed() && !watchingRealm ? null : opening,realmView);
+      // The follow camera can make a distant treetop look like part of a
+      // moving crest. Leave the decorative layer out for the whole portrait
+      // so it never pops in and out on a turn.
+      for (const island of horizon) island.g.visible=!protect;
+      holdBirds.visible=!protect;
+      const hu=hovered && units[hovered];
+      const hovering=!!hu && hu.holder.visible && hovered!==highlighted;
+      hoverRing.visible=hovering && !hu.swim;
+      hoverWater.visible=hovering && !!hu.swim;
+      if (hovering) {
+        const ring=hu.swim ? hoverWater : hoverRing;
+        ring.scale.setScalar(clamp(hu.rad*.43,.5,1.12)*hu.holder.scale.y);
+        ring.position.copy(hu.holder.position);
+        ring.position.y=hu.swim ? I.water.position.y+.035 : hu.holder.position.y+(hu.orbit ? -1.6 : .15);
+        ring.rotation.z=-t*.8;
+        ring.material.opacity=hu.swim ? .3 : .45+.15*Math.sin(t*4);
+      }
+      clearingsInView.length=0;
+      for (const id in units) {
+        const info = units[id];
+        // Ranks newly revealed by the chips take shape when the camera
+        // clears the previous realm. Reserve their full space throughout.
+        if (info.holder.visible && info.appear<1) {
+          info.appear=st.motion.matches ? 1 : Math.min(1,info.appear+dt/.64);
+          info.holder.scale.multiplyScalar(Math.max(.001,smooth(.33,1,info.appear)));
+          if (info.appear<=.33) info.holder.visible=false;
         }
-        if (u.rune) u.rune.rotation.z = t * 0.8;
-        if (u.swim) {
-          var sa = t * u.swim.s + u.swim.ph;
-          u.holder.position.set(I.lake.x + Math.cos(sa) * u.swim.r, -0.9, I.lake.z + Math.sin(sa) * u.swim.r);
-          u.holder.rotation.y = -sa;
+        // In a realm view each ground figure should be easy to find.
+        // Trim only the branches crossing those particular sight lines.
+        if (realmView && !closeUp && info.holder.visible && !info.orbit && !info.swim) {
+          const sample=info.sight ||= {center:new T.Vector3()};
+          const size=info.holder.scale.y;
+          sample.center.copy(info.holder.position);
+          sample.center.y+=info.mid*size;
+          sample.radius=Math.min(2.15,info.rad*.44*size);
+          clearingsInView.push(sample);
+        }
+        if (info.placeholders) for (const m of info.placeholders) m.visible = !info.holder.visible;
+        if (info.swim && info.holder.visible && wakes.wakeCount.value<wakes.wakeAt.value.length) {
+          const p=info.holder.position;
+          // Keep the first wave outside the torso as the subject grows.
+          wakes.wakeAt.value[wakes.wakeCount.value++].set(p.x-I.lake.x,p.z-I.lake.z,clamp(info.rad*.54,.6,1.39));
         }
       }
-      dome.mat.uniforms.flash.value *= 0.95;
-      if (selected && units[selected]) {
-        var p = worldPos(units[selected]);
-        selRing.position.set(p.x, p.y + 0.15, p.z); selRing.rotation.z = t * 0.5;
-        selBeam.position.set(p.x, p.y + 15, p.z);
+      const subject=protect && units[selected];
+      sight(st.camera.position, subject ? centerOf(subject) : null, subject ? subject.rad*.58 : 0, clearingsInView);
+      const chosen=units[highlighted]?.holder.visible && units[highlighted];
+      swimRing.visible=!!chosen?.swim;
+      selRing.visible=!!chosen && !chosen.swim;
+      if (chosen) {
+        const p=worldPos(chosen), ring=chosen.swim ? swimRing : selRing;
+        // The overview beacon becomes a finer inscription as we
+        // approach. Keep a swimmer's outer band inside the shoreline.
+        const beacon=chosen.swim ? .34 : selected ? .7 : .72+.25*Math.sin(t*4);
+        const quiet=chosen.swim || chosen.orbit ? 0 : chosen.type>=14 ? .19 : .28;
+        const wide=selected ? clamp(chosen.rad*.48,.61,1.32) : 1.4;
+        const fine=clamp(chosen.rad*(chosen.swim ? .4 : chosen.orbit ? .27 : .31),.44,1.32);
+        const size=lerp(wide,fine,portrait);
+        ring.material.opacity=lerp(beacon,quiet,portrait);
+        if (ring.material.opacity<.005) ring.visible=false;
+        ring.scale.setScalar(chosen.swim ? Math.min(size,(I.lake.r-chosen.swim.r)*.44) : size);
+        ring.position.set(p.x,chosen.swim ? I.water.position.y+.03 : p.y+(chosen.orbit ? -1.8 : .15),p.z);
+        ring.rotation.z = t*.5;
       }
-      if (follow && units[follow]) { var fc = centerOf(units[follow]); if (followAt) orbit.shift(fc.clone().sub(followAt)); followAt = fc; }
+      if (follow && units[follow]) {
+        const u = units[follow], fc = portraitCenter(u);
+        if (followAt) orbit.shift(fc.clone().sub(followAt));
+        followAt = fc;
+        // Keep a three-quarter view as the creature turns. A manual drag
+        // releases its heading, leaving the camera at the player's angle.
+        if (tracking === orbit.goal.az) {
+          const dir=u.holder.getWorldDirection(_tv);
+          const yaw=Math.atan2(dir.x,dir.z);
+          orbit.goal.az += Math.atan2(Math.sin(yaw-heading),Math.cos(yaw-heading));
+          heading=yaw;
+          tracking=orbit.goal.az;
+        } else tracking=null;
+      }
       else followAt = null;
     });
 
-    st.add(projectTags);
+    // Only the chosen one and the thing under the pointer need labels during a close-up.
+    st.add(function () { tags.light([selected || quest, hovered]); tags.frame(closeUp,null,hovered,!!realmView, selected ? null : quest); });
     var ctl = {
-      setWard: function (v) { dome.mat.uniforms.power.value = clamp(v, 0, 1.4); },
+      setWard: function (v) {
+        const power = dome.mat.uniforms.power;
+        v = clamp(v, 0, 1.4);
+        if (power.value !== v) { power.value = v; st.wake(); }
+      },
       // centre the view on the open space between the screen's panels: shift the lens by (dx, dy) pixels, and
       // stand back by `fit` when that space is narrow
-      frame: function (dx, dy, fit) { lens.set(dx, dy || 0); orbit.fit(fit || 1); },
+      frame: function (dx, dy, fit, gap) {
+        tags.window(gap);
+        skyWindow = gap;
+        lens.set(dx, dy || 0);
+        // Frame the full flight corridor with extra depth for the near shore.
+        windowFit = gap ? Math.max(1,
+          (46 * gap.ch / (.689 * gap.w) + 17) / overviewDistance,
+          (48 * gap.ch / (.689 * gap.h) + 12) / overviewDistance) : 1;
+        panelFit = fit || 1;
+        fitHold();
+      },
       select: function (id) {
+        st.wake();
         selected = id && units[id] ? id : null;
-        selRing.visible = selBeam.visible = !!selected;
-        if (arguments[1]) return;
+        if (selected && !inRealm(units[selected],realmView)) realmView=null;
+        closeUp = selRing.visible = !!selected;
+        fitHold();
         follow = null; followAt = null;
         if (!selected) return;
-        var u = units[selected], near = clamp(u.rad * 8, 16, 34);
-        // a flyer on its circle (or a swimmer in the lake) is followed; under reduced motion the eye holds still
-        // and takes in the whole circle it travels
-        if (u.orbit && still) orbit.to(new T.Vector3(0, u.orbit.y, 0), Math.max(near, u.orbit.r * 2.6));
-        else if (u.swim && still) orbit.to(new T.Vector3(I.lake.x, -0.9 + (u.mid || 0), I.lake.z), Math.max(near, u.swim.r * 3 + 10));
-        else { orbit.to(centerOf(u), near); if (u.orbit || u.swim) follow = selected; }
+        prepareLanes();
+        var u = units[selected], near = rangeFor(u);
+        u.appear=1;
+        // A profile where the creature looks back into the open sky.
+        var facing;
+        if (!u.orbit || u.b.flying) {
+          var dir = u.holder.getWorldDirection(_tv);
+          heading = Math.atan2(dir.x, dir.z);
+          facing = heading + (u.orbit ? flightPortrait[u.type]?.angle ?? .78 : u.swim ? .70 : .39);
+          facing += Math.round((orbit.goal.az - facing) / TAU) * TAU;
+        }
+        var center = portraitCenter(u);
+        if (!u.orbit && !u.swim) center.y=u.holder.position.y+u.mid;
+        orbit.to(center, near, u.orbit ? .2 : u.swim ? .555 : .48, facing);
+        tracking = facing;
+        if (u.orbit || u.swim) { follow = selected; followAt = center; }
       },
       focus: function (realm) {
-        follow = null;
-        if (!realm || realm === 'all') { orbit.home(); return; }
-        var map = { starfall: [new T.Vector3(0, 22, 0), 70, 0.25], skies: [new T.Vector3(0, 10, 0), 52, 0.3], wilds: [new T.Vector3(0, 1, 0), 40, 0.55], deeps: [new T.Vector3(I.lake.x, -1, I.lake.z), 22, 0.75] };
-        var m = map[realm]; if (m) orbit.to(m[0], m[1], m[2]); else orbit.home();
+        // Start from the clear angle, even when changing realm directly
+        // from a creature's portrait. Hallows include works in orbit.
+        const map = {
+          starfall:[0,21.25,0,84,.32],
+          skies:[0,14,0,73,.36],
+          wilds:[0,2.6,0,74,.74],
+          deeps:[I.lake.x,-.3,I.lake.z,28,.74],
+          hallows:[0,10.5,0,overviewDistance,.65]
+        };
+        const view=map[realm];
+        realmView=view ? realm : null;
+        closeUp=false; fitHold(); follow=null;
+        orbit.home();
+        if (view) {
+          const [x,y,z,dist,el]=view;
+          const az=orbit.goal.az+(realm==='wilds' ? (tallH ? .35 : -.6) : 0);
+          orbit.to(new T.Vector3(x,y,z),dist,el,az);
+          realmAngle={...orbit.goal};
+        }
       },
       /** The whole isle again, as it opened (and no longer following anything). */
-      home: function () { follow = null; orbit.home(); },
+      home: function () { realmView=null; closeUp = false; follow = null; fitHold(); orbit.home(); },
+      setIsle(id) { if (I.setMeadow(meadowOf(id))) st.wake(); },
       sync: function (list, quiet) {
-        var want = {};
-        list.forEach(function (u) { want[u.id] = u; });
+        var want = {}, prior = selected, wasClose = closeUp;
+        const oldQuest = quest;
+        quest = null;
+        list.forEach(function (u) { want[u.id] = u; if (u.quest) quest = u.id; });
+        if (quest !== oldQuest) st.wake();
         Object.keys(units).forEach(function (id) {
           var w = want[id], cur = units[id];
           var key = w ? unitKey(w) : null;
           if (!w) ctl.remove(id, quiet);
-          else if (key !== cur.key) { ctl.remove(id, true); ctl.add(w, true); }
+          else if (key !== cur.key) {
+            if (+w.type===cur.type && (w.realm||K.REALM[cur.type])===cur.realm && w.plot===cur.u.plot) {
+              // Keep the roster entry in place. Its order determines its
+              // lane, and the player may be following this exact creature.
+              releaseUnit(id);
+              placeUnit(w);
+            } else {
+              ctl.remove(id, true);
+              ctl.add(w, true);
+              // The new realm has to make room in the sky or lake.
+              // Reserve the full silhouette while it comes into view.
+              units[id].appear=0;
+            }
+          }
         });
         list.forEach(function (u) { if (!units[u.id]) ctl.add(u, quiet); });
-        if (selected && units[selected]) ctl.select(selected, true);
+        prepareLanes();
+        // An upgrade or a change of realm can replace the model behind the open card.
+        if (prior && !selected && units[prior]) {
+          if (wasClose) ctl.select(prior);
+          else { selected = prior; selRing.visible = true; }
+        }
       },
       has: function (id) { return !!units[id]; },
       /** For the proving ground: where a unit stands, and what the scene holds. */
       where: function (id) { return units[id] ? worldPos(units[id]).toArray() : null; },
-      census: function () { return { units: Object.keys(units), roots: roots.length, tags: tagBox ? tagBox.childElementCount : 0, selected: selected, follow: follow, strayed: orbit.strayed(), settled: orbit.settled(), ward: dome.mat.uniforms.power.value }; },
+      census: function () {
+        const ids=Object.keys(units);
+        const settled=orbit.settled() && (closeUp || ids.every(id=>units[id].appear===1 || !inRealm(units[id],realmView)));
+        return { units: ids, roots: roots.length, tags: tags.count(), selected: selected, follow: follow, strayed: orbit.strayed(), settled, ward: dome.mat.uniforms.power.value };
+      },
       add: function (u, quiet) {
         var info = placeUnit(u);
-        if (quiet) return u.id;
-        st.scene.updateMatrixWorld(true);
-        var p = worldPos(info);
-        var disc = runeDisc(3.5, '#e8c872', 1, 2.6); disc.position.set(p.x, p.y + 0.2, p.z); st.scene.add(disc);
-        var t0 = performance.now();
-        info.holder.scale.setScalar(0.01);
+        st.wake();
+        if (quiet || st.motion.matches) return u.id;
+        const disc = runeDisc(3.5, '#e8c872', 1, 2.6);
+        st.scene.add(disc);
+        let t0;
+        info.spawn=.01;
         var f = st.add(function () {
-          var k = (performance.now() - t0) / 1600;
-          disc.rotation.z += 0.05; disc.scale.setScalar(1 + k * 0.6); disc.material.opacity = 1 - k;
-          info.holder.scale.setScalar(clamp(k * 1.5, 0.01, 1));
-          if (k >= 1) { st.scene.remove(disc); st.remove(f); }
+          // Wait until every newcomer has a real lane. The summoning
+          // circle travels with its swimmer or flyer as it takes shape.
+          const done=st.motion.matches || units[u.id]!==info;
+          const p=info.holder.position;
+          if (!done && t0==null) {
+            t0=performance.now();
+            burst(p, { color: 0xe8c872, count: 160, speed: 7, up: true, grav: -3, swirl: 2, ring: 1.5 });
+            burst(p, { color: 0x9ff4ff, count: 80, speed: 3, up: true, grav: 2 });
+          }
+          disc.position.set(p.x,p.y+.2,p.z);
+          disc.visible=info.holder.visible;
+          var k = done ? 1 : (performance.now() - t0) / 1600;
+          disc.rotation.z = 4.8 * k; disc.scale.setScalar(1 + k * 0.6); disc.material.opacity = 1 - k;
+          info.spawn=clamp(k*1.5,.01,1);
+          if (k >= 1) { st.scene.remove(disc); releaseModel(disc); st.remove(f); }
         });
-        burst(p, { color: 0xe8c872, count: 160, speed: 7, up: true, grav: -3, swirl: 2, ring: 1.5 });
-        burst(p, { color: 0x9ff4ff, count: 80, speed: 3, up: true, grav: 2 });
         return u.id;
       },
       remove: function (id, quiet) {
         var u = units[id]; if (!u) return;
         var p = worldPos(u);
         if (!quiet) burst(p, { color: 0xff7a4d, count: 120, speed: 6 });
-        st.scene.remove(u.holder); roots.splice(roots.indexOf(u.holder), 1); delete units[id];
-        if (u.tag) u.tag.remove();
-        // free the material copies this unit made for itself (shared materials stay)
-        u.holder.traverse(function (m) { if (m.material && m.material.userData && m.material.userData.own) m.material.dispose(); });
+        releaseUnit(id); delete units[id];
         if (selected === id) ctl.select(null);
       },
       rite: function (kind) {
@@ -756,10 +1169,10 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
         if (kind === 'delve') { var p = find(14); burst(p.add(new T.Vector3(0, 1, 0)), { color: 0xffc85a, count: 140, speed: 6, up: true, grav: -6 }); }
         else if (kind === 'brew') { p = find(15); burst(p.add(new T.Vector3(0, 2.5, 0)), { color: 0x7dffb0, count: 160, speed: 3, up: true, grav: 3, swirl: 3, ring: 0.8, life: 2.4 }); }
         else if (kind === 'tithe') { burst(new T.Vector3(0, 4, 0), { color: 0xe8c872, count: 260, speed: 10, up: true, grav: 6, spread: 0.15, life: 2.6, size: 0.8 }); }
-        else if (kind === 'ward') { dome.mat.uniforms.flash.value = 1.2; }
+        else if (kind === 'ward') { dome.mat.uniforms.flash.value = 1.2; st.wake(); }
         else if (kind === 'seek') { burst(new T.Vector3(0, 6, 0), { color: 0xc9a0ff, count: 220, speed: 12, grav: 0, life: 2 }); }
       },
-      dispose: function () { unhover(); orbit.dispose(); if (tagBox) tagBox.remove(); st.dispose(); }
+      dispose: function () { unhover(); orbit.dispose(); tags.dispose(); st.dispose(); }
     };
     return ctl;
   };
@@ -772,38 +1185,28 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
     o = o || {};
     var md = mood('circle');
     var st = Stage(canvas, { mood: md, fov: 38 });
-    sky(st, md); cloudSea(st, md, { near: 120, far: 900 }); lights(st, md, { span: 20 });
+    sky(st, md); cloudSea(st, md, { near: 120, far: 900 });
+    var lighting = lights(st, md, { span: 20 });
+    // A soft warm light travels with the viewer. The beast stays legible against the
+    // moonlit clouds and the braziers can glow without seven extra lights per fragment.
+    lighting.fill.color.set(0xffddbb); lighting.fill.intensity = 2.84;
+    lighting.hemi.intensity = 1.38;
     cloudscape(st, { seed: 23, mid: 10, midR0: 70, midR1: 260, midY: 4, midYR: 18, midS: 26, midSR: 40 });
-    var dais = new T.Group(); st.scene.add(dais);
-    var stonePaint = function (yy, xx, zz, ny) { var n = Math.sin(xx * 2.1 + zz * 1.7) * Math.sin(yy * 3.3 + xx) * 0.5 + 0.5; return mixc(rgb(0x4a4258), rgb(0x7a7088), n * 0.6 + (ny > 0.8 ? 0.35 : 0)); };
-    var parts = [];
-    var base = new T.CylinderGeometry(7.2, 7.9, 1.3, 18, 1); base.translate(0, -0.65, 0); parts.push(prep(base, stonePaint));
-    var step = new T.CylinderGeometry(6.5, 6.9, 0.45, 18, 1); step.translate(0, 0.2, 0); parts.push(prep(step, stonePaint));
-    var lip = new T.TorusGeometry(6.55, 0.14, 4, 36); lip.rotateX(Math.PI / 2); lip.translate(0, 0.44, 0); parts.push(prep(lip, rgb(0xb89a5a)));
-    for (var i = 0; i < 7; i++) {
-      var a = i / 7 * TAU + 0.22, hgt = 3.4 + (i % 2) * 1.2;
-      var pl = new T.BoxGeometry(0.9, hgt, 0.7, 1, 3, 1); jiggleGeo(pl, 0.08, i);
-      at(pl, Math.cos(a) * 8.6, hgt / 2 - 0.3, Math.sin(a) * 8.6, (i % 3 - 1) * 0.05, -a, (i % 2 - 0.5) * 0.06); parts.push(prep(pl, stonePaint));
-      var bowl = new T.CylinderGeometry(0.55, 0.3, 0.4, 8); bowl.translate(Math.cos(a) * 8.6, hgt - 0.1, Math.sin(a) * 8.6); parts.push(prep(bowl, rgb(0x3a3040)));
-      var band = new T.Mesh(new T.PlaneGeometry(0.28, hgt * 0.7), runeStrip(i % 2 ? '#5fd3b5' : '#e8c872')); band.position.set(Math.cos(a) * 8.11, hgt * 0.42 - 0.3, Math.sin(a) * 8.11); band.lookAt(0, hgt * 0.42 - 0.3, 0); dais.add(band);
-      var fire = glowSprite(i % 2 ? 0x5fd3b5 : 0xffb24a, 3.0, 0.9, 2.4); fire.position.set(Math.cos(a) * 8.6, hgt + 0.6, Math.sin(a) * 8.6); dais.add(fire);
-      var fl = new T.PointLight(i % 2 ? 0x5fd3b5 : 0xffa040, 5, 14, 2); fl.position.set(Math.cos(a) * 7.4, hgt + 0.8, Math.sin(a) * 7.4); dais.add(fl);
-    }
-    var daisM = new T.Mesh(mergeGeo(parts), M(null, { vc: true, r: 0.9, rim: 1.0, masonry: { h: 0.34, w: 0.7, amt: 0.4 } })); daisM.receiveShadow = true; daisM.castShadow = true; dais.add(daisM);
-    var disc = runeDisc(6.1, '#e8c872', 0.75, 2.2); disc.position.y = 0.46; dais.add(disc);
-    var inner = runeDisc(3.4, '#5fd3b5', 0.6, 2.2); inner.position.y = 0.47; dais.add(inner);
+    const { disc, inner } = summoningCircle(st);
     var I = isle({ radius: 10, seed: 3, rings: 16, segs: 48, under: 12, hills: 0.4, depth: 13 }); I.group.position.y = -1.6;
     dressIsle(I, { trees: 0, bushes: 10, grass: 160, rocks: 4, flowers: 60, glowcaps: 6, seed: 9, avoid: [{ x: 0, z: 0, r: 8.4 }] });
     st.scene.add(I.group); st.add(I.update);
     motes(st, { count: 180, box: 28, h: 16, y: 0, color: 0xc9a0ff });
     shootingStars(st, { seed: 13, every: 7 });
     var burst = Bursts(st);
-    // start between two pillars (they stand at 0.22 + k·2π/7) and a little above them, so none hides the creature
     // a tall phone screen sees less across: stand further back so the whole beast fits
     var tallC = canvas.clientWidth / Math.max(1, canvas.clientHeight) < 0.9;
-    var orbit = Orbit(st, { dist: tallC ? 40 : 31, el: 0.27, az: 0.9, target: new T.Vector3(0, 3.6, 0), min: 10, max: 70, auto: 0.1, onMoved: o.onView });
+    const az = .9;
+    var orbit = Orbit(st, { dist: 31, el: 0.29, az, target: new T.Vector3(0, 3.6, 0), min: 10, max: 70, maxFit: 3, onMoved: o.onView });
+    orbit.fit(tallC ? 44 / 31 : 1);
     var lens = Lens(st);
-    var cur = null, holder = new T.Group(); st.scene.add(holder);
+    var cur = null, currentType, modelScale, reveal = 1, holder = new T.Group(); st.scene.add(holder);
+    var still = st.motion;
     st.studio = holder;
     var pillar = new T.Mesh(new T.CylinderGeometry(2.4, 2.4, 40, 32, 1, true), new T.ShaderMaterial({
       transparent: true, depthWrite: false, blending: T.AdditiveBlending, side: T.DoubleSide,
@@ -815,69 +1218,127 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
     wave.rotation.x = -Math.PI / 2; wave.position.y = 0.52; st.scene.add(wave);
     var waveK = 1;
     var flash = 0;
+    // Scale, base height, turn toward the viewer and contact shadow width.
+    // Each pose is chosen for the silhouette through the portrait window. A
+    // parent carries the turn so the creature keeps its independent motion.
+    const pose = {
+      1: [.89, 4.89, az - flightPortrait[1].angle, 8],
+      2: [1.04, 4.2, .23, 8],
+      3: [1.99, 4.24, -.18, 4.2],
+      4: [1.06, 3.94, .09, 6.8],
+      5: [1.64, 4.91, az - flightPortrait[5].angle, 6],
+      6: [1.79, 4.91, az - flightPortrait[6].angle, 5.8],
+      7: [1.54, 5.12, az - flightPortrait[7].angle, 6],
+      8: [1.14, .465, .39, 7],
+      9: [1.79, .465, .34, 8.4],
+      10:[2.38, .465, .19, 4],
+      11:[1.26, 2.47, .32, 7],
+      12:[1.23, 3.33, .08, 6],
+      13:[1.64, 2.09, .27, 4],
+      14:[1.55, .49, .46, 9],
+      15:[1.89, .45, .27, 7],
+      16:[1.46, 4.14, .1, 3.4],
+      17:[1.65, 4.1, .42, 6],
+      18:[1.54, .46, .52, 9.7],
+      19:[1.12, .45, .21, 6],
+      20:[1.66, .45, .33, 8.7],
+      21:[1.25, .45, .29, 5],
+      22:[.51, .46, .44, 7]
+    };
+    const shade = new T.Mesh(new T.PlaneGeometry(1,1), new T.ShaderMaterial({
+      transparent: true, depthWrite: false,
+      uniforms: { strength: { value: .65 } },
+      vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
+      fragmentShader: 'varying vec2 vUv; uniform float strength; void main(){ float r=length(vUv-0.5); gl_FragColor=vec4(.023,.011,.08,strength*(1.0-smoothstep(.05,.5,r))); }'
+    }));
+    shade.rotation.x=-Math.PI/2; shade.position.y=.496; shade.renderOrder=2;
+    st.scene.add(shade);
+    let yaw=0, flight, opened;
     function show(type) {
-      if (cur) { holder.remove(cur.obj); }
-      cur = beast(type);
-      var flying = cur.flying, ty = +type;
-      var s = ty >= 14 ? 1.1 : (ty === 2 ? 1.0 : ty === 11 ? 0.8 : 1.3);
-      if (ty === 1) s = 1.05;
-      if (ty === 22) s = 0.45;
-      cur.obj.scale.setScalar(s);
-      cur.obj.position.y = flying ? 4.2 : 0.5;
-      if (ty === 11 || ty === 12) cur.obj.position.y = 1.6;
-      if (ty === 13) cur.obj.position.y = 0.5;
-      if (ty === 17) cur.obj.position.y = 4;
+      if (+type === currentType) return;
+      flight = flightPortrait[+type];
+      opened = null;
+      var next = beast(type, flight && { phase: flight.phase });
+      if (cur) { holder.remove(cur.obj); st.retire(cur.obj); }
+      cur = next; currentType = +type; reveal = 1;
+      const [scale, base, turn, width] = pose[currentType] || [1, .45, 0, 5];
+      modelScale=scale;
+      shade.scale.set(width, width, 1);
+      shade.material.uniforms.strength.value = base < 1 ? .84 : .42;
+      holder.rotation.y=yaw=turn;
+      cur.obj.scale.setScalar(modelScale);
+      cur.obj.position.y=base;
+      if (flight) {
+        // Balance the long tail over the dais and lift the far wing clear
+        // of the Elder's swept horns on the opening beat.
+        cur.obj.position.z = flight.lead ?? 0;
+        cur.obj.rotation.z = flight.bank ?? 0;
+      }
       holder.add(cur.obj);
+      st.wake();
     }
     show(o.type || 1);
     st.add(function (t, dt) {
-      if (cur) cur.update(t);
-      holder.rotation.y = t * 0.22;
+      // Paging through the book should also catch the raised wings when
+      // the clock is paused for reduced motion.
+      const age = flight ? t - (opened ??= t) : t;
+      if (cur) cur.update(age);
+      var eye = st.camera.position;
+      lighting.fill.position.set(eye.x - eye.z * 0.55, eye.y + 14, eye.z + eye.x * 0.55);
+      if (reveal < 1) {
+        reveal = still.matches ? 1 : Math.min(1, reveal + dt / 1.2);
+        cur.obj.scale.setScalar(modelScale * (1 - 0.98 * Math.pow(1 - reveal, 3)));
+      }
+      // Keep the portrait in a small arc while idle. Once the player turns the camera,
+      // hold the pose so they can inspect a detail without chasing a spinning model.
+      if (!still.matches && !orbit.strayed()) holder.rotation.y = yaw + (flight?.drift ?? .091) * Math.sin(age * .38);
       disc.rotation.z = t * 0.1; inner.rotation.z = -t * 0.25;
       flash = Math.max(0, flash - dt * 0.6);
+      pillar.visible = flash > 0;
       pillar.material.uniforms.level.value = flash;
-      disc.material.opacity = 0.65 + flash * 0.35;
-      waveK = Math.min(1, waveK + dt * 0.9);
+      disc.material.opacity = .34 + flash * .66;
+      waveK = still.matches ? 1 : Math.min(1, waveK + dt * 0.9);
+      if (flash > 0) st.wake();
+      wave.visible = waveK < 1;
       wave.scale.setScalar(1 + waveK * 9); wave.material.opacity = (1 - waveK) * 0.9;
     });
     return {
       show: show,
       /** Centre the dais in the open sky between the panels, standing back by `fit` when that sky is narrow. */
-      frame: function (dx, dy, fit) { lens.set(dx, dy || 0); orbit.fit(fit || 1); },
+      frame: function (dx, dy, fit) {
+        lens.set(dx, dy || 0);
+        var aspect = canvas.clientWidth / Math.max(1, canvas.clientHeight);
+        // Start the approach outside the full wingspan, including after
+        // the player turns the phone or opens a shorter trial window.
+        orbit.fit(Math.max(fit || 1, 0.66 / aspect), !!flight);
+      },
       home: function () { orbit.home(); },
       summon: function (type) {
-        flash = 1.0; waveK = 0;
+        if (type) show(type);
+        flash = 1.0; waveK = 0; st.wake();
+        if (still.matches) { waveK = 1; flash = 0.25; return; }
+        reveal = 0;
         burst(new T.Vector3(0, 0.6, 0), { color: 0xe8c872, count: 180, speed: 9, up: true, grav: -2, swirl: 3, ring: 3, i: 1.6, size: 0.45 });
         burst(new T.Vector3(0, 3, 0), { color: 0x5fd3b5, count: 90, speed: 5, grav: 1, i: 1.5, size: 0.4 });
-        if (type) show(type);
-        if (cur) { var target = cur.obj, s0 = target.scale.x, t0 = performance.now(); target.scale.setScalar(s0 * 0.02); var f = st.add(function () { var k = Math.min(1, (performance.now() - t0) / 1200), e = 1 - Math.pow(1 - k, 3); target.scale.setScalar(s0 * (0.02 + 0.98 * e)); if (k >= 1) st.remove(f); }); }
       },
       dispose: function () { orbit.dispose(); st.dispose(); }
     };
   };
-  /* A strip of glowing runes for a standing stone. */
-  var stripCache = {};
-  function runeStrip(color) {
-    if (stripCache[color]) return stripCache[color];
-    var c = document.createElement('canvas'); c.width = 64; c.height = 512;
-    var x = c.getContext('2d'), r = rng(color.length * 31 + color.charCodeAt(1));
-    x.strokeStyle = color; x.lineWidth = 4; x.lineCap = 'round'; x.shadowColor = color; x.shadowBlur = 8;
-    for (var i = 0; i < 9; i++) {
-      x.save(); x.translate(32, 32 + i * 54); x.beginPath();
-      for (var s = 0; s < 3; s++) { var ax = (r() - 0.5) * 30, ay = (r() - 0.5) * 34, bx = (r() - 0.5) * 30, by = (r() - 0.5) * 34; if (r() < 0.3) { x.moveTo(ax + 7, ay); x.arc(ax, ay, 7, 0, Math.PI * (0.8 + r())); } else { x.moveTo(ax, ay); x.lineTo(bx, by); } }
-      x.stroke(); x.restore();
-    }
-    var t = new T.CanvasTexture(c); t.colorSpace = T.SRGBColorSpace;
-    return (stripCache[color] = new T.MeshBasicMaterial({ map: t, color: new T.Color(2.2, 2.2, 2.2), transparent: true, blending: T.AdditiveBlending, depthWrite: false }));
-  }
-  function jiggleGeo(g, amt, seed) { var pa = g.attributes.position, r = rng(seed + 9); for (var i = 0; i < pa.count; i++) { pa.setX(i, pa.getX(i) + (r() - 0.5) * amt); pa.setZ(i, pa.getZ(i) + (r() - 0.5) * amt); } return g; }
-
   /* ---- The Sky Atlas: every warden's isle ---- */
   K.atlas = function (canvas, o) {
     o = o || {};
     var md = mood('atlas');
-    var st = Stage(canvas, { mood: md, fov: 42 });
-    sky(st, md); cloudSea(st, md, { near: 500, far: 2600, scale: 0.005, y: -240 }); lights(st, md, { span: 60 });
+    var st = Stage(canvas, { mood: md, fov: 42, keepStyles: true });
+    sky(st, md); cloudSea(st, md, { near: 500, far: 2600, scale: 0.005, y: -240 });
+    const sunlight=lights(st, md, { span: 60 });
+    // Shadow texels belong to the inspected isle, not to a sixty-unit
+    // square of empty sky at the origin.
+    const sun=sunlight.key, shade=sun.shadow;
+    shade.mapSize.setScalar(st.light ? 512 : 1024);
+    shade.normalBias=.006;
+    shade.bias=-.00028;
+    sunlight.fill.intensity=1.96;
+    st.bloom.threshold=.99;
     cloudscape(st, { seed: 31, y: -240, far: 40, farR: 2200, mid: 22, midR0: 160, midR1: 900, midY: 20, midYR: 140, midS: 60, midSR: 110 });
     var covens = o.covens || [];
     var cols = o.colors || {};
@@ -892,79 +1353,106 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
       var gl = glowSprite(col, 30, 0.32, 1.5); gl.position.copy(pos).add(new T.Vector3(0, 5, 0)); st.scene.add(gl);
       cr.traverse(function (m) { if (m.isSprite) m.material.opacity *= 0.5; });
       var ring = runeDisc(12, '#' + new T.Color(col).getHexString(), 0.55, 2.2); ring.position.copy(pos); st.scene.add(ring);
-      hubs[c] = { pos: pos, cr: cr, ring: ring };
+      hubs[c] = { pos: pos, cr: cr, ring: ring, gl: gl };
     });
-    // six small isle shapes, each one merged mesh, drawn instanced
-    var shapes = [];
-    for (var i = 0; i < 6; i++) {
-      var gi = isle({ radius: 2.6, seed: 60 + i, rings: 7, segs: 22, under: 6, hills: 0.7, roots: false, spires: false });
-      var topG = gi.top.geometry.toNonIndexed(), stoneG = gi.stone.geometry.clone();
-      topG.setAttribute('aGlow', new T.BufferAttribute(new Float32Array(topG.attributes.position.count * 3), 3));
-      var tr = floraGeo(i % 2 ? 'pine' : 'broad', i % 3, CANOPIES[i % CANOPIES.length]).clone(); tr.scale(0.55, 0.55, 0.55); tr.translate(0.4, gi.heightAt(0.4, 0.2), 0.2);
-      var tr2 = floraGeo('pine', (i + 1) % 3).clone(); tr2.scale(0.4, 0.4, 0.4); tr2.translate(-0.8, gi.heightAt(-0.8, -0.5), -0.5);
-      // a small grove on every isle, so a close look finds a place, not a token
-      var extra = [], er = rng(80 + i);
-      for (var q = 0; q < (st.light ? 0 : 2); q++) {
-        var ea = er() * TAU, ed = 0.6 + er() * 1.3, ex = Math.cos(ea) * ed, ez = Math.sin(ea) * ed, kind = 'bush';
-        var eg = (kind === 'bush' ? floraGeo('bush', 0, CANOPIES[(i + q) % CANOPIES.length]) : kind === 'pine' ? floraGeo('pine', q % 3) : floraGeo('broad', q % 2, CANOPIES[(i + q) % CANOPIES.length])).clone();
-        var es = kind === 'bush' ? 0.5 + er() * 0.3 : 0.26 + er() * 0.16; eg.scale(es, es, es); eg.rotateY(er() * TAU); eg.translate(ex, gi.heightAt(ex, ez) - 0.03, ez);
-        extra.push(eg);
-      }
-      [topG, stoneG, tr, tr2].concat(extra).forEach(function (gg) { if (!gg.attributes.normal) gg.computeVertexNormals(); });
-      var merged = mergeGeometriesSafe([stripTo(topG), stripTo(stoneG), stripTo(tr), stripTo(tr2)].concat(extra.map(stripTo)));
-      shapes.push({ geo: merged, list: [] });
-    }
+    const shapes = meadows.map(miniature);
     var isles = [], perCoven = {}, linePos = [], lineCol = [];
     (o.isles || []).forEach(function (w) { perCoven[w.coven] = (perCoven[w.coven] || 0) + 1; });
     (o.isles || []).forEach(function (w, idx) {
       var h = hashStr(w.id), r = rng(h);
       var hub = hubs[w.coven] || { pos: new T.Vector3() };
       var spread = 30 + Math.sqrt(perCoven[w.coven] || 1) * 7;
-      var a = r() * TAU, d = 16 + Math.sqrt(r()) * spread;
-      var p = hub.pos.clone().add(new T.Vector3(Math.cos(a) * d, (r() - 0.5) * (18 + spread * 0.35), Math.sin(a) * d));
-      var s = w.you ? 1.7 : 0.8 + r() * 0.5;
-      var sh = shapes[h % shapes.length];
+      var p = chartPosition(hub.pos, spread, r, isles);
+      var scale = 0.8 + r() * 0.5;
+      var sh = shapes[hashStr(w.planetId || w.id) % shapes.length];
       var c = cols[w.coven] || 0xe8c872;
-      var rec = { p: p, w: w, s: s, ry: r() * TAU, ph: r() * 10, shape: sh, slot: sh.list.length, idx: idx, color: w.you ? new T.Color(0xffe7a0) : new T.Color(c).lerp(new T.Color(0xffb866), 0.55), base: w.you ? 17 : 11, ore: 0 };
+      var rec = { p, w, planetId:w.planetId, scale, ry: r() * TAU, ph: r() * 10, shape: sh, slot: sh.list.length, idx: idx, color: new T.Color(c).lerp(new T.Color(0xffb866), 0.55), ore: 0 };
+      rec.anchor=p;
       sh.list.push(rec); isles.push(rec);
       linePos.push(p.x, p.y - 1, p.z, hub.pos.x, hub.pos.y, hub.pos.z);
       var lc = new T.Color(c);
-      lineCol.push(lc.r * 0.9, lc.g * 0.9, lc.b * 0.9, 0, 0, 0);
+      const density=Math.min(1,Math.sqrt(10/perCoven[w.coven]));
+      lineCol.push(lc.r*density,lc.g*density,lc.b*density,0,0,0);
     });
-    var landM = M(null, { vc: true, glow: true, r: 0.9, rim: 1.3 }), meshes = [];
-    shapes.forEach(function (sh) {
-      if (!sh.list.length) return;
-      var im = new T.InstancedMesh(sh.geo, landM, sh.list.length);
+    const chartAmount={value:1};
+    var landM = chartMaterial({vc:true,glow:true,r:.9,rim:1.3},chartAmount), meshes = [];
+    // An island can be replaced while the chart is open. Keep one slot
+    // available per warden in every meadow, sending just the used ranges.
+    const terrain=[];
+    function plant(sh) {
+      if (!sh.list.length || sh.mesh) return;
+      var im = new T.InstancedMesh(sh.geo, landM, isles.length);
+      im.count=sh.list.length;
+      im.instanceMatrix.setUsage(T.DynamicDrawUsage);
       im.userData.picks = sh.list.map(function (r) { return r.idx; });
       im.castShadow = false; im.receiveShadow = false;
-      st.scene.add(im); meshes.push(im); sh.mesh = im;
-    });
-    var m4 = new T.Matrix4(), q4 = new T.Quaternion(), e4 = new T.Euler(), sv = new T.Vector3(), pv = new T.Vector3();
-    function place(t) {
-      for (var i = 0; i < isles.length; i++) {
-        var s = isles[i];
-        pv.set(s.p.x, s.p.y + Math.sin(t * 0.5 + s.ph) * 0.8, s.p.z); s.y = pv.y;
-        e4.set(0, s.ry, 0); q4.setFromEuler(e4); sv.setScalar(s.s);
-        m4.compose(pv, q4, sv); s.shape.mesh.setMatrixAt(s.slot, m4);
-      }
-      for (var k = 0; k < meshes.length; k++) meshes[k].instanceMatrix.needsUpdate = true;
+      st.scene.add(im); meshes.push(im); terrain.push(im); sh.mesh = im;
     }
-    place(0);
+    shapes.forEach(plant);
+    // Only height changes. Bake the rotation and scale of each distant island once.
+    var m4 = new T.Matrix4(), q4 = new T.Quaternion(), up = new T.Vector3(0, 1, 0), sv = new T.Vector3();
+    let selected = -1, ride = null, focused = null, detail=null, ridingWyrm=null, preview=false;
+    let indicated=null;
+    const figures=chartFigures(st,isles,meshes,chartAmount);
+    const scouting=scoutModels(st,beast);
+    function place(s) {
+      s.s = s.w.you ? 1.92 : s.scale*1.24;
+      s.chartSize=s.s*(1+Math.min(.52,7/(perCoven[s.w.coven]||1)));
+      m4.compose(s.p, q4.setFromAxisAngle(up, s.ry), sv.setScalar(s.idx===selected || s.excluded || s.covered ? .0001 : s.chartSize));
+      s.shape.mesh.setMatrixAt(s.slot, m4);
+      s.shape.mesh.boundingSphere = null;
+      figures.changed();
+    }
+    function replant(s) {
+      const next=shapes[hashStr(s.planetId || s.w.id)%shapes.length], old=s.shape;
+      if (next===old) return;
+      // Move the final resident into the gap. Its position in the sky,
+      // list index and selection remain unchanged.
+      const last=old.list.pop();
+      old.mesh.userData.picks.pop();
+      old.mesh.count=old.list.length;
+      if (last!==s) {
+        last.slot=s.slot;
+        old.list[last.slot]=last;
+        old.mesh.userData.picks[last.slot]=last.idx;
+        place(last);
+      }
+      s.shape=next;
+      s.slot=next.list.length;
+      next.list.push(s);
+      plant(next);
+      next.mesh.count=next.list.length;
+      next.mesh.userData.picks[s.slot]=s.idx;
+      place(s);
+    }
+    isles.forEach(s=>{place(s); figures.load(s,s.w.units ?? null);});
     // beacons above every isle, one draw
     var bn = isles.length, bpos = new Float32Array(bn * 3), bcol = new Float32Array(bn * 3), bsz = new Float32Array(bn);
+    var homeColor = new T.Color(0xffe7a0), oreColor = new T.Color(0xffa040);
     function paintBeacons() {
       for (var i = 0; i < bn; i++) {
-        var s = isles[i], c = s.ore > 0 ? new T.Color(0xffa040) : s.color, k = s.ore > 0 ? 1.25 + Math.min(1.5, Math.log10(1 + s.ore) * 0.9) : 1;
-        bcol[i * 3] = c.r; bcol[i * 3 + 1] = c.g; bcol[i * 3 + 2] = c.b; bsz[i] = s.base * k * s.s;
+        var s = isles[i], rich = !s.w.you && s.ore > 0;
+        var c = s.w.you ? homeColor : rich ? oreColor : s.color;
+        var k = rich ? 1.25 + Math.min(1.5, Math.log10(1 + s.ore) * 0.9) : 1;
+        bcol[i * 3] = c.r; bcol[i * 3 + 1] = c.g; bcol[i * 3 + 2] = c.b;
+        bsz[i] = i===selected || s.excluded ? 0 : (s.w.you ? 10 : rich ? 6 : 3) * k * s.chartSize;
       }
     }
     paintBeacons();
     var bgeo = new T.BufferGeometry(); bgeo.setAttribute('position', new T.BufferAttribute(bpos, 3)); bgeo.setAttribute('color', new T.BufferAttribute(bcol, 3)); bgeo.setAttribute('sz', new T.BufferAttribute(bsz, 1));
     var bmat = new T.ShaderMaterial({
       transparent: true, depthWrite: false, blending: T.AdditiveBlending,
-      uniforms: { time: U.uTime, pr: { value: st.renderer.getPixelRatio() } },
-      vertexShader: 'attribute vec3 color; attribute float sz; uniform float pr; uniform float time; varying vec3 vC; void main(){ vC = color; vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_PointSize = min(sz * pr * 220.0 / -mv.z * (0.9 + 0.1 * sin(time * 2.0 + position.x)), 110.0 * pr); gl_Position = projectionMatrix * mv; }',
-      fragmentShader: 'varying vec3 vC; void main(){ float d = length(gl_PointCoord - 0.5); float halo = exp(-d * d * 16.0) * 0.42 * smoothstep(0.5, 0.3, d); float core = exp(-d * d * 170.0) * 1.9; vec3 c = vC * halo * 1.6 + mix(vC, vec3(1.0, 0.96, 0.86), 0.5) * core * 2.0; gl_FragColor = vec4(c, halo + core); }'
+      uniforms: { time: U.uTime, pr: st.pixelRatio, amount: chartAmount },
+      vertexShader: `attribute vec3 color; attribute float sz; uniform float pr; uniform float time;
+        varying vec3 vC;
+        void main(){
+          vC = color;
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          gl_PointSize = min(sz * pr * 176.0 / -mv.z * (0.9 + 0.1 * sin(time * 2.0 + position.x)), 48.0 * pr);
+          // A nominal zero size may be clamped to a bright single pixel.
+          gl_Position = sz>0. ? projectionMatrix * mv : vec4(2.,2.,2.,1.);
+        }`,
+      fragmentShader: 'uniform float amount; varying vec3 vC; void main(){ float d = length(gl_PointCoord - 0.5); float halo = exp(-d * d * 16.0) * 0.42 * smoothstep(0.5, 0.3, d); float core = exp(-d * d * 170.0) * 1.9; vec3 c = vC * halo * 1.6 + mix(vC, vec3(1.0, 0.96, 0.86), 0.5) * core * 2.0; gl_FragColor = vec4(c, (halo + core)*amount); }'
     });
     var beacons = new T.Points(bgeo, bmat); beacons.frustumCulled = false; st.scene.add(beacons);
     var lg = new T.BufferGeometry();
@@ -974,230 +1462,634 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
     st.scene.add(leys);
     motes(st, { count: 900, box: 620, h: 110, y: -55, color: 0xc9b8ff, size: 16 });
     shootingStars(st, { seed: 41, every: 5, dist: 2400, len: 260 });
-    var sel = runeDisc(5, '#e8c872', 1, 2.4); sel.visible = false; st.scene.add(sel);
+    var sel = runeDisc(5, '#e8c872', .36, 1.25); sel.visible = false; st.scene.add(sel);
     var beam = new T.Mesh(new T.CylinderGeometry(0.45, 0.45, 120, 24, 1, true), G(0xe8c872, { t: true, o: 0.12, add: true, ds: true, i: 2 })); beam.visible = false; st.scene.add(beam);
-    var pick = picker(st, function () { return meshes; });
-    var unhover = hoverable(st, pick, function (i) { if (o.onHover) o.onHover(i); });
-    var orbit = Orbit(st, { dist: 230, el: 0.48, az: 0.3, target: new T.Vector3(0, 0, 0), min: 20, max: 700, auto: 0.02, onMoved: o.onView, onTap: function (ndc) { var i = pick(ndc); if (i != null && o.onPick) o.onPick(i); } });
-    var lens = Lens(st);
-    var selected = -1, ride = null;
-    st.add(function (t) {
-      place(t);
-      for (var i = 0; i < bn; i++) { var s = isles[i]; bpos[i * 3] = s.p.x; bpos[i * 3 + 1] = s.y + 2.8 * s.s; bpos[i * 3 + 2] = s.p.z; }
-      bgeo.attributes.position.needsUpdate = true;
-      for (var c in hubs) { hubs[c].cr.rotation.y = t * 0.2; hubs[c].ring.rotation.z = t * 0.05; }
-      if (selected >= 0) { var p = isles[selected]; sel.position.set(p.p.x, p.y - 0.8, p.p.z); sel.rotation.z = t; beam.position.set(p.p.x, p.y + 66 + 3 * p.s, p.p.z); }
-      if (ride) ride(t);
-    });
-    var you = isles.findIndex(function (s) { return s.w.you; });
-    return {
-      // Isles holding unbrewed wildroot burn amber — brighter, and larger, the richer the prize.
-      glowRich: function (ores) {
-        for (var i = 0; i < isles.length; i++) { if (isles[i].w.you) continue; isles[i].ore = ores[i] || 0; }
-        paintBeacons(); bgeo.attributes.color.needsUpdate = true; bgeo.attributes.sz.needsUpdate = true;
-      },
-      frame: function (dx, dy, fit) { lens.set(dx, dy || 0); orbit.fit(fit || 1); },
-      home: function () { orbit.home(); },
-      select: function (i) {
-        selected = i == null ? -1 : i;
-        sel.visible = beam.visible = selected >= 0;
-        if (selected >= 0) orbit.to(isles[selected].p, 34, 0.35);
-        else orbit.to(new T.Vector3(), 230, 0.48);
-      },
-      ride: function (i) {
-        if (you < 0 || i == null) return;
-        var a = isles[you].p.clone(), b = isles[i].p.clone(), wy = wyrm({ span: 5.2 }), t0 = -1;
-        wy.obj.scale.setScalar(0.9); st.scene.add(wy.obj);
-        var mid = a.clone().lerp(b, 0.5).add(new T.Vector3(0, 30, 0));
-        orbit.to(mid, 120, 0.5);
-        ride = function (t) {
-          if (t0 < 0) t0 = t;
-          var k = Math.min(1, (t - t0) / 5), e = k * k * (3 - 2 * k);
-          var p = new T.Vector3().copy(a).multiplyScalar((1 - e) * (1 - e)).add(mid.clone().multiplyScalar(2 * e * (1 - e))).add(b.clone().multiplyScalar(e * e));
-          var e2 = Math.min(1, e + 0.01), p2 = new T.Vector3().copy(a).multiplyScalar((1 - e2) * (1 - e2)).add(mid.clone().multiplyScalar(2 * e2 * (1 - e2))).add(b.clone().multiplyScalar(e2 * e2));
-          wy.obj.position.copy(p); wy.obj.lookAt(p2); wy.update(t);
-          if (k >= 1) { burst(b, { color: 0xe8c872, count: 200, speed: 8 }); st.scene.remove(wy.obj); ride = null; orbit.to(b, 48, 0.4); }
-        };
-      },
-      dispose: function () { unhover(); orbit.dispose(); st.dispose(); }
-    };
-  };
-  function stripTo(g) {
-    var keep = { position: 1, normal: 1, color: 1, aGlow: 1 };
-    Object.keys(g.attributes).forEach(function (k) { if (!keep[k]) g.deleteAttribute(k); });
-    if (!g.attributes.aGlow) g.setAttribute('aGlow', new T.BufferAttribute(new Float32Array(g.attributes.position.count * 3), 3));
-    if (!g.attributes.color) { var c = new Float32Array(g.attributes.position.count * 3).fill(1); g.setAttribute('color', new T.BufferAttribute(c, 3)); }
-    if (g.index) g = g.toNonIndexed();
-    return g;
-  }
-
-  /* ---- The Skirmish: two warbands across the gulf ---- */
-  /* Names over units: small DOM tags projected each frame onto an overlay above the canvas. */
-  function unitTags(st, canvas) {
-    var box = canvas.parentElement ? document.createElement('div') : null;
-    if (box) { box.className = 'unit-tags'; box.setAttribute('aria-hidden', 'true'); canvas.parentElement.appendChild(box); }
-    var tags = {}, v = new T.Vector3(), lit = {};
-    function frame() {
-      if (!box) return;
-      var w = canvas.clientWidth, h = canvas.clientHeight, cam = st.camera;
-      cam.updateMatrixWorld();
-      var list = [];
-      for (var id in tags) {
-        var g = tags[id];
-        g.holder.getWorldPosition(v); v.y += g.y;
-        var d = v.distanceTo(cam.position);
-        v.project(cam);
-        var off = v.z > 1 || Math.abs(v.x) > 0.88 || Math.abs(v.y) > 0.9 || !g.holder.visible;
-        g.el.classList.toggle('on', !!lit[id]);
-        if (off) { g.el.style.opacity = '0'; continue; }
-        if (!g.w) g.w = g.el.offsetWidth || 90;
-        list.push({ g: g, x: (v.x + 1) / 2 * w, y: (1 - v.y) / 2 * h, d: d, on: !!lit[id] });
+    // A unit is a small target at chart scale. Pick the island beneath it
+    // without raycasting several thousand tiny wing and rooftop meshes.
+    const marker=new T.Vector3();
+    function pick(ndc) {
+      const w=canvas.clientWidth, h=canvas.clientHeight;
+      let best=Infinity, idx=null;
+      for (const s of isles) {
+        if (s.idx!==selected && (chartAmount.value<.5 || s.excluded || s.covered)) continue;
+        marker.copy(s.p); marker.y=s.y ?? s.p.y;
+        const depth=marker.distanceTo(st.camera.position);
+        marker.project(st.camera);
+        if (marker.z< -1 || marker.z>1) continue;
+        const d=.5*Math.hypot((marker.x-ndc.x)*w,(marker.y-ndc.y)*h);
+        const hit=Math.max(st.light ? 22 : 12, 3.65*s.chartSize*h/depth);
+        if (d<hit && d<best) { idx=s.idx; best=d; }
       }
-      // names that would stack wait their turn: the lit ones first, then the nearest (as on the Hold)
-      list.sort(function (a, b) { return (b.on - a.on) || (a.d - b.d); });
-      var placed = [];
-      for (var k = 0; k < list.length; k++) {
-        var it = list[k], r = { l: it.x - it.g.w / 2 - 3, r: it.x + it.g.w / 2 + 3, t: it.y - 24, b: it.y };
-        var clash = !it.on && placed.some(function (q) { return r.l < q.r && r.r > q.l && r.t < q.b && r.b > q.t; });
-        it.g.el.style.opacity = clash ? '0' : String(clamp((200 - it.d) / 80, 0.35, 1));
-        if (clash) continue;
-        placed.push(r);
-        it.g.el.style.transform = 'translate(' + it.x.toFixed(1) + 'px,' + it.y.toFixed(1) + 'px) translate(-50%,-100%)';
+      return idx;
+    }
+    // Resolve a moving silhouette when the fingertip lands. A new survey
+    // or a switch of islands can invalidate that target before release.
+    function press(ndc) {
+      if (ride) return {ride};
+      const id=!preview && o.onFigure && detail?.pick(ndc,st.camera,canvas.clientWidth,canvas.clientHeight,st.light);
+      return {id, i:id ? null : pick(ndc), selected, preview, focused, detail};
+    }
+    function tap(ndc,hit) {
+      if (hit?.ride && hit.ride===ride) { skipRide(); return; }
+      if (!hit || hit.selected!==selected || hit.detail!==detail || hit.preview!==preview || hit.focused!==focused) return;
+      const {id,i}=hit;
+      if (preview) { if (i===selected) o.onPick?.(selected); return; }
+      if (id && !detail.figure(id)) return;
+      if (id || focused) { o.onFigure?.(id && id!==focused ? id : null); return; }
+      if (i!=null && i!==selected && o.onPick) o.onPick(i);
+    }
+    const hoverTarget=ndc=>{
+      if (ride) return null;
+      if (preview) return pick(ndc);
+      const id=detail?.pick(ndc,st.camera,canvas.clientWidth,canvas.clientHeight,false);
+      return id ?? pick(ndc);
+    };
+    var unhover = hoverable(st, hoverTarget, function (hit) {
+      if (typeof hit==='string') o.onHover?.(selected,hit);
+      else o.onHover?.(hit);
+    });
+    var orbit = Orbit(st, { dist: 185, el: 0.59, az: 0.3, target: new T.Vector3(0, 0, 0), min: 1.12, max: 1200, ease:6.75, onMoved: o.onView, onPress:press, onTap: tap, onControl:skipRide });
+    var lens = Lens(st);
+    // The camera sees one detailed province. The chart keeps all others
+    // instanced and trades the province back for its tokens on departure.
+    let mapDx=0, mapDy=0, rich=[], mapFit=1, gapW=0, gapH=0;
+    const point=new T.Vector3(), keyLight=new T.Vector3();
+    function leaveIsland() {
+      if (!detail) return;
+      st.scene.remove(detail.group); st.retire(detail.group,true); detail=null;
+    }
+    function inspectIsland(s, replace=false) {
+      if (replace || !detail) {
+        const next=detailedIsland(st,s,beast,detail,scouting);
+        leaveIsland();
+        detail=next;
+        st.scene.add(detail.group);
+        st.prepare(detail.group);
+      }
+      detail.group.scale.setScalar(s.s*2.6/15);
+      detail.group.position.copy(s.p);
+      detail.group.position.y=s.y ?? s.p.y;
+      const extent=4.75*s.s;
+      Object.assign(shade.camera,{left:-extent,right:extent,top:extent,bottom:-extent,near:.1,far:extent*6});
+      shade.camera.updateProjectionMatrix();
+    }
+    function followIsland() {
+      if (selected<0 || ride || !detail) return;
+      const model=detail.figure(focused);
+      if (model) {
+        model.holder.localToWorld(point.copy(model.center));
+      } else {
+        point.copy(detail.group.position);
+        point.y+=(mobileInspection() ? .78 : .4)*isles[selected].s;
+      }
+      orbit.goal.target.copy(point);
+    }
+    function aim() {
+      if (!detail || ride) return;
+      const model=detail.figure(focused);
+      if (!model) focused=null;
+      followIsland();
+      const size=isles[selected].s;
+      // Distance fits the interval between the HUD leaves, including a
+      // short landscape viewport or a phone's shallow strip of sky.
+      const radius=model ? model.extent*detail.group.scale.x*.5 : 3.23*size;
+      const baseDistance=radius*3.31;
+      const fit=inspectionFit();
+      const turn=model && model.type===1 ? -.045 : .54;
+      orbit.to(point,baseDistance*fit,model ? .36 : .56,model ? turn : chartAzimuth,preview);
+      lastFit=fit;
+    }
+    function mobileInspection() {
+      return gapW>0 && gapW<=720 && gapH<canvas.clientHeight*.6;
+    }
+    function inspectionFit() {
+      const {clientWidth:w,clientHeight:h}=canvas;
+      const span=Math.max(84,Math.min(gapW || w,gapH || h));
+      const fit=mobileInspection() && !focused && !ride ? .894 : 1;
+      return Math.max(1,Math.min(8,h/span*fit));
+    }
+    let lastFit=1, filtered=null, comparing=false;
+    function frameMap() {
+      const narrow=canvas.clientWidth/canvas.clientHeight < .9;
+      orbit.fit(mapFit);
+      if (ride) {
+        // Keep both wing tips inside the sky if the device turns mid-flight.
+        orbit.goal.dist=passage.distance*inspectionFit();
+        orbit.cut();
+        return;
+      }
+      if (selected>=0) {
+        const fit=inspectionFit();
+        if (fit!==lastFit) orbit.goal.dist=clamp(orbit.goal.dist*fit/lastFit,1.12,700);
+        lastFit=fit;
+        return;
+      }
+      if (orbit.strayed()) return;
+      const home = isles[you];
+      const region = home?.w.coven || covens[0];
+      const group = filtered?.length ? filtered : isles.filter(s=>s.w.coven===region);
+      if (group.length) {
+        const h=canvas.clientHeight;
+        frameIslands(orbit.goal,group,h,gapW || canvas.clientWidth,gapH || h);
+        // On a huge unfiltered map start close to home. A filter always
+        // frames its full results, even if they span several covens.
+        if (!filtered && group.length>42 && home) {
+          orbit.goal.target.lerp(home.p,narrow ? .81 : .57);
+          orbit.goal.dist=Math.min(orbit.goal.dist,narrow ? 310 : 235);
+        }
+      } else orbit.goal.target.set(0,-8,0);
+    }
+    let endRide, passage;
+    // Only the cinematic is skipped. The ledger has already confirmed
+    // the journey. A turn or zoom should control the destination camera.
+    function skipRide() {
+      if (!ride) return;
+      stopRide(); aim();
+      orbit.cut(1.28);
+      chartAmount.value=0;
+    }
+    function stopRide() {
+      if (ridingWyrm) { st.scene.remove(ridingWyrm.obj); st.retire(ridingWyrm.obj); }
+      if (passage) {
+        for (const s of passage.cover) { s.covered=false; place(s); }
+        passage=null;
+      }
+      ride=null; ridingWyrm=null;
+      sunlight.fill.intensity=1.96;
+      endRide?.(); endRide=null;
+    }
+    // A change in stores can reorder a comparison while its island is
+    // under the lens, or in the middle of a crossing. Keep those world
+    // coordinates until the next selection, then apply the newest order.
+    let deferredMap=null;
+    function arrange(indices) {
+      filtered=indices ? indices.map(i=>isles[i]).filter(Boolean) : null;
+      const active=filtered && new Set(filtered);
+      const groups=filtered && new Set(filtered.map(s=>s.w.coven));
+      comparing=!!groups && groups.size>1;
+      for (const key in hubs) hubs[key].excluded=comparing || (!!groups && !groups.has(key));
+      for (const s of isles) s.p=s.anchor;
+      if (comparing) compareIslands(filtered,new T.Vector3(0,28,0));
+      const lines=lg.attributes.position;
+      for (const s of isles) {
+        s.excluded=!!active && !active.has(s);
+        const i=s.idx*2;
+        if (comparing || s.excluded) lines.copyAt(i,lines,i+1);
+        else lines.setXYZ(i,s.p.x,s.p.y-1,s.p.z);
+        place(s);
+      }
+      lines.needsUpdate=true;
+      paintBeacons(); bgeo.attributes.sz.needsUpdate=true;
+    }
+    function inFrame(position) {
+      const w=canvas.clientWidth, h=canvas.clientHeight;
+      const p=marker.copy(position).project(st.camera);
+      return p.z>=-1 && p.z<=1 && Math.abs(p.x*w-2*mapDx)<(gapW||w) && Math.abs(p.y*h+2*mapDy)<(gapH||h);
+    }
+    let approach=0;
+    function select(i) {
+      approach=0;
+      stopRide();
+      deferredMap?.();
+      deferredMap=null;
+      const prior=selected;
+      // A single search hit deserves the full model, even before the
+      // player elects to scout it. Only a tap requests the full profile.
+      preview=i==null && filtered?.length===1;
+      selected=preview ? filtered[0].idx : i==null || !isles[i] ? -1 : i;
+      if (prior>=0) place(isles[prior]);
+      focused=null;
+      sel.visible=beam.visible=selected>=0;
+      if (selected>=0) {
+        const s=isles[selected];
+        place(s); inspectIsland(s,prior!==selected); aim();
+      } else { leaveIsland(); orbit.home(); }
+      scouting.cancel();
+      paintBeacons(); bgeo.attributes.sz.needsUpdate=true;
+      frameMap();
+      // A shared link or a choice made during loading has no preceding
+      // view to fly away from. Put the destination in the first frame.
+      if (!canvas.classList.contains('awake')) {
+        orbit.cut();
+        chartAmount.value=selected>=0 ? 0 : 1;
+      } else if (prior!==selected && selected>=0) {
+        // Keep a pin under the eye as it grows. For a list choice behind
+        // the camera or in another coven, begin the approach at the isle.
+        // A straight pan in world space can spend most of a second with
+        // neither destination in view.
+        if (prior>=0 || !inFrame(isles[selected].p)) {
+          approach=1.54;
+          orbit.cut(approach);
+          chartAmount.value=0;
+        }
+      } else if (selected<0 && (prior>=0
+          ? isles[prior].p.distanceTo(orbit.goal.target)>orbit.goal.dist*.62
+          : !inFrame(orbit.goal.target))) {
+        // Changing a coven filter can move every visible pin at once.
+        approach=prior>=0 ? .8 : 1.14;
+        orbit.cut(approach);
+        chartAmount.value=1;
       }
     }
+    const pins = landmarks(st,10,i=>{
+      if (preview || i!==selected) o.onPick?.(i);
+      else if (focused && o.onFigure) o.onFigure(null);
+      else aim();
+    });
+    function label(i) {
+      const s = isles[i];
+      if (!s || (s.excluded && i!==selected)) return;
+      const home = s.w.you, title = home ? 'Your Hold' : s.w.name || s.w.id;
+      const store = !home && s.ore > 0 ? ' · '+s.ore+' root' : '';
+      const tint=home ? '#fff2c4' : store ? '#ffc686' : '#ddedff';
+      const bob=s.y-s.p.y;
+      const above=pins.put(s.p,title+store,tint,i,bob+(i===selected ? 4.13*s.s : 4.65*s.chartSize));
+      if (!above && i!==selected) pins.put(s.p,title+store,tint,i,bob-3.46*s.chartSize,true);
+    }
+    st.add(function (t,dt) {
+      approach=0;
+      const chosen=isles[selected];
+      const distance=chosen ? st.camera.position.distanceTo(chosen.p)/(chosen.s*lastFit) : Infinity;
+      const desired=ride || !chosen ? 1 : smooth(13,28,distance);
+      const blend=st.motion.matches ? 1 : 1-Math.exp(-12*dt);
+      chartAmount.value=lerp(chartAmount.value,desired,blend);
+      if (Math.abs(desired-chartAmount.value)<.01) chartAmount.value=desired;
+      const amount=chartAmount.value;
+      beacons.visible=leys.visible=amount>0 && !ride;
+      leys.material.opacity=.31*amount;
+      for (var i = 0; i < bn; i++) {
+        var s = isles[i], y = s.p.y + Math.sin(t * 0.5 + s.ph) * 0.8;
+        s.y = y;
+        s.shape.mesh.instanceMatrix.array[s.slot * 16 + 13] = y;
+        bpos[i * 3] = s.p.x; bpos[i * 3 + 1] = y + 4.15 * s.chartSize; bpos[i * 3 + 2] = s.p.z;
+      }
+      for (const m of terrain) if (m.count && amount>0) {
+        const poses=m.instanceMatrix;
+        poses.clearUpdateRanges();
+        poses.addUpdateRange(0,m.count*16);
+        poses.needsUpdate=true;
+      }
+      figures.update(selected);
+      bgeo.attributes.position.needsUpdate = true;
+      for (const m of meshes) m.visible=amount>0 && m.count>0;
+      for (const c in hubs) {
+        const hub=hubs[c];
+        hub.cr.rotation.y=t*.2; hub.ring.rotation.z=t*.05;
+        hub.cr.scale.setScalar(4.5*amount); hub.ring.scale.setScalar(amount); hub.gl.material.opacity=.32*amount;
+        hub.cr.visible=hub.ring.visible=hub.gl.visible=amount>0 && !ride && !hub.excluded;
+      }
+      st.bloom.strength=focused ? .17 : selected>=0 ? .26 : md.bloom;
+      if (ride) ride();
+      if (selected>=0) {
+        const site=isles[selected];
+        detail.group.position.y=site.y;
+        detail.update(t);
+        detail.clearSight(focused,st.camera.position);
+        followIsland();
+        // Light the rider from the camera side even when the destination
+        // is hundreds of lengths behind its wings.
+        keyLight.copy(st.camera.position).sub(ridingWyrm?.obj.position || detail.group.position).normalize();
+        sunlight.fill.position.copy(keyLight).addScaledVector(up,ride ? .28 : .52);
+        if (!ride) sunlight.fill.position.x-=.43;
+        sun.target.position.copy(detail.group.position);
+        sun.position.copy(sun.target.position).addScaledVector(md.sunV,12*site.s);
+        sel.visible=!focused && !ride;
+        beam.visible=!focused && !ride && amount>.5;
+        sel.position.set(site.p.x,site.y-.9*site.s,site.p.z);
+        sel.scale.setScalar(.70*site.s);
+        sel.rotation.z=t*.23;
+        beam.position.set(site.p.x,site.y+66+3*site.s,site.p.z);
+      }
+      pins.begin(mapDx,mapDy,gapW,gapH);
+      if (!ride) {
+        if(selected>=0) {
+          if (!focused) {
+            // The name is already on the card immediately beneath a
+            // phone's narrow aperture. Keep the uppermost wings clear.
+            if (!mobileInspection() || preview) label(selected);
+          }
+          else if (o.titleFor) {
+            const m=detail.figure(focused);
+            if (m) pins.put(point,o.titleFor(m.type),'#ffe3a5',selected,m.extent*detail.group.scale.x*.43);
+          }
+        }
+        else {
+          for (const s of isles) if (!s.excluded) pins.avoid(s.p,s.chartSize,s.idx);
+          const hit=isles[indicated];
+          sel.visible=!!hit && !hit.excluded;
+          if (sel.visible) {
+            sel.position.set(hit.p.x,hit.y-hit.chartSize*.74,hit.p.z);
+            sel.scale.setScalar(hit.chartSize*.8);
+            sel.rotation.z=t*.3;
+            label(indicated);
+          }
+          label(you);
+          const shown=filtered || rich;
+          for (const s of shown) if (s.idx!==you) label(s.idx);
+          if (!filtered && isles.length<=40) for (const s of isles) label(s.idx);
+        }
+      }
+      pins.end();
+    });
+    var you = isles.findIndex(function (s) { return s.w.you; });
+    frameMap();
     return {
-      frame: frame,
-      add: function (id, holder, label, cls) {
-        if (!box || !label) return;
-        holder.updateMatrixWorld(true);
-        var bb = new T.Box3().setFromObject(holder);
-        var el = document.createElement('span'); el.className = 'unit-tag' + (cls ? ' ' + cls : ''); el.textContent = label;
-        box.appendChild(el);
-        tags[id] = { el: el, holder: holder, y: Math.max(1.2, bb.max.y - holder.position.y) + 0.5 };
+      indicate(i,touch=false) {
+        if (i===indicated && !touch) return;
+        scouting.start(i===selected ? null : isles[i],touch);
+        indicated=i; st.wake();
       },
-      remove: function (id) { if (tags[id]) { tags[id].el.remove(); delete tags[id]; } },
-      light: function (ids) { lit = {}; (ids || []).forEach(function (i) { if (i) lit[i] = 1; }); },
-      dispose: function () { if (box) box.remove(); }
+      filter(indices) {
+        if (selected>=0 && !preview) { deferredMap=()=>arrange(indices); return; }
+        arrange(indices);
+        orbit.home();
+        select(null);
+        st.wake();
+      },
+      // The warden can arrive after the Atlas. Reuse the live sky, its camera and its shaders.
+      setHome: function (id) {
+        var next = isles.findIndex(function (s) { return s.w.id === id; });
+        if (next === you) return;
+        st.wake();
+        if (you >= 0) { isles[you].w.you = false; place(isles[you]); }
+        you = next;
+        frameMap();
+        if (you >= 0) { isles[you].w.you = true; place(isles[you]); }
+        if (selected>=0) { inspectIsland(isles[selected]); aim(); }
+        paintBeacons(); bgeo.attributes.color.needsUpdate = true; bgeo.attributes.sz.needsUpdate = true;
+      },
+      // Isles holding unbrewed wildroot burn amber — brighter, and larger, the richer the prize.
+      glowRich: function (ores) {
+        if (isles.every((s,i) => s.ore === (ores[i] || 0))) return;
+        st.wake();
+        for (var i = 0; i < isles.length; i++) isles[i].ore = ores[i] || 0;
+        rich=isles.filter(s=>s.ore>0).sort((a,b)=>b.ore-a.ore).slice(0,40);
+        paintBeacons(); bgeo.attributes.color.needsUpdate = true; bgeo.attributes.sz.needsUpdate = true;
+      },
+      frame: function (dx,dy,fit,w,h) {
+        if (gapW !== w || gapH !== h) st.wake();
+        mapDx=dx; mapDy=dy||0; mapFit=fit||1;
+        gapW=w||0; gapH=h||0; lens.set(dx,mapDy,!!approach); frameMap();
+        // A card can change both the centre and the width of the opening
+        // during a cut. Apply both to the first view of the new island.
+        if (approach || !canvas.classList.contains('awake')) orbit.cut(approach || 1);
+      },
+      home: function () {
+        if (preview) orbit.home();
+        if (selected>=0 && o.onPick) o.onPick(null); else select(null);
+      },
+      select,
+      inspectUnit: function (id) {
+        if (!detail) return;
+        skipRide(); focused=id; aim();
+      },
+      setUnits: function (i,units,planetId) {
+        const s=isles[i];
+        if (!s) return;
+        const changed=planetId && s.planetId!==planetId;
+        if (changed) { s.planetId=planetId; replant(s); }
+        if (!figures.load(s,units) && !changed) return;
+        st.wake();
+        if (selected!==i) return;
+        if (changed) {
+          inspectIsland(s,true); focused=null; aim();
+        } else {
+          detail.read();
+          if (focused && !detail.figure(focused)) aim();
+        }
+      },
+      census: function () {
+        return {
+          isles:isles.map(s=>({id:s.w.id,planetId:s.planetId,units:s.units})),
+          selected:preview ? -1 : selected, preview:preview ? selected : -1, indicated,
+          focus:focused, riding:!!ride, visible:detail?.visible() || [],
+          shown:filtered?.map(s=>s.idx) ?? null,
+          markers:meshes.filter(m=>m.userData.type).reduce((n,m)=>n+m.count,0)
+        };
+      },
+      ride: async function (i, from) {
+        const origin=from ? isles.find(s=>s.planetId===from) : isles[you];
+        const destination=isles[i];
+        if (!destination || selected!==i || ride) return;
+        focused=null;
+        if (!origin || origin===destination || st.motion.matches) { aim(); return; }
+        passage=crossing(origin,destination,isles);
+        const {a,b,mid,route,az,elevation,distance}=passage;
+        for (const s of passage.cover) { s.covered=true; place(s); }
+        const wy=wyrm({span:5.2,phase:0,flap:2.65});
+        ridingWyrm=wy;
+        sunlight.fill.intensity=2.72;
+        wy.obj.name='riding Wyrm';
+        wy.obj.position.copy(a);
+        st.scene.add(wy.obj);
+        // Glide along a high arc with the camera riding alongside. Moving
+        // the eye and its destination by the same delta keeps the rider in
+        // frame even for distant covens or on a slower phone.
+        const position=a.clone(), delta=a.clone(), ahead=a.clone();
+        // Cut directly to take-off. Panning all the way back across the
+        // chart can put several hundred lengths of empty sky on screen.
+        const start=performance.now();
+        ride = function () {
+          // A confirmed move must finish visually even on a struggling
+          // phone or after the page comes back from the background.
+          const elapsed=performance.now()-start;
+          const k=st.motion.matches ? 1 : smooth(410,4620,elapsed);
+          route.getPoint(k,position);
+          orbit.shift(delta.copy(position).sub(wy.obj.position));
+          wy.obj.position.copy(position);
+          // The tangent remains defined at the end of the curve.
+          ahead.copy(mid).sub(a).lerp(delta.copy(b).sub(mid),k);
+          wy.obj.lookAt(ahead.add(position));
+          wy.obj.rotateZ(.22*Math.sin(k*TAU));
+          wy.obj.scale.setScalar(.9-.63*smooth(.84,1,k));
+          wy.update(elapsed*.001-.6);
+          if (k >= 1) {
+            if (!st.motion.matches) burst(b, { color: 0xe8c872, count: 120, speed: 4 });
+            stopRide(); aim();
+          }
+        };
+        orbit.to(a,distance*inspectionFit(),elevation,az-Math.round((az-chartAzimuth)/TAU)*TAU);
+        orbit.cut();
+        return new Promise(resolve=>{endRide=resolve;});
+      },
+      dispose: function () { scouting.cancel(); stopRide(); pins.dispose(); unhover(); orbit.dispose(); st.dispose(); }
     };
-  }
+  };
 
+
+  /* ---- The Skirmish: two warbands across the gulf ---- */
   K.skirmish = function (canvas, o) {
     o = o || {};
-    var md = mood('skirmish');
+    var md = mood('skirmish', {
+      seaLit:0xcd747d, seaShade:0x332148, seaDeep:0x1c1333, mottle:.42,
+      fogD:.00165, fillI:2.4, hemiI:1.78
+    });
     var st = Stage(canvas, { mood: md, fov: 38 });
-    sky(st, md); cloudSea(st, md); lights(st, md, { span: 46 });
+    sky(st, md); cloudSea(st, md, { scale:.0105 }); lights(st, md, { span: 46 });
     cloudscape(st, { seed: 41, mid: 14, midR0: 90, midR1: 400, midY: 0, midYR: 26, extra: [{ x: 0, y: -30, z: -30, w: 80, h: 40, v: 3, a: 0.95, s: 0.15 }, { x: -6, y: -34, z: 34, w: 70, h: 34, v: 7, a: 0.95, s: 0.2 }] });
     motes(st, { count: 320, box: 110, h: 40, y: -6, color: 0xff9a5a, size: 5, i: 2.6 });
     var burst = Bursts(st);
-    // on a wide screen the two isles stand closer, so neither hides under the side panels
-    var sep = canvas.clientWidth / Math.max(1, canvas.clientHeight) < 0.9 ? 26 : 21;
-    var sides = { ours: { x: -sep, isle: null }, theirs: { x: sep, isle: null } };
-    var tags = unitTags(st, canvas);
-    var units = {}, roots = [], abroadN = { ours: 0, theirs: 0 };
+    const {spacing: sep, level: aim, angle: pitch} = battlefield;
+    const sides = {ours:{x:-sep}, theirs:{x:sep}};
+    const tags = unitTags(st, canvas, o.tooltip);
+    const units = {}, roots = [];
     ['ours', 'theirs'].forEach(function (side, si) {
-      var I = isle({ radius: 12, seed: si ? 44 : 17, lake: true, lakeAngle: si ? 0 : Math.PI, lakeSize: 0.34, rings: 24, segs: 72, under: 13, crystalColor: si ? 0xff7a8a : K.C.verdigris });
-      dressIsle(I, { trees: 26, seed: si ? 8 : 9, avoid: [{ x: 0, z: 0, r: 8 }], canopies: si ? [4, 4, 2, 0] : [0, 1, 3, 0] });
+      const meadow=meadowOf(o[side+'Isle']);
+      var I = isle({ meadow, radius: 12, seed: si ? 44 : 17, lake: true, lakeAngle: si ? .001 : Math.PI, hills:.46, lakeSize: .365, rings: 24, segs: 72, under: 13, crystalColor: si ? 0xff7a8a : K.C.verdigris });
+      dressIsle(I, { meadow, seasonal:true, trees: 11, treeScale:.54, seed: si ? 8 : 9, avoid: [{ x: si ? -2 : 2, z: 1, r: 8.9 }], canopies: si ? [4, 4, 2, 0] : [0, 1, 3, 0] });
       I.group.position.x = sides[side].x;
       st.scene.add(I.group); st.add(I.update);
       seaShadow(st, sides[side].x, 0, 34);
       sides[side].isle = I;
-      // say whose isle is whose; an empty far side says where to find a foe
-      var empty = si && o.hasFoe === false;
-      var plate = nameplate(si ? (empty ? 'No foe chosen' : 'Their hold') : 'Your hold', si ? (empty ? 'Pick one in the Sky Atlas' : o.theirsName) : o.oursName, si ? 0xff9a7a : 0xe8c872, { size: 15.5 });
-      // the far sign leans toward the gulf, so the foe's panel on the right does not hide it
-      plate.position.set(sides[side].x + (si ? -7 : 0), 6.4, 0); if (empty) plate.material.opacity = 0.8; st.scene.add(plate);
-      st.add((function (pl, ph) { return function (t) { pl.position.y = 6.4 + Math.sin(t * 0.8 + ph) * 0.25; }; })(plate, si * 2));
-      var counts = { starfall: 0, skies: 0, wilds: 0, deeps: 0 };
-      (o[side] || []).forEach(function (u) {
-        var type = +u.type, b = beast(type), realm = u.realm || K.REALM[type];
-        var holder = new T.Group(); holder.add(b.obj); holder.userData.pick = u.id;
-        b.obj.scale.multiplyScalar((SCALE[type] || 0.6) * 0.9);
-        var n = counts[realm]++, face = si ? -1 : 1, base = sides[side].x;
-        var spot;
-        if (realm === 'wilds') { spot = I.surface(4 * face - (n % 3) * 2.2 * face, -5 + n * 3.4); spot.x += base; }
-        else if (realm === 'deeps') { spot = new T.Vector3(base + I.lake.x + (n - 1) * 1.6, -0.9, I.lake.z + (n % 2) * 1.6); }
-        // the high realms hang low enough to stay in the open sky between the panels: the fight is there
-        else if (realm === 'skies') { spot = new T.Vector3(base + 4 * face, 7.5 + (n % 2) * 1.4, -6 + n * 4.5); }
-        else { spot = new T.Vector3(base + 2 * face, 12 + (n % 2) * 1.6, -7 + n * 5); }
-        // abroad, the warband hangs in the air at the near edge of the other isle
-        // only the warband rides (hallows stay rooted); each rider gets its own place in the air
-        var roams = u.roams !== false, an = roams ? abroadN[side]++ : 0;
-        var far = sides[si ? 'ours' : 'theirs'].x - 15 * face;
-        var away = new T.Vector3(far - (an % 3) * 2.4 * face, realm === 'skies' || realm === 'starfall' ? spot.y : 4 + (an % 3) * 1.8, 3 - an * 3.2);
-        var isAway = roams && !!o[side + 'Abroad'];
-        holder.position.copy(isAway ? away : spot);
-        holder.rotation.y = face > 0 ? Math.PI / 2 : -Math.PI / 2;
-        st.scene.add(holder); roots.push(holder);
-        units[u.id] = { b: b, holder: holder, base: (isAway ? away : spot).clone(), home: spot.clone(), away: away, goal: null, aloft: isAway, bobK: isAway || (realm !== 'wilds' && realm !== 'deeps') ? 1 : 0, roams: roams, realm: realm, side: side, ph: Math.random() * 10, hit: 0 };
-        tags.add(u.id, holder, u.label, si ? 'theirs' : '');
-      });
+      deploy(side,o[side] || [],o[side+'Name'],o[side+'Abroad'],si && o.hasFoe===false);
     });
+    function deploy(side, roster, name, abroad, empty=false) {
+      const si=side==='theirs';
+      sides[side].travel = sides[side].destination = Number(!!abroad);
+      // say whose isle is whose; an empty far side says where to find a foe
+      tags.flag(new T.Vector3(sides[side].x, empty ? 6.4 : -7, 0),
+        si ? (empty ? 'No foe chosen' : 'Their hold') : 'Your hold',
+        empty ? 'Pick one in the Sky Atlas' : name, si);
+      const ranks = roster.map(function (u) {
+        const ph=rng(hashStr(u.id))()*TAU;
+        const type = +u.type, b = beast(type, { distant:true, phase:ph });
+        const holder = new T.Group();
+        const realm = u.realm || K.REALM[type];
+        holder.add(b.obj);
+        holder.userData.pick = u.id;
+        st.scene.add(holder); roots.push(holder);
+        return units[u.id] = {
+          type, b, holder, realm, side, roams:u.roams !== false, label:u.label, depth:1,
+          ph,
+          base:new T.Vector3(), size:1, bobK:0, hit:0
+        };
+      });
+      muster(ranks, sides[side].isle, si ? -1 : 1);
+      ranks.forEach(function (u, i) {
+        const start = march(u, sides[side].travel);
+        u.holder.position.copy(start.p);
+        u.holder.rotation.y = u.face * .9;
+        u.holder.scale.setScalar(start.size);
+        tags.add(u.holder.userData.pick, u.holder, roster[i].label, si ? 'theirs' : '', u.type);
+      });
+    }
     var pickBody = picker(st, function () { return roots; });
-    // a tap that misses every body still takes a beast of the high realms it nearly touched
+    // Small ranks on a touch screen benefit from the same aim assist as flyers.
     var pick = function (ndc) {
       var id = pickBody(ndc);
-      if (id != null) return id;
-      var near = [];
-      for (var k in units) if (units[k].dying == null && (units[k].realm === 'skies' || units[k].realm === 'starfall' || units[k].aloft)) near.push({ id: k, at: units[k].holder.position });
+      if (id != null) return units[id]?.dying == null ? id : null;
+      var near = [], touch = lightTier();
+      for (var k in units) if (units[k].dying == null && (touch || units[k].realm === 'skies' || units[k].realm === 'starfall' || sides[units[k].side].travel)) near.push({ id: k, at: centerOf(k) });
       return nearPick(st, near, ndc);
     };
     var hoverRing = runeDisc(2.2, '#f6e7bf', 0.55, 1.6); hoverRing.visible = false; st.scene.add(hoverRing);
     var hovered = null;
     var unhover = hoverable(st, pick, function (id) { hovered = id; if (o.onHover) o.onHover(id); });
-    st.add(function (t) {
-      var hu = hovered && units[hovered];
-      tags.light([hovered, marks.a && marks.a.id, marks.t && marks.t.id, marks.g && marks.g.id]);
-      hoverRing.visible = !!hu;
-      if (hu) { var hp = hu.holder.position; hoverRing.position.set(hp.x, hp.y + 0.1, hp.z); hoverRing.rotation.z = -t * 0.8; hoverRing.material.opacity = 0.45 + 0.15 * Math.sin(t * 4); }
-    });
-    // a tall phone screen cannot hold two isles side by side: look down the gulf instead, ours near and theirs beyond
-    var tall = function () { return canvas.clientWidth / Math.max(1, canvas.clientHeight) < 0.9; };
-    // wide screens keep their sky between the war bar above and the strike below: look a little higher, so the
-    // beasts of Starfall and the Skies hang in that open band instead of behind the panels
-    var orbit = Orbit(st, { dist: tall() ? 118 : 84, el: tall() ? 0.34 : 0.2, az: tall() ? -1.2 : 0, target: new T.Vector3(0, tall() ? 3 : 7, 0), min: 25, max: 170, onTap: function (ndc) { var id = pick(ndc); if (o.onPick) o.onPick(id); } });
+    // Keep the two warbands side by side, including in the short window above a phone's
+    // forecast. On tall screens start farther back so the orbit's zoom range stays useful.
+    const wideDist = () => canvas.clientWidth < canvas.clientHeight ? 128 : 82;
+    var view = 'all', portrait = wideDist() === 128;
+    var orbit = Orbit(st, { dist:wideDist(), el:pitch, az:0, target:new T.Vector3(0,aim,0), min:23, max:190, onMoved:o.onView,
+      onPress(ndc) { return engaged ? null : units[pick(ndc)]; },
+      onTap(ndc, u) {
+        if (engaged || u===null || u?.dying!=null) return;
+        const id=u?.holder.userData.pick ?? null;
+        if (!u || units[id]===u) o.onPick?.(id);
+      } });
     var lens = Lens(st);
     // a heavy blow shakes the eye a little (never under reduced motion)
-    var quake = 0, still = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    var quake = 0, still = st.motion;
     st.add(function (t, dt) {
       if (quake <= 0) return;
       var a = quake * 0.55;
       st.camera.position.x += (Math.random() - 0.5) * a; st.camera.position.y += (Math.random() - 0.5) * a;
       quake = Math.max(0, quake - dt * 2.4);
     });
+    const seals = sealOffsets(st.camera);
     var marks = {};
     function mark(key, color) {
       var d = runeDisc(2.4, color, 0.95, 2.4); d.visible = false; st.scene.add(d);
-      var bm = new T.Mesh(new T.CylinderGeometry(0.4, 0.4, 24, 16, 1, true), G(new T.Color(color).getHex(), { t: true, o: 0.14, add: true, ds: true, i: 2 })); bm.visible = false; st.scene.add(bm);
-      marks[key] = { d: d, bm: bm, id: null };
+      var glow = glowSprite(color, 6, 0.34, 1.7);
+      glow.scale.y = 8; glow.visible = false; st.scene.add(glow);
+      marks[key] = { d: d, glow: glow, id: null };
     }
     mark('a', '#e8c872'); mark('t', '#ff7a4d'); mark('g', '#b49bff');
     var bolts = [], shocks = [];
-    // words that rise from a beast when a blow lands: "−2", "Turned aside", "Falls!"
-    var popBox = canvas.parentElement ? document.createElement('div') : null, pops = [], pv = new T.Vector3();
-    if (popBox) { popBox.className = 'sk-pops'; popBox.setAttribute('aria-hidden', 'true'); canvas.parentElement.appendChild(popBox); }
-    function pop(id, text, kind) {
-      var u = units[id]; if (!popBox || !u) return;
-      var el = document.createElement('span'); el.className = 'sk-pop ' + (kind || 'hit'); el.textContent = text;
-      popBox.appendChild(el);
-      // several words on one beast stack instead of overlapping
-      var stack = pops.filter(function (q) { return q.id === id && q.k < 0.5; }).length;
-      pops.push({ el: el, id: id, k: 0, dx: (Math.random() - 0.5) * 30, stack: stack, last: null });
+    const cues = [];
+    let engaged = false;
+    // A dotted line between the two marks is a preview. A real blow
+    // replaces it with the solid bolt and impact below.
+    const route = new T.InstancedMesh(new T.OctahedronGeometry(1),
+      new T.MeshBasicMaterial({transparent:true, opacity:.94, depthWrite:false, fog:false}), 21);
+    route.frustumCulled=false;
+    route.instanceMatrix.setUsage(T.DynamicDrawUsage);
+    route.renderOrder=4;
+    st.scene.add(route);
+    const amber=new T.Color(0xffec99).multiplyScalar(1.65);
+    const fire=new T.Color(0xff7249).multiplyScalar(1.47);
+    const guidePoint=new T.Matrix4(), lerpPoint=new T.Vector3();
+    for(let j=0;j<route.count;j++) route.setColorAt(j,amber.clone().lerp(fire,j/(route.count-1)));
+    const previewStart=new T.Vector3(), previewEnd=new T.Vector3();
+    function showMarks(t) {
+      const a=units[marks.a.id], b=units[marks.t.id];
+      route.visible=!!(a && b && !engaged && !bolts.length && a.dying==null && b.dying==null);
+      if (!route.visible) return;
+      if (a.phase < .7 || b.phase < .7) { route.visible = false; return; }
+      const start=anchor(a, previewStart), end=anchor(b, previewEnd);
+      const length=start.distanceTo(end);
+      const height=Math.min(7,length*.14), size=clamp(length/21,.74,1);
+      for(let j=0;j<route.count;j++) {
+        const u=(j+1)/(route.count+1);
+        lerpPoint.lerpVectors(start,end,u);
+        lerpPoint.y+=height*4*u*(1-u);
+        const pulse=still.matches?0:Math.pow(Math.max(0,Math.cos(u*TAU-t*3.2)),7);
+        const r=size*(.17+.184*pulse);
+        guidePoint.makeScale(r,r,r).setPosition(lerpPoint);
+        route.setMatrixAt(j,guidePoint);
+      }
+      route.instanceMatrix.needsUpdate=true;
     }
-    function framePops(dt) {
-      if (!popBox || !pops.length) return;
-      var w = canvas.clientWidth, h = canvas.clientHeight;
-      // words never rise under the panel across the top of the sky (the screen says where its edge is)
-      var top = o.clearTop ? o.clearTop() : 0;
-      for (var i = pops.length - 1; i >= 0; i--) {
-        var q = pops[i]; q.k += dt / 1.9;
-        if (q.k >= 1) { q.el.remove(); pops.splice(i, 1); continue; }
-        var u = units[q.id];
-        if (u) { pv.copy(u.holder.position); pv.y += u.realm === 'wilds' ? 3.2 : 2.2; pv.project(st.camera); q.last = { x: (pv.x + 1) / 2 * w, y: (1 - pv.y) / 2 * h, off: pv.z > 1 }; }
-        if (!q.last || q.last.off) { q.el.style.opacity = '0'; continue; }
-        var rise = 18 + q.k * 46 + q.stack * 26, a = q.k < 0.12 ? q.k / 0.12 : q.k > 0.7 ? (1 - q.k) / 0.3 : 1, sc = q.k < 0.12 ? 0.6 + q.k / 0.12 * 0.55 : 1.15 - Math.min(0.15, (q.k - 0.12));
-        q.el.style.opacity = a.toFixed(2);
-        var y = Math.max(q.last.y - rise, top + 36 + q.stack * 28);
-        q.el.style.transform = 'translate(' + (q.last.x + q.dx * q.k).toFixed(1) + 'px,' + y.toFixed(1) + 'px) translate(-50%,-100%) scale(' + sc.toFixed(3) + ')';
+
+    // words that rise from a beast when a blow lands: "−2", "Turned aside", "Falls!"
+    const popBox = document.createElement('div'), pops = [];
+    popBox.className = 'sk-pops';
+    popBox.setAttribute('aria-hidden','true');
+    canvas.parentElement?.appendChild(popBox);
+    function pop(id,text,kind) {
+      if (!units[id]) return;
+      st.wake();
+      // A fatal blow often reports damage and the fall together. Read them as
+      // a single line instead of stacking two messages over the same head.
+      const existing = pops.find(q => q.id === id && q.k < .22);
+      if (existing) {
+        existing.el.textContent += ' · '+text;
+        if (kind==='fell') existing.el.className='sk-pop fell';
+        existing.w = existing.k = 0;
+        existing.lastRead = null;
+        return;
+      }
+      const el = document.createElement('span');
+      el.className = 'sk-pop '+(kind || 'hit');
+      if (id===marks.g.id && units[id].label) {
+        el.dataset.guard = (units[id].side==='ours' ? 'Your ' : 'Their ') + units[id].label;
+      }
+      el.textContent = text;
+      popBox.appendChild(el);
+      pops.push({el,id,k:0});
+    }
+    // The regular animation step is capped at 50ms. A still caption is
+    // read in real time, even at low frame rates. Start at its first draw.
+    function step(item,dt,now) {
+      if (!still.matches) return dt;
+      const delta=(now-(item.lastRead ?? now))*.001;
+      item.lastRead=now;
+      return delta;
+    }
+    function framePops(dt,now) {
+      for (let i=pops.length-1; i>=0; i--) {
+        const q=pops[i];
+        q.k+=step(q,dt,now)/1.9;
+        if (q.k>=1) { q.el.remove(); pops.splice(i,1); }
       }
     }
     // an impact: a ring of force that races outward and a flash that swells and dies
@@ -1214,51 +2106,94 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
       shocks.push({ ring: ring, fl: fl, k: 0 });
     }
     st.add(function (t, dt) {
-      framePops(dt);
+      const now = still.matches && (pops.length || cues.length) ? performance.now() : 0;
+      framePops(dt,now);
+      if (still.matches && (pops.length || shocks.length || bolts.length || cues.length)) st.wake();
+      for (let i=cues.length-1; i>=0; i--) {
+        const cue=cues[i];
+        cue.delay-=step(cue,dt,now);
+        if (cue.delay<=0 || (still.matches && !cue.readTime)) { cues.splice(i,1); cue.done(); }
+      }
+      for (const side in sides) {
+        const party = sides[side], d = party.destination - party.travel;
+        party.travel = still.matches ? party.destination : party.travel + clamp(d, -dt/2.6, dt/2.6);
+      }
       for (var si = shocks.length - 1; si >= 0; si--) {
         var sh = shocks[si]; sh.k += dt / 0.7;
-        if (sh.k >= 1) { st.scene.remove(sh.ring); st.scene.remove(sh.fl); sh.ring.geometry.dispose(); sh.ring.material.dispose(); shocks.splice(si, 1); continue; }
+        if (sh.k >= 1) { st.scene.remove(sh.ring, sh.fl); releaseModel(sh.ring); releaseModel(sh.fl); shocks.splice(si, 1); continue; }
         sh.ring.quaternion.copy(st.camera.quaternion); sh.ring.scale.setScalar(16); sh.ring.material.uniforms.uK.value = 1 - Math.pow(1 - sh.k, 2.2);
         var fk = Math.min(1, sh.k * 3.5); sh.fl.scale.setScalar(2 + fk * 9); sh.fl.material.opacity = (1 - sh.k) * (1 - sh.k);
       }
+      seals.update();
       for (var id in units) {
         var u = units[id];
         u.b.update(t);
         if (u.dying != null) {
           u.dying += dt;
-          u.holder.rotation.z += dt * 3; u.holder.position.y -= dt * 6; u.holder.scale.multiplyScalar(0.97);
-          if (u.dying > 1.6) { st.scene.remove(u.holder); roots.splice(roots.indexOf(u.holder), 1); delete units[id]; }
+          // Let a champion tumble below the seal. A lower guard has
+          // less room before the riders below, so vanishes closer in.
+          const high = u.place===u.lead;
+          const drop = high ? 6*(1-smooth(.4,1.15,u.dying)) : 1.5*(1-smooth(.18,.56,u.dying));
+          u.holder.rotation.z += dt*3;
+          u.holder.position.y -= dt*drop*u.depth;
+          u.holder.scale.multiplyScalar(Math.pow(high ? .97 : .951,dt*60));
+          if (still.matches || u.dying >= 1.6) { st.scene.remove(u.holder); st.retire(u.holder); roots.splice(roots.indexOf(u.holder), 1); delete units[id]; }
           continue;
         }
-        // riding out or home: glide there over a few seconds, rising first, then settling
-        if (u.goal) {
-          var gk = 1 - Math.exp(-dt * 0.7);
-          u.base.x += (u.goal.x - u.base.x) * gk; u.base.z += (u.goal.z - u.base.z) * gk;
-          var lift = Math.min(1, Math.abs(u.goal.x - u.base.x) / 12) * 9;
-          u.base.y += (u.goal.y + lift - u.base.y) * Math.min(1, gk * 2.2);
-          if (u.base.distanceTo(u.goal) < 0.05) { u.base.copy(u.goal); u.goal = null; }
+        // Take the stage from any starting point, including a new order mid-flight.
+        // Scale around the body's centre, keeping the selected silhouette clear of its rank.
+        const lead = marks.a.id === id || marks.t.id === id;
+        const line = march(u,sides[u.side].travel);
+        const spot = lead ? u.lead : marks.g.id === id ? u.guard : line;
+        if (u.dest !== spot) {
+          u.phase = !u.dest || still.matches ? 1 : 0;
+          u.fromSize = u.size;
+          u.fromFloat = u.bobK;
+          u.dest = spot;
         }
-        // land and water beasts bob only in the air, and ease into it rather than jump
-        var wantBob = (u.realm === 'wilds' || u.realm === 'deeps') && !u.aloft ? 0 : 1;
-        u.bobK += (wantBob - u.bobK) * Math.min(1, dt * 1.5);
-        var bob = Math.sin(t * 0.8 + u.ph) * 0.8 * u.bobK;
-        var shake = u.hit > 0 ? (Math.random() - 0.5) * u.hit : 0;
-        u.hit = Math.max(0, u.hit - dt * 1.5);
-        u.holder.position.set(u.base.x + shake, u.base.y + bob, u.base.z + shake);
+        u.phase = still.matches ? 1 : Math.min(1,u.phase + dt/.42);
+        const k = smooth(0,1,u.phase);
+        // Keep following the moving file until the figure disappears,
+        // including when another mark interrupts the exchange.
+        if (k>=.5) u.place=spot;
+        u.base.copy(u.place.p);
+        if (k < 1) {
+          // A new mark is summoned onto a seal. Exchange at the point of
+          // disappearance instead of dragging bodies straight through one another.
+          const arrive = k >= .5;
+          const scale = arrive ? smooth(.5,1,k) : 1-smooth(0,.5,k);
+          u.size = Math.max(.001,(arrive ? spot.size : u.fromSize)*scale);
+          u.bobK = arrive ? Number(spot.float) : u.fromFloat;
+        } else {
+          u.size = spot.size; u.bobK = Number(spot.float);
+        }
+        const shake = !still.matches && u.hit > 0 ? (Math.random()-.5)*u.hit : 0;
+        const wave = Math.sin(t*1.1+u.ph) * (u.place===u.lead ? .32 : .15)*u.bobK;
+        u.hit = Math.max(0,u.hit-dt*1.5);
+        u.holder.position.set(u.base.x + shake,u.base.y + wave,u.base.z + shake);
+        u.depth = seals.apply(u);
+        u.holder.scale.setScalar(u.size*u.depth);
       }
       for (var k in marks) {
         var m = marks[k];
-        if (m.id && units[m.id]) {
-          var p = units[m.id].holder.position;
-          m.d.visible = m.bm.visible = true;
-          m.d.position.set(p.x, p.y + 0.1, p.z); m.d.rotation.z = t * (k === 'a' ? 0.6 : -0.6);
-          m.bm.position.set(p.x, p.y + 12, p.z);
-        } else { m.d.visible = m.bm.visible = false; }
+        if (m.id && units[m.id] && units[m.id].dying == null) {
+          const u = units[m.id], p = u.holder.position;
+          const bounds = span(u.type);
+          const foot = p.y + (bounds[3] - bounds[1]*.43)*u.holder.scale.y;
+          m.d.visible = m.glow.visible = true;
+          m.d.position.set(p.x, foot, p.z);
+          m.d.scale.setScalar((k === 'g' ? .85 : 1.57) * smooth(.06, .8, u.size/u.dest.size) * u.depth);
+          m.d.rotation.z = t * (k === 'a' ? 0.6 : -0.6);
+          m.glow.position.set(p.x, foot + .6*u.depth, p.z);
+          m.glow.scale.set(6*u.depth, 8*u.depth, 1);
+        } else { m.d.visible = m.glow.visible = false; }
       }
+      showMarks(t);
       for (var i = bolts.length - 1; i >= 0; i--) {
         var b = bolts[i]; b.k += dt / b.dur;
         var e = Math.min(1, b.k);
         var p0 = b.a, p1 = b.c, p2 = b.b;
+        if (!b.miss && units[b.to]) anchor(units[b.to],p2);
         var q = new T.Vector3().copy(p0).multiplyScalar((1 - e) * (1 - e)).add(p1.clone().multiplyScalar(2 * e * (1 - e))).add(p2.clone().multiplyScalar(e * e));
         b.s.position.copy(q); b.core.position.copy(q);
         for (var j = b.trail.length - 1; j > 0; j--) b.trail[j].copy(b.trail[j - 1]);
@@ -1267,7 +2202,8 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
         for (j = 0; j < b.trail.length; j++) { arr[j * 3] = b.trail[j].x; arr[j * 3 + 1] = b.trail[j].y; arr[j * 3 + 2] = b.trail[j].z; }
         b.tg.attributes.position.needsUpdate = true;
         if (b.k >= 1) {
-          st.scene.remove(b.s); st.scene.remove(b.core); st.scene.remove(b.tp);
+          st.scene.remove(b.s, b.core, b.tp);
+          releaseModel(b.s); releaseModel(b.core); releaseModel(b.tp);
           if (b.miss) burst(p2, { color: 0xbfd8ff, count: 30, speed: 3 });
           else { burst(p2, { color: b.color, count: 160, speed: 9 }); burst(p2, { color: 0xffffff, count: 40, speed: 4, life: 0.6 }); shock(p2, b.color); if (units[b.to]) units[b.to].hit = 1.2; }
           bolts.splice(i, 1);
@@ -1275,28 +2211,101 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
         }
       }
     });
-    function centerOf(id) { var u = units[id]; if (!u) return null; var v = u.holder.position.clone(); v.y += u.realm === 'wilds' ? 1.6 : 0.6; return v; }
-    st.add(tags.frame); // after the bob and the camera have moved
+    function anchor(u,v) {
+      const [, , x, y] = span(u.type);
+      v.copy(u.holder.position);
+      v.x += x*u.face*u.holder.scale.x;
+      v.y += y*u.holder.scale.y;
+      return v;
+    }
+    function centerOf(id) { return units[id] ? anchor(units[id],new T.Vector3()) : null; }
+    // A pair of marks already names both ends of a strike. Keep that path legible.
+    st.add(function (t) {
+      const hu=hovered && units[hovered];
+      const active=[marks.a.id,marks.t.id,marks.g.id];
+      hoverRing.visible=!!hu && hu.dying==null && !active.includes(hovered);
+      if (hoverRing.visible) {
+        const [w,h,,mid]=span(hu.type), p=hu.holder.position;
+        // Reserve ranks can be much smaller than the two leaders. Keep
+        // the hover mark under this body, clear of its neighbours.
+        const y=hu.dest.float ? p.y+(mid-h*.43)*hu.size : hu.realm==='deeps' ? .04 : p.y+.1;
+        hoverRing.position.set(p.x,y,p.z);
+        hoverRing.scale.setScalar(clamp(Math.max(w,h*.62)*hu.size*.3,.23,1.1));
+        hoverRing.rotation.z=-t*.8;
+        hoverRing.material.opacity=.45+.15*Math.sin(t*4);
+      }
+      active.push(hovered);
+      tags.light(active);
+      tags.frame(!!(marks.a.id && marks.t.id),pops,hovered);
+    });
     var ctl = {
       where: function (id) { return units[id] ? units[id].holder.position.toArray() : null; },
-      census: function () { return { units: Object.keys(units), roots: roots.length }; },
+      census: function () { return { units: Object.keys(units), roots: roots.length, engaged, oursFocus: marks.a.id, theirsFocus: marks.t.id, guard: marks.g.id, settled: orbit.settled() }; },
+      // A late read can fill a previously empty island. Keep the other
+      // side, the current camera and the warmed terrain intact.
+      setIsle(side, id) { if (sides[side].isle.setMeadow(meadowOf(id))) st.wake(); },
+      arrive(side, roster, name, abroad) {
+        if (!sides[side] || Object.values(units).some(u=>u.side===side)) return false;
+        deploy(side, roster, name, abroad);
+        st.wake();
+        return true;
+      },
       /** Centre the gulf in the open sky between the panels, standing back by `fit` when that sky is narrow. */
-      frame: function (dx, dy, fit) { lens.set(dx, dy || 0); orbit.fit(fit || 1); },
-      mark: function (key, id) { if (marks[key]) marks[key].id = id; },
+      frame: function (dx, dy, fit, gap) {
+        lens.set(dx, dy || 0); orbit.fit(fit || 1);
+        if (gap) { tags.window(gap); seals.frame(gap); }
+        if ((wideDist() === 128) !== portrait) {
+          portrait = !portrait;
+          ctl.view(view);
+        }
+      },
+      mark: function (key, id) {
+        if (!marks[key] || marks[key].next === id) return;
+        marks[key].next = id;
+        if (!engaged) { marks[key].id = id; st.wake(); }
+      },
+      // The roster can choose its next strike while a blow is in the air.
+      // Keep the participants on their seals through impact and recoil.
+      engage: function (a, t, g) {
+        const held = engaged;
+        engaged = !!(a && t);
+        if (!engaged) {
+          const changed = Object.values(marks).some(m => m.id !== m.next);
+          for (const key in marks) marks[key].id = marks[key].next;
+          if (held || changed) st.wake();
+          return changed;
+        }
+        const move = marks.a.id!==a || marks.t.id!==t || marks.g.id!==g;
+        marks.a.id=a; marks.t.id=t; marks.g.id=g;
+        if (!held || move) st.wake();
+        return move;
+      },
+      // Use the bolt's own clock. A background tab or a slow device
+      // cannot run the fall or the answer ahead of the impact.
+      // A still result needs reading time, even when the travel and recoil are skipped.
+      after: function (delay, done, readTime=0) {
+        if (still.matches) delay=readTime;
+        if (delay<=0) done();
+        else { cues.push({delay,done,readTime}); st.wake(); }
+      },
+      realm: function (id, realm) {
+        const u = units[id];
+        if (!u || u.dying != null || u.realm === realm) return;
+        u.realm = realm;
+        const party = Object.values(units).filter(v => v.side === u.side && v.dying == null);
+        muster(party, sides[u.side].isle, u.face);
+        st.wake();
+      },
       /** Send a side's warband over the other isle, or bring it home; it flies there. */
       abroad: function (side, on) {
-        for (var id in units) {
-          var u = units[id];
-          if (u.side !== side || !u.roams || u.dying != null || !!u.aloft === !!on) continue;
-          u.aloft = !!on;
-          // with reduced motion the warband is simply there, not flown
-          if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) { u.base.copy(on ? u.away : u.home); u.goal = null; u.bobK = on || (u.realm !== 'wilds' && u.realm !== 'deeps') ? 1 : 0; }
-          else u.goal = (on ? u.away : u.home).clone();
-        }
+        if (!sides[side] || sides[side].destination === Number(!!on)) return;
+        sides[side].destination = Number(!!on);
+        st.wake();
       },
       strike: function (from, to, opt) {
         opt = opt || {};
-        var a = centerOf(from), b = centerOf(to); if (!a || !b) { if (opt.done) opt.done(); return; }
+        st.wake();
+        var a = centerOf(from), b = centerOf(to); if (still.matches || !a || !b) { if (opt.done) opt.done(); return; }
         if (opt.miss) b = b.clone().add(new T.Vector3((Math.random() - 0.5) * 6, 4 + Math.random() * 4, (Math.random() - 0.5) * 6));
         var c = a.clone().lerp(b, 0.5).add(new T.Vector3(0, opt.guided ? 12 : 4, (Math.random() - 0.5) * 8));
         var color = opt.color || 0xffc04a;
@@ -1310,21 +2319,31 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
         burst(a, { color: color, count: 40, speed: 3 });
         bolts.push({ s: s, core: core, tp: tp, tg: tg, trail: trail, a: a, b: b, c: c, k: 0, dur: opt.dur || 0.9, color: color, miss: opt.miss, to: to, done: opt.done });
       },
-      fell: function (id) { if (units[id] && units[id].dying == null) { units[id].dying = 0; tags.remove(id); burst(centerOf(id), { color: 0xff5a3a, count: 220, speed: 10, life: 2 }); } },
+      fell: function (id) {
+        if (!units[id] || units[id].dying != null) return false;
+        units[id].dying = 0;
+        tags.remove(id,pops);
+        burst(centerOf(id), { color: 0xff5a3a, count: 220, speed: 10, life: 2 });
+        st.wake();
+        return !still.matches;
+      },
       /** Words over a beast: kind is hit, miss, guard, back, fell or heal. */
       pop: function (id, text, kind) { pop(id, text, kind); },
       /** Shake a beast as a blow lands on it. */
       jolt: function (id, k) { if (units[id]) units[id].hit = k || 1.2; },
       /** Shake the eye: 0.5 for a heavy blow, 1 for a fall. */
-      shake: function (k) { if (!still) quake = Math.max(quake, k || 0.5); },
+      shake: function (k) { if (!still.matches) quake = Math.max(quake, k || 0.5); },
       has: function (id) { return !!units[id] && units[id].dying == null; },
       view: function (which) {
-        if (which === 'ours') orbit.to(new T.Vector3(-sep, 8, 0), 50, 0.25, -0.6);
-        else if (which === 'theirs') orbit.to(new T.Vector3(sep, 8, 0), 50, 0.25, 0.6);
-        else if (tall()) orbit.to(new T.Vector3(0, 3, 0), 118, 0.34, -1.2);
-        else orbit.to(new T.Vector3(0, 7, 0), 84, 0.2, 0);
+        if (view !== which || orbit.strayed()) st.wake();
+        view = which;
+        const side = sides[view];
+        const d = wideDist();
+        orbit.home();
+        // Keep the opponent in the open sky when looking towards one rank.
+        orbit.to(new T.Vector3(side ? side.x*.49 : 0, aim, 0), side ? d * .72 : d, pitch, Math.round(orbit.goal.az/TAU)*TAU, true);
       },
-      dispose: function () { unhover(); orbit.dispose(); tags.dispose(); if (popBox) popBox.remove(); st.dispose(); }
+      dispose: function () { unhover(); orbit.dispose(); tags.dispose(); popBox.remove(); st.dispose(); }
     };
     return ctl;
   };
@@ -1338,19 +2357,24 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
     cloudscape(st, { seed: 51, mid: 12, midR0: 110, midR1: 420, midY: 2, midYR: 24 });
     shootingStars(st, { seed: 51, every: 6 });
     var nodes = [
-      { x: -42, y: 6, kind: 'well', c: 0xe8c872 },
-      { x: -14, y: 2, kind: 'shrine', c: 0x5fd3b5 },
-      { x: 14, y: 4, kind: 'shrine', c: 0x5fd3b5 },
-      { x: 42, y: 0, kind: 'hold', c: 0xc9a0ff }
+      { x:-32, y:4, kind:'well', label:'Well\u00adspring', c:'#ffe5a0' },
+      { x:0, y:0, kind:'shrine', label:'Ley shrine', c:'#83ffda' },
+      { x:32, y:2, kind:'hold', label:'Hold', c:'#d7beff' }
     ];
     nodes.forEach(function (n, i) {
       var I = isle({ radius: n.kind === 'well' ? 8 : 5.5, seed: 70 + i, rings: 16, segs: 52, under: 11, hills: 1 });
-      dressIsle(I, { trees: n.kind === 'hold' ? 14 : 6, rocks: 4, glowcaps: 6, seed: 80 + i, avoid: [{ x: 0, z: 0, r: 3.5 }] });
+      dressIsle(I, { trees: n.kind === 'hold' ? 9 : 6, treeScale:.75, rocks: 4, glowcaps: 6, seed: 80 + i, avoid: [{ x: 0, z: 0, r: 3.5 }] });
       I.group.position.set(n.x, n.y, 0); st.scene.add(I.group);
       seaShadow(st, n.x, 0, n.kind === 'well' ? 24 : 17);
-      var top = n.kind === 'well' ? hallow(21, {}) : n.kind === 'hold' ? hallow(15, { scale: 0.9 }) : hallow(16, {});
-      top.obj.position.set(n.x, n.y + I.heightAt(0, 0), 0); st.scene.add(top.obj); st.add(top.update);
-      n.top = new T.Vector3(n.x, n.y + 4, 0);
+      const shrine=n.kind==='shrine';
+      const top = n.kind === 'well' ? hallow(21,{scale:1.39}) : shrine ? hallow(16,{scale:1.57}) : hallow(15,{scale:1.85});
+      if(shrine) {
+        const seal=runeDisc(3.25,'#83ffda',.74,1.56);
+        seal.position.set(n.x,n.y+.49,0);
+        st.scene.add(seal); st.add(t=>{seal.rotation.z=t*.31;});
+      }
+      top.obj.position.set(n.x,n.y + I.heightAt(0,0)+(shrine?4.72:0),0); st.scene.add(top.obj); st.add(top.update);
+      n.top = new T.Vector3(n.x, n.y + (shrine?4.72:4), 0);
     });
     var flows = [];
     for (var i = 0; i < nodes.length - 1; i++) {
@@ -1371,24 +2395,40 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
       flows.push({ curve: curve, g: g, pos: pos, n: N, speed: 0.12, mat: tmat });
     }
     motes(st, { count: 300, box: 130, h: 44, y: -10, color: 0x9fe8ff });
-    var orbit = Orbit(st, { dist: 96, el: 0.17, az: 0, target: new T.Vector3(0, 6, 0), min: 40, max: 200, auto: 0 });
-    var rate = 1, burst = Bursts(st);
+    const orbit=Orbit(st, { dist:92, el:.21, az:0, target:new T.Vector3(0,6,0), min:40, max:200, auto:0, intro:false });
+    const labels=landmarks(st,nodes.length);
+    let lastAspect=0;
+    st.add(()=>{
+      const aspect=canvas.clientWidth/Math.max(1,canvas.clientHeight);
+      if(lastAspect!==aspect) {
+        // Fit all three islands between the shores, even in portrait.
+        orbit.fit(Math.max(.72, Math.min(2,1.44/aspect)));
+        lastAspect=aspect;
+      }
+      labels.begin();
+      for (const n of nodes) labels.put(n.top,n.label,n.c,null,-13,true);
+      labels.end();
+    });
+    var rate = 1, burst = Bursts(st), riverPoint = new T.Vector3();
     st.add(function (t, dt) {
       for (var f = 0; f < flows.length; f++) {
         var fl = flows[f];
         fl.mat.uniforms.rate.value = rate;
         for (var i = 0; i < fl.n; i++) {
           var k = ((i / fl.n) + t * fl.speed * rate) % 1;
-          var p = fl.curve.getPoint(k);
+          var p = fl.curve.getPoint(k, riverPoint);
           fl.pos[i * 3] = p.x + Math.sin(t * 3 + i) * 0.25; fl.pos[i * 3 + 1] = p.y + Math.cos(t * 2 + i) * 0.25; fl.pos[i * 3 + 2] = p.z;
         }
         fl.g.attributes.position.needsUpdate = true;
       }
     });
     return {
-      setRate: function (r) { rate = clamp(r, 0.05, 4); },
+      setRate: function (r) {
+        r = clamp(r, 0.05, 4);
+        if (rate !== r) { rate = r; st.wake(); }
+      },
       tithe: function () { burst(nodes[nodes.length - 1].top.clone(), { color: 0xe8c872, count: 200, speed: 8, up: true, grav: 2 }); burst(nodes[0].top.clone(), { color: 0xe8c872, count: 260, speed: 10, ring: 2, grav: 0 }); },
-      dispose: function () { orbit.dispose(); st.dispose(); }
+      dispose: function () { labels.dispose(); orbit.dispose(); st.dispose(); }
     };
   };
 
@@ -1416,18 +2456,36 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
     });
     scene.add(b.obj);
     var halo = glowSprite(0xe8c872, 5, 0.35, 1); halo.position.set(0, 0.4, -1); scene.add(halo);
-    var raf = 0, t0 = performance.now();
-    (function loop() {
-      raf = requestAnimationFrame(loop);
-      var t = (performance.now() - t0) / 1000;
+    // Reading the rest of the book shouldn't draw an offscreen Wyrm. A portrait also has
+    // no gameplay to keep up with, so under reduced motion a single frame is enough.
+    var raf = 0, t0 = performance.now(), last = -Infinity, visible = true, alive = true;
+    var still = matchMedia('(prefers-reduced-motion: reduce)');
+    function loop(now) {
+      raf = 0;
+      if (!alive || !visible) return;
+      if (!still.matches) raf = requestAnimationFrame(loop);
+      if (now - last < 32) return;
+      last = now;
+      var t = (now - t0) / 1000;
       b.update(t * 0.6);
       b.obj.rotation.y = (o.turn || 0) + Math.sin(t * 0.5) * 0.35;
       halo.material.opacity = 0.25 + 0.12 * Math.sin(t * 1.7);
       renderer.render(scene, cam);
-    })();
-    // as a Stage does: give the GPU context back once the canvas has left the page, or each Grimoire visit leaves
-    // one live until a collection, and a browser at its cap of live contexts drops the oldest: Ysolde's owl
-    return { dispose: function () { cancelAnimationFrame(raf); releaseHooks(); renderer.dispose(); setTimeout(function () { if (!canvas.isConnected) renderer.forceContextLoss(); }, 2500); } };
+    }
+    function wake() { if (!raf && alive && visible) raf = requestAnimationFrame(loop); }
+    var observer = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver(function (entries) {
+      visible = entries[entries.length - 1].isIntersecting;
+      if (visible) wake();
+    });
+    if (observer) observer.observe(canvas); else wake();
+    still.addEventListener('change', wake);
+    return { dispose: function () {
+      alive = false;
+      cancelAnimationFrame(raf); observer?.disconnect();
+      still.removeEventListener('change', wake);
+      releaseModel(scene); releaseHooks(); renderer.dispose();
+      setTimeout(function () { if (!canvas.isConnected) renderer.forceContextLoss(); }, 2500);
+    } };
   };
 
   /* -------------------------------------------------- mount helper for pages */

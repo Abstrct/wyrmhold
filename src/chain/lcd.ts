@@ -3,7 +3,7 @@
  * strings and convert small, bounded fields (slots, health, status) once,
  * here at the boundary. */
 
-import type { Opening } from '../pow/work';
+import type { Opening } from '../pow/work.ts';
 
 const ENV = (import.meta as { env?: Record<string, string | undefined> }).env || {};
 export const LCD_URL = ENV.VITE_LCD_URL || 'https://public.testnet.structs.network';

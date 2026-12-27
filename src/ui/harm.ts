@@ -9,9 +9,10 @@ import { live } from '../chain/live';
 import { empire, type PlayerState } from '../game/empire';
 import { wallet } from '../wallet/wallet';
 import { followRaidlog, harms, onHarm, onRaidlog, knownName, foeHoldsIsle, type Harm } from '../game/raidlog';
-import { followAway, onAway, awayReport, dismissAway, markSeen, type AwayReport } from '../game/away';
-import { BEASTS, agoMs, fmtAlpha, sheaves } from '../lore';
-import { playerName, raidersAt } from '../realm';
+import { followAway, onAway, awayReport, dismissAway, markSeen, type AwayReport, type Good } from '../game/away';
+import { warbandKnown, wyrmOf } from '../game/war';
+import { BEASTS, agoMs, sheaves } from '../lore';
+import { playerName, raiderWatch } from '../realm';
 import { rigKind } from '../game/daily';
 import { typeOf } from '../data/catalogue';
 import type { ChronicleLine, ChronicleExtra } from './chants';
@@ -42,7 +43,7 @@ export function harmLine(x: Harm): string {
     switch (x.stage) {
       case 'initiated': return `${cap(foe)} warband came to plunder your isle.`;
       case 'shieldsVulnerable': return `${cap(foe)} warband broke your ward: your isle lay open to their plunder.`;
-      case 'raidSuccessful': return x.seized ? `${cap(foe)} warband plundered your isle: ${sheaves(x.seized)} of wildroot carried off.` : `${cap(foe)} warband broke into your isle, but found no unbrewed wildroot to take.`;
+      case 'raidSuccessful': return x.seized ? `${cap(foe)} warband plundered your isle: ${sheaves(x.seized)} of wildroot carried off.` : `${cap(foe)} warband broke into your isle.`;
       case 'attackerDefeated': return `${cap(foe)} Elder Wyrm fell over your isle: their raid is broken.`;
       default: return `${cap(foe)} warband rode home without plunder.`;
     }
@@ -80,6 +81,15 @@ function raidsIn(r: AwayReport) {
   return [...by.values()].sort((a, b) => b.at - a.at);
 }
 
+/** Alpha comes in millionths. Even the smallest gift should survive the telling. */
+function gain(g: Exclude<Good, { kind: 'summoned' }>) {
+  if (g.kind === 'wildroot') return `your wildroot stores grew by ${sheaves(g.sheaves)}`;
+  const n = g.amount.padStart(7, '0');
+  const whole = BigInt(n.slice(0, -6)).toLocaleString('en-US');
+  const fraction = n.slice(-6).replace(/0+$/, '');
+  return `your alpha rose by ${whole}${fraction ? '.' + fraction : ''}`;
+}
+
 /** "While you were away: Leo plundered your isle and your Elder Wyrm fell." ('' when there is nothing to say.) */
 export function awaySummary(r: AwayReport | null): string {
   if (!r) return '';
@@ -91,7 +101,7 @@ export function awaySummary(r: AwayReport | null): string {
   const ended = new Set([...took, ...broke, ...left].map((x) => x.foe));
   const came = by(['initiated', 'shieldsVulnerable']).filter((x) => !ended.has(x.foe));
   const seized = took.reduce((n, x) => n + (x.seized || 0), 0);
-  if (took.length) parts.push(`${listOf(took.map((x) => who(x.foe)))} plundered your isle`);
+  if (took.length) parts.push(`${listOf(took.map((x) => who(x.foe)))} ${took.every((x) => x.seized) ? 'plundered' : 'broke into'} your isle`);
   if (broke.length) parts.push(`${listOf(broke.map((x) => whose(x.foe)))} ${broke.length > 1 ? 'raids were' : 'raid was'} broken`);
   if (left.length) parts.push(`${listOf(left.map((x) => who(x.foe)))} came to raid your isle but rode home with nothing`);
   if (came.length) parts.push(`${listOf(came.map((x) => who(x.foe)))} came to raid your isle`);
@@ -102,24 +112,21 @@ export function awaySummary(r: AwayReport | null): string {
   if (fallen.length) parts.push(`your ${tally(fallen)} fell`);
   // what was taken, said as its own part (folded into the plunder it read as if the beasts were carried off too)
   if (seized) parts.push(`${sheaves(seized)} of wildroot ${seized === 1 ? 'was' : 'were'} carried off`);
-  for (const g of r.good) {
-    if (g.kind === 'woke') continue;
-    if (g.kind === 'delved') parts.push(`${sheaves(g.n || 0)} of wildroot ${g.n === 1 ? 'was' : 'were'} delved`);
-    if (g.kind === 'brewed') parts.push(`${fmtAlpha(BigInt(g.n || 0))} alpha was brewed`);
-  }
-  const woke = r.good.filter((g) => g.kind === 'woke').map((g) => kind(g.typeId));
-  if (woke.length) parts.push(`your ${tally(woke)} woke`);
-  if (!parts.length && r.quiet) return 'While you were away: all quiet. No raider came near your isle.';
-  return parts.length ? `While you were away: ${listOf(parts)}.` : '';
+  for (const g of r.good) if (g.kind !== 'summoned') parts.push(gain(g));
+  const summoned = r.good.filter((g) => g.kind === 'summoned').map((g) => kind(g.typeId));
+  if (summoned.length) parts.push(`the summoning of your ${tally(summoned)} finished`);
+  if (r.incomplete) parts.push('the Chronicle is missing some pages');
+  return `While you were away: ${listOf(parts) || 'the Chronicle lists no new raids'}.`;
 }
 
 /** A raid back makes sense with an Elder Wyrm to ride on, against a warden who still holds an isle. */
 function canRaidBack(p: PlayerState | null, foe?: string): boolean {
   if (!p || !foe || foe === p.playerId || wallet.byPlayer(foe)) return false;
-  const wyrm = [...p.structs.values()].some((s) => s.typeId === 1 && s.built && !s.destroyed);
-  return wyrm && foeHoldsIsle(foe) === true;
+  const wyrm = wyrmOf(p);
+  return warbandKnown(p) && !!wyrm?.built && !wyrm.destroyed && foeHoldsIsle(foe) === true;
 }
-const hasWyrm = (p: PlayerState | null) => !!p && [...p.structs.values()].some((s) => s.typeId === 1 && s.built && !s.destroyed);
+const needsWyrm = (p: PlayerState | null) => !!p && warbandKnown(p) && p.fleet?.status === 'onStation'
+  && (p.fleet.commandStruct === '' || wyrmOf(p)?.destroyed === true);
 const raidBack = (foe: string, go: (route: string) => void) => h('button', { type: 'button', class: 'btn small ember raid-back', 'data-key': `back:${foe}`, 'aria-label': `Raid ${who(foe)} back`, onclick: () => go(`/skirmish/${foe}`) }, 'Raid them back');
 
 /* ── A quiet voice for screen readers ──────────────────────────────────── */
@@ -148,7 +155,10 @@ export function awayLine(pid: string): string {
 
 /** The card for the Hold. `player` is the hold shown (only a warden's own gets a card). */
 export function awayCard(player: () => PlayerState | null, mine: () => boolean, go: (route: string) => void) {
-  const el = h('section', { class: 'glass panel away-card', role: 'region', 'aria-labelledby': 'away-head', 'aria-label': 'While you were away', hidden: true });
+  // In a stacked Hold this panel moves out of its column into a wrapping
+  // row. Size it to the row even when the lead or a balance is very long.
+  const el = h('section', { class: 'glass panel away-card', role: 'region', 'aria-labelledby': 'away-head', 'aria-label': 'While you were away', hidden: true,
+    style: { width: '100%', minWidth: '0', overflowWrap: 'anywhere' } });
   let sig = '';
   const paint = () => {
     const p = player();
@@ -156,7 +166,7 @@ export function awayCard(player: () => PlayerState | null, mine: () => boolean, 
     // what is done to a warden whose own Hold is before them is not news later
     if (own) markSeen(p!.playerId);
     const r = own ? awayReport(p!.playerId) : null;
-    const s = r ? JSON.stringify([r.id, r.harms.map((x) => x.key + (x.foe || '')), r.good, r.lost, raidsIn(r).map((x) => [x.foe, canRaidBack(p, x.foe)]), hasWyrm(p), r.harms.map((x) => who(x.foe)), agoMs(r.since)]) : '';
+    const s = r ? JSON.stringify([r.id, r.incomplete, r.harms.map((x) => x.key + (x.foe || '')), r.good, r.lost, raidsIn(r).map((x) => [x.foe, canRaidBack(p, x.foe)]), needsWyrm(p), r.harms.map((x) => who(x.foe)), agoMs(r.since)]) : '';
     if (s === sig) return;
     sig = s;
     el.hidden = !r;
@@ -170,12 +180,11 @@ export function awayCard(player: () => PlayerState | null, mine: () => boolean, 
     const rows: HTMLElement[] = [];
     const row = (tone: 'bad' | 'good' | 'calm', text: string, at?: number, extra?: Node | null) =>
       rows.push(h('li', { class: `away-row ${tone}` }, h('span', { class: 'away-text' }, text, at ? h('span', { class: 'when' }, ` · ${agoMs(at)}`) : null), extra || null));
-    if (r.quiet) row('calm', 'All quiet: no raider came near your isle.');
     const raids = raidsIn(r);
     for (const x of raids) {
       const foe = whose(x.foe);
       const text = x.stage === 'raidSuccessful'
-        ? (x.seized ? `${cap(foe)} warband plundered your isle${x.times === 2 ? ' twice' : x.times > 2 ? ` ${NUM[x.times] || x.times} times` : ''}: ${sheaves(x.seized)} of wildroot carried off.` : `${cap(foe)} warband broke into your isle, but found no unbrewed wildroot to take.`)
+        ? (x.seized ? `${cap(foe)} warband plundered your isle${x.times === 2 ? ' twice' : x.times > 2 ? ` ${NUM[x.times] || x.times} times` : ''}: ${sheaves(x.seized)} of wildroot carried off.` : `${cap(foe)} warband broke into your isle.`)
         : x.stage === 'attackerDefeated' ? `${cap(foe)} raid was broken: their Elder Wyrm fell over your isle.`
           : x.stage === 'attackerRetreated' ? `${cap(foe)} warband rode home without plunder.`
             : x.stage === 'shieldsVulnerable' ? `${cap(foe)} warband broke your ward.` : `${cap(foe)} warband came to plunder your isle.`;
@@ -198,17 +207,19 @@ export function awayCard(player: () => PlayerState | null, mine: () => boolean, 
       if (canRaidBack(p, foe)) row('calm', `${who(foe)} struck your beasts.`, undefined, raidBack(foe, go));
     }
     for (const g of r.good) {
-      if (g.kind === 'woke') row('good', rigKind(typeOf(g.typeId ?? 0)) ? `Your ${kind(g.typeId)} is summoned. Wake it each day for its work.` : `Your ${kind(g.typeId)} woke: its summoning is sung.`);
-      else if (g.kind === 'delved') row('good', `${cap(sheaves(g.n || 0))} of wildroot delved.`);
-      else row('good', `${fmtAlpha(BigInt(g.n || 0))} alpha brewed. No raider can take it.`);
+      if (g.kind === 'summoned') row('good', `Your ${kind(g.typeId)} is summoned.` + (rigKind(typeOf(g.typeId)) ? ' Wake it each day for its work.' : ''));
+      else row('good', cap(gain(g)) + '.');
     }
-    const lead = awaySummary(r).replace(/^While you were away: /, '');
+    // A single raid already has its own line. Summarise only when there
+    // are several threats to take in or the Chronicle itself needs a note.
+    const lead = raids.length + blows.length + r.lost.length > 1 || r.incomplete || !rows.length
+      ? awaySummary({ ...r, good: [] }).replace(/^While you were away: /, '') : '';
     const foes = uniq([...raids.map((x) => x.foe), ...blows.map((b) => b.foe)]).filter(Boolean);
     const kids: (Node | null)[] = [
       h('div', { class: 'row between', style: { alignItems: 'baseline' } }, h('h2', { class: 'display', id: 'away-head' }, 'While you were away'), h('span', { class: 'when' }, `last here ${agoMs(r.since)}`)),
       lead ? h('p', { class: 'away-lead' }, cap(lead)) : null,
-      h('ul', { class: 'away-list' }, ...rows),
-      foes.length && !hasWyrm(p) ? h('p', { class: 'faint away-note' }, 'Hatch a new Elder Wyrm, and you can raid them back.') : null,
+      rows.length ? h('ul', { class: 'away-list' }, ...rows) : null,
+      foes.length && needsWyrm(p) ? h('p', { class: 'faint away-note' }, 'Hatch a new Elder Wyrm to lead your warband.') : null,
       h('div', { class: 'row end' }, h('button', { type: 'button', class: 'btn small ghost', 'data-key': 'away-done', 'aria-label': 'Got it: put the news away', onclick: () => {
         dismissAway(r.pid);
         // the card is gone: the warden's focus waits on the panel that takes its place
@@ -259,18 +270,10 @@ export function harmChronicle(player: () => PlayerState | null, mine: () => bool
 const routeNow = () => here();
 
 let overhead: { fleetId: string; owner: string }[] = [];
-let asked = 0, asking = false, lastIsle = '';
+const overheadAt = raiderWatch(() => empire.commander, 20_000, setOverhead);
 /** Ask who hangs over the warden's isle (when something says it may have changed, and every 20 s while anyone does). */
 function checkOverhead(force = false) {
-  const p = empire.commander;
-  const isle = p?.planet ?? null;
-  const mark = isle ? `${isle.Planet.id}|${isle.Planet.locationListStart}|${isle.Planet.locationListCount}|${isle.planetAttributes?.blockStartRaid || ''}` : '';
-  if (!force && mark === lastIsle && Date.now() - asked < 20_000) return;
-  if (asking) return;
-  lastIsle = mark;
-  if (!p || !isle?.Planet.locationListStart) { setOverhead([]); return; }
-  asking = true; asked = Date.now();
-  raidersAt(isle).then((r) => { if (empire.commander?.playerId === p.playerId) setOverhead(r); }, () => { /* asked again soon */ }).finally(() => { asking = false; });
+  setOverhead(overheadAt(force));
 }
 const overheadL = new Set<() => void>();
 function setOverhead(r: { fleetId: string; owner: string }[]) {
@@ -313,7 +316,7 @@ function mountAlert() {
   wallet.onChange(() => { checkOverhead(true); paint(); });
   live.onBlock(() => { if (overhead.length) checkOverhead(); });
   // a raid on our isle, in any stage: ask again at once
-  onHarm((x) => { if (x.kind === 'raid') { lastIsle = ''; setTimeout(() => checkOverhead(true), 400); } });
+  onHarm((x) => { if (x.kind === 'raid') setTimeout(() => checkOverhead(true), 400); });
   new MutationObserver(paint).observe(document.body, { attributes: true, attributeFilter: ['data-route'] });
   window.addEventListener('popstate', paint);
   window.addEventListener('hashchange', paint);
