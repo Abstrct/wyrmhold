@@ -2,6 +2,7 @@
  * scenes use, the tongue every sentence passes through, and the rules that decide what a warden may do. */
 import { expect } from '../lib/report.mjs';
 import { TYPES } from '../lib/world.mjs';
+import { bitsAt, raidRangeOf, Work } from '../lib/work.mjs';
 
 export default async function (t, ctx) {
   const page = await ctx.newPage();
@@ -10,6 +11,17 @@ export default async function (t, ctx) {
   await m('/src/lore.ts'); await m('/src/data/catalogue.ts'); await m('/src/realm.ts'); await m('/src/core/util.ts'); await m('/src/world/wyrmkit.js'); await m('/src/game/actions.ts'); await m('/src/game/empire.ts');
   const L = (expr) => page.eval(`const lore = window.__m['/src/lore.ts'], cat = window.__m['/src/data/catalogue.ts'], realm = window.__m['/src/realm.ts'], util = window.__m['/src/core/util.ts'], K = window.__m['/src/world/wyrmkit.js'].default, actions = window.__m['/src/game/actions.ts'], empire = window.__m['/src/game/empire.ts']; ${expr.includes('return') ? expr : 'return (' + expr + ')'}`);
 
+  await t.test('a Hold fixture started just before UTC midnight keeps its day until the test turns it', 'S1', async () => {
+    const { w, me } = ctx.worldLib.standardSky();
+    const start = Date.parse('2026-12-27T23:59:59Z') / 1000;
+    const work = new Work({ world: w }, start);
+    const { window, mine } = work.production(me.pid);
+    expect.eq(Number(window.deadline) - start, window.rules.windowSeconds, 'a fresh test gets a full work window');
+    expect.ok(mine.online, 'the initial Delver is working');
+    work.daily.day++;
+    work.daily.deadline += window.rules.windowSeconds;
+    expect.ok(!work.production(me.pid).mine.online, 'an explicit day change still puts the Delver to sleep');
+  });
   await t.test('the catalogue has 22 types with the fields the screens read', 'S1', async () => {
     const r = await L(`cat.STRUCT_TYPES.map((x) => [x.id, x.type, x.category, x.maxHealth, x.possibleAmbit, x.buildDraw, x.passiveDraw, x.primaryWeaponAmbits, x.unitDefenses])`);
     expect.eq(r.length, 22, 'types');
@@ -36,7 +48,6 @@ export default async function (t, ctx) {
   });
 
   await t.test('proofs are the ledger’s own bytes and bars (structsd v0.24.0 vectors)', 'S0', async () => {
-    const { bitsAt, raidRangeOf } = await import('../lib/work.mjs');
     const r = await page.eval(`(async () => {
       const W = await import('/src/pow/work.ts');
       // x/structs/types/timed_work_test.go and the v0.24.0 notes; the build is live testnet work read on 2026-12-26

@@ -16,15 +16,28 @@ export const expect = {
   noErrors: (errs, msg = 'console') => { if (errs.length) throw new Failure(`${msg}: ${errs.length} error(s)`, errs.slice(0, 8).map((e) => e.text.slice(0, 400))); },
 };
 
+const isBlocking = (r) => r.status === 'fail' && (r.severity === 'S0' || r.severity === 'S1');
+
 export class Report {
   constructor(outDir) { this.outDir = outDir; mkdirSync(join(outDir, 'evidence'), { recursive: true }); this.results = []; this.started = Date.now(); this.notes = []; }
   suite(name, pillar) { return new Suite(this, name, pillar); }
-  add(r) { this.results.push(r); const tag = r.status === 'pass' ? '  ok ' : r.status === 'fail' ? ' FAIL' : r.status === 'warn' ? ' warn' : ' skip'; console.log(`${tag}  ${r.suite} › ${r.name}${r.status !== 'pass' ? '  — ' + r.message : ''}  (${r.ms}ms)`); if (r.details && r.status !== 'pass') for (const d of [].concat(r.details).slice(0, 6)) console.log('        ' + String(d).slice(0, 300)); }
+  add(r) {
+    this.results.push(r);
+    const tag = r.status === 'pass' ? '  ok ' : r.status === 'fail' ? ' FAIL' : r.status === 'warn' ? ' warn' : ' skip';
+    const name = `${r.suite} › ${r.name}`;
+    console.log(`${tag}  ${name}${r.status !== 'pass' ? '  — ' + r.message : ''}  (${r.ms}ms)`);
+    if (r.details && r.status !== 'pass') for (const d of [].concat(r.details).slice(0, 6)) console.log('        ' + String(d).slice(0, 300));
+    // Surface the failing check on GitHub even if the report archive is unavailable.
+    if (process.env.GITHUB_ACTIONS === 'true' && r.status === 'fail') {
+      const level = isBlocking(r) ? 'error' : 'warning';
+      console.log(`::${level}::${name.replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A')}`);
+    }
+  }
   note(text) { this.notes.push(text); console.log('  note  ' + text); }
   evidencePath(name) { return join(this.outDir, 'evidence', name.replace(/[^a-z0-9._-]+/gi, '_')); }
   summary() {
     const by = (s) => this.results.filter((r) => r.status === s).length;
-    const blocking = this.results.filter((r) => r.status === 'fail' && (r.severity === 'S0' || r.severity === 'S1')).length;
+    const blocking = this.results.filter(isBlocking).length;
     return { total: this.results.length, pass: by('pass'), fail: by('fail'), warn: by('warn'), skip: by('skip'), blocking, ms: Date.now() - this.started };
   }
   write(meta = {}) {

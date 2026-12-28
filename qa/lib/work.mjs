@@ -33,10 +33,11 @@ export function bitsAt(age, range) {
 export const raidRangeOf = (shield) => { if (shield < 25) return 0; const band = Math.min(200, shield - 25); return shield - band + Math.floor((75 * band) / 100); };
 
 export class Work {
-  constructor(ledger) {
+  constructor(ledger, now = Math.floor(Date.now() / 1000)) {
     this.ledger = ledger;
-    const now = Math.floor(Date.now() / 1000);
-    this.daily = { work: 2 ** 44, day: Math.floor(now / DAY), deadline: (Math.floor(now / DAY) + 1) * DAY, mine: 3, refine: 6 };
+    // The suite controls when the simulated day turns. Give it a full window
+    // even when the runner starts seconds before UTC midnight.
+    this.daily = { work: 2 ** 44, day: Math.floor(now / DAY), deadline: now + DAY, mine: 3, refine: 6 };
     /** player id → { mine, refine }: the rig bound, its kept days, the last day done, the open job. */
     this.slots = new Map();
     /** Each proof judged: { kind, id, ok, why }. */
