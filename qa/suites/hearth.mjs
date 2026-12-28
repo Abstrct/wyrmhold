@@ -20,6 +20,13 @@ export default async function(t,ctx) {
       await openGame(p,ctx.app.url,'#/hearth/storm',{viewport:{width:390,height:844,mobile:true}});
       await wait('.hg-cover');
       expect.eq(await p.eval('location.search'),'?game=storm','portable daily address');
+      await p.setViewport(568,320,{mobile:true});
+      await p.waitFor("innerWidth===568 && innerHeight===320",{what:'sideways phone'});
+      expect.ok(await p.eval(`[...document.querySelectorAll('.hg-cover a,.hg-cover button')].every(e=>{
+        const r=e.getBoundingClientRect();
+        return r.top>=0 && r.bottom<=innerHeight && e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+      })`),'the sealed game shows its choices and exits without scrolling');
+      await p.setViewport(390,844,{mobile:true});
       await swear(p,me.pid);
       await wait('.hg-cover a.gold');
       expect.ok(!await p.eval("!!document.querySelector('.hg-board')"),'an unfinished Spire cannot play');

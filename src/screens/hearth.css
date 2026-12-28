@@ -173,6 +173,20 @@ body[data-route="hearth"] #app > .hg {
 @media (max-height:610px) and (orientation:landscape), (max-width:755px) and (orientation:landscape) {
   .hg-table { --gap:14px; --rail:clamp(262px,47vw,414px) }
 }
+/* Keep the unlock condition and both choices above a sideways phone’s home indicator. */
+@media (orientation:landscape) and (max-height:540px) {
+  .hg-foreground > .hg-cover {
+    width:min(var(--w),680px); padding:14px; gap:7px 14px; align-items:center;
+    grid-template-columns:clamp(100px,18vw,136px) minmax(0,1fr);
+  }
+  .hg-foreground > .hg-cover > * { grid-column:2 }
+  .hg-foreground > .hg-cover > .hg-road:first-child { grid-area:1 / 1 }
+  .hg-foreground > .hg-cover > .beast-portrait { grid-area:2 / 1 / 5 }
+  .hg-foreground > .hg-cover > .hg-road:last-child { grid-area:5 / 1 }
+  .hg-cover h1 { font-size:clamp(26px,4vw,34px) }
+  .hg-cover [role=status] { font-size:16px; line-height:1.2 }
+  .hg-choices .btn { padding-inline:10px }
+}
 @media (max-height:740px) and (orientation:portrait) {
   .hg-table { --size:min(var(--w),max(163px,var(--h) - 254px - var(--gap))) }
 }
