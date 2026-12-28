@@ -167,8 +167,10 @@ const weave:Game={
 export default weave;
 
 function spire(c:Ink,length:number,i:number) {
-  // The scarlet thorn marks the exact edge of the danger.
+  // Keep the scarlet tip at the collision edge. A short briar must still
+  // end before the title or the row of silk markers.
   const tall=Math.max(32,length);
+  if(length<tall)c.scale(1,length/tall);
   const rock=c.createLinearGradient(0,0,0,tall);
   rock.addColorStop(0,'#ba4151');rock.addColorStop(.25,'#554063');rock.addColorStop(1,'#23162e');
   c.beginPath();c.moveTo(0,0);c.lineTo(19,22);
@@ -186,7 +188,7 @@ function spire(c:Ink,length:number,i:number) {
     c.lineTo(20*sign,j+12);c.fillStyle='#d88db574';c.fill();
   }
   c.restore();
-  for(let j=14;j<tall-14;j+=37){
+  for(let j=14;j<tall-24;j+=37){
     const dir=Math.sin(j+i)>0?1:-1;
     c.save();c.translate(0,j);c.scale(dir,1);c.lineJoin='round';
     c.beginPath();c.moveTo(-20,21);c.quadraticCurveTo(-19,4,20,0);

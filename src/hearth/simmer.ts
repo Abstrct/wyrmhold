@@ -322,6 +322,10 @@ function kettle(c:Ink,b:Batch,lit:boolean,ready:boolean,time:number) {
   iron.addColorStop(0,'#482e31');iron.addColorStop(.2,'#9b5c37');iron.addColorStop(.4,'#513238');iron.addColorStop(.75,'#1e1621');iron.addColorStop(1,'#774333');
   for(const side of [-1,1]){
     circle(c,side*64,147,13,'#44221d','#e09f4b',5);
+    c.save();c.scale(side,1);
+    path(c,'M 35 198 L 48 196 Q 45 210 57 219 L 57 223 L 42 223 Z',0,0,'#4c2c2b','#24121c',3);
+    path(c,'M 38 202 L 41 202 L 47 220 L 44 220 Z',0,0,fire?'#ffb645':'#c58351');
+    c.restore();
     circle(c,side*41,199,9,'#552924','#321421',3);
   }
   path(c,'M -54 0 Q -88 77 0 79 Q 88 77 54 0Z',0,125,iron,lit?'#ffe69b':'#281221',4);
