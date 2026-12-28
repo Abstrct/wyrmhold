@@ -54,7 +54,7 @@ export function summoningCircle(stage) {
     metal.push(prep(drum(.89, .83, .11, -.06, 8).translate(x, 0, z), bronze));
   }
   const floor = new T.Mesh(mergeGeometries(stone), M(null, { vc: true, r: .81, rim: .45, grain: { scale: 7.8, amt: .24 }, masonry: { h: .32, w: .76, amt: .46 } }));
-  const trim = new T.Mesh(mergeGeometries(metal), M(null, { vc: true, m: .45, r: .32, rim: .68, flat: false }));
+  const trim = new T.Mesh(mergeGeometries(metal), M(null, { vc: true, m: .57, r: .34, rim: .68, flat: false, grain: {scale:12,amt:.12} }));
   floor.castShadow = floor.receiveShadow = trim.receiveShadow = true;
   root.add(floor, trim);
 
@@ -88,21 +88,23 @@ export function summoningCircle(stage) {
   }
   const disc = runeDisc(6.18, '#ffd587', .34, 1.75), inner = runeDisc(1.86, '#8adef3', .5, 1.45);
   disc.position.y = .481; inner.position.y = .478; root.add(disc, inner);
-  stage.add((t) => {
+  function lanterns(t, close, flash) {
     const p = stage.camera.position;
     const distance = Math.max(.1, Math.hypot(p.x, p.z));
     for (let i = 0; i < shafts.length; i++) {
       const { base, gem, halo, x, z } = shafts[i];
       const facing = (p.x * x + p.z * z) / distance;
       // Let the front row and rear centre retract as the viewer moves. Even a low camera has a clear view.
-      const h = smooth(.68, -.1, facing) * smooth(-.89, -.55, facing);
+      const h = smooth(.68, -.1, facing) * smooth(-.89, -.55, facing) * (1-smooth(.26,.87,close));
       base.scale.y = .06 + h * (i % 2 ? .84 : 1.03);
       gem.visible = h > .08;
       gem.scale.setScalar(smooth(.08,.28,h));
       gem.rotation.y = t * .43 + i;
       gem.position.y = 3.42 + .074 * Math.sin(t * 1.8 + i);
-      halo.material.opacity = h * (.32 + .05 * Math.sin(i * 7 + t * 2));
+      const kindle=smooth(.35,.82,flash);
+      halo.material.opacity = h * (.32 + .05 * Math.sin(i * 7 + t * 2) + .43*kindle);
+      gem.material.emissiveIntensity = 1.35 + kindle*1.5;
     }
-  });
-  return { disc, inner };
+  }
+  return { disc, inner, lanterns };
 }

@@ -76,7 +76,8 @@ function headHtml(page: Page, opts: { site: string; card: (key: string) => strin
     m('twitter:card', 'summary_large_image'), m('twitter:title', page.title), m('twitter:description', page.description),
     m('twitter:image', og), m('twitter:image:alt', alt),
     ...labels.flatMap(([k, v], i) => [m(`twitter:label${i + 1}`, k), m(`twitter:data${i + 1}`, v)]),
-    `<script type="application/ld+json">${JSON.stringify(ld.length === 1 ? ld[0] : ld).replace(/</g, '\\u003c')}</script>`,
+    // Some Safari readers expect @context at the root of each document.
+    ...ld.map(entry => `<script type="application/ld+json">${JSON.stringify(entry).replace(/</g, '\\u003c')}</script>`),
     // Without scripts there is no world to wake: show the page's own words instead of the boot veil.
     '<noscript><style>#boot{display:none}</style></noscript>',
   ].filter(Boolean).join('\n  ');

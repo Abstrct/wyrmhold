@@ -5,7 +5,7 @@ interface Point { x:number; y:number }
 interface Jar extends Point { broken:number }
 interface Mote extends Point { dx:number; dy:number; life:number }
 
-const centre=300, floor=240, edge=226, minute=60*60;
+const centre=300, floor=240, edge=226, minute=60*60, reach=25;
 const charts=[
   { name:'The Coiled Wyrm', strokes:[
     [[-45,-53],[-81,-94],[-58,-150],[-11,-128],[34,-145],[85,-115],[111,-54],[96,-6],[50,36],[-28,45],[-57,85],[-27,123],[74,136],[133,93],[145,49],[160,111],[99,161],[10,185],[-101,144],[-122,66],[-65,-5],[15,-18],[46,-59],[7,-88],[-45,-53]],
@@ -140,7 +140,7 @@ const dust:Game={
       if(travel<.01){ speed=0; return; }
       walk+=travel*.35;
       for(const j of jars){
-        if(!j.broken && Math.hypot(j.x-x,j.y-y)<25){
+        if(!j.broken && Math.hypot(j.x-x,j.y-y)<reach){
           j.broken=tick;sleeping--;shock=27;speed=0;
           h.sound('miss');tip='A sleeper woke. Give the others a wider berth.';until=tick+100;
         }
@@ -187,9 +187,18 @@ const dust:Game={
         c.lineWidth=6; c.strokeStyle=hurry?'#ff855d':'#ffe593';c.lineCap='round';
         c.beginPath();c.arc(centre,centre,260,-tau/4,tau*(.75-tick/minute));c.stroke();
         c.restore();
+        const vx=Math.cos(heading),vy=Math.sin(heading);
         for(const j of jars) {
           if (!j.broken && pot) c.drawImage(pot.canvas,j.x-30,j.y-30,60,60);
           else jar(c,j,tick,h.reduced);
+          // An amber jar stirs only if the beetle is heading towards it.
+          if(!finish&&!j.broken&&speed>0){
+            const dx=j.x-x,dy=j.y-y;
+            if(dx*dx+dy*dy<70*70 && dx*vx+dy*vy>0 && Math.abs(dx*vy-dy*vx)<reach){
+              circle(c,j.x,j.y,reach,'#ff673328','#56212a',6);
+              circle(c,j.x,j.y,reach,'transparent','#ffb87d',3);
+            }
+          }
         }
         if(target && !finish && Math.hypot(target.x-x,target.y-y)>20){
           circle(c,target.x,target.y,13,'#09233165','#ffedc1');
@@ -350,13 +359,16 @@ function jar(c:Ink,j:Jar,tick:number,reduced:boolean){
 
 function beetle(c:Ink,x:number,y:number,heading:number,walk:number,speed:number) {
   c.save();c.translate(x,y);
-  glow(c,0,0,42,'#b2fff7bd');
+  glow(c,0,0,46,'#071226');
   c.rotate(heading+tau/4);c.lineJoin=c.lineCap='round';
-  circle(c,0,3,20,'#12091fad');
-  if(speed>1){
-    c.beginPath();c.arc(0,0,16+4*speed,-2.55,-.59);
-    c.strokeStyle='#fff6c0cf';c.lineWidth=2.6;c.stroke();
-  }
+  circle(c,0,2,23,'#12091fc7');
+  // The leading edge spans the width of the actual sweep. Give it a
+  // dark rim so the heading survives both gold sand and the starlit map.
+  const radius=14+4*speed;
+  c.beginPath();c.moveTo(-radius,-16);c.quadraticCurveTo(0,-48,radius,-16);
+  c.moveTo(-6,-32);c.lineTo(0,-39);c.lineTo(6,-32);
+  c.lineWidth=7;c.strokeStyle='#182238';c.stroke();
+  c.lineWidth=3.5;c.strokeStyle='#96ffea';c.stroke();
   for(const side of [-1,1]){
     c.save();c.scale(side,1);
     for(let i=0;i<3;i++){

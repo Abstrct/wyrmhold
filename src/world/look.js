@@ -8,6 +8,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { sunShafts } from './air.js';
 
 export var TAU = Math.PI * 2;
 
@@ -51,21 +52,21 @@ export function smooth(a, b, x) { var t = clamp((x - a) / (b - a), 0, 1); return
  * cloud-sea's lit and shaded colours and its gaps; fog: the colour distance turns to. */
 export var MOODS = {
   gate: {
-    sunDir: [0.3, 0.15, -0.94], sun: 0xffc98a, sunI: 3.6, sunSize: 0.9994, glow: 0.8,
+    sunDir: [-.38, .055, -.92], sun: 0xffc27c, sunI: 3.6, sunSize: .99965, disc: 4.2, glow: .46, rays: .94,
     zenith: 0x0a0f2e, upper: 0x1d2a66, lower: 0x9a5a8e, horizon: 0xffb072, below: 0x6a4a7e,
     cirrus: 0.55, stars: 0.6, aurora: 0.0,
     seaLit: 0xffd3b4, seaShade: 0x5a4886, seaDeep: 0x231c48, seaY: -48,
-    fog: 0x7a5a8e, fogD: 0.0042, hemiSky: 0x8f9cff, hemiGround: 0x3d2a4a, hemiI: 0.95,
+    fog: 0x526599, fogD: .0047, hemiSky: 0x8f9cff, hemiGround: 0x3d2a4a, hemiI: 0.95,
     rim: 0xffc98a, rimI: 1.1, fill: 0x6f8cff, fillI: 0.4,
-    bloom: 0.55, bloomR: 0.45, bloomT: 0.92, exposure: 0.95,
+    bloom: .36, bloomR: 0.45, bloomT: 0.92, exposure: 0.95,
     grade: { shadow: [0.36, 0.40, 0.62], high: [1.0, 0.86, 0.66], split: 0.16, sat: 1.08, contrast: 1.06, vig: 0.42 }
   },
   hold: {
-    sunDir: [0.52, 0.46, -0.74], sun: 0xffbd8a, sunI: 3.0, sunSize: 0.9995, glow: 0.9,
+    sunDir: [0.52, 0.46, -0.74], sun: 0xffbd8a, sunI: 3.0, sunSize: 0.9995, glow: 0.9, rays: .68,
     zenith: 0x070b24, upper: 0x18245a, lower: 0x6a4a8a, horizon: 0xf09a7a, below: 0x4a3a72,
     cirrus: 0.45, stars: 0.8, aurora: 0.25,
     seaLit: 0xd59dae, seaShade: 0x262766, seaDeep: 0x0c0e2c, seaY: -46, mottle: 0.36,
-    fog: 0x524974, fogD: .00245, hemiSky: 0xb0c4ff, hemiGround: 0x6c4466, hemiI: 1.55,
+    fog: 0x505c90, fogD: .00345, hemiSky: 0xb0c4ff, hemiGround: 0x6c4466, hemiI: 1.55,
     rim: 0xffc29a, rimI: 0.85, fill: 0xffe7cb, fillI: 1.56,
     bloom: 0.47, bloomR: 0.48, bloomT: 0.98, exposure: 1.02,
     grade: { shadow: [0.3, 0.36, 0.7], high: [1.0, 0.86, 0.68], split: 0.2, sat: 1.14, contrast: 1.1, vig: 0.44 }
@@ -81,11 +82,11 @@ export var MOODS = {
     grade: { shadow: [0.32, 0.36, 0.7], high: [1.0, 0.9, 0.74], split: 0.14, sat: 1.1, contrast: 1.08, vig: 0.5 }
   },
   atlas: {
-    sunDir: [0.3, 0.62, -0.72], sun: 0xd8dcff, sunI: 3.2, sunSize: 0.9997, glow: 0.45,
+    sunDir: [0.3, 0.62, -0.72], sun: 0xd8dcff, sunI: 3.2, sunSize: 0.9997, glow: 0.45, rays: .48,
     zenith: 0x02030b, upper: 0x080a22, lower: 0x1a1648, horizon: 0x3a2a72, below: 0x0c0b22,
     cirrus: 0.15, stars: 1.6, aurora: 0.7, aurora1: 0x5fd3b5, aurora2: 0x9a6bff, nebula: 1.0,
     seaLit: 0x4c4a94, seaShade: 0x15133a, seaDeep: 0x06061a, seaY: -120, mottle: 0.4,
-    fog: 0x120f30, fogD: 0.0014, hemiSky: 0x9a9aff, hemiGround: 0x2a2048, hemiI: 1.7,
+    fog: 0x242758, fogD: .00162, hemiSky: 0x9a9aff, hemiGround: 0x2a2048, hemiI: 1.7,
     rim: 0xa8c8ff, rimI: 1.0, fill: 0xffd7aa, fillI: 1.72,
     bloom: 0.65, bloomR: 0.65, bloomT: 0.7, exposure: 1.08,
     grade: { shadow: [0.3, 0.34, 0.7], high: [1.0, 0.9, 0.76], split: 0.12, sat: 1.1, contrast: 1.08, vig: 0.5 }
@@ -124,6 +125,9 @@ export function lightTier() { return (window.matchMedia && matchMedia('(pointer:
 export var U = {
   uTime: { value: 0 },
   uWind: { value: 1 },
+  uHorizon: { value: new T.Color(0xffc692) },
+  uRelief: { value: 1 },
+  uWet: { value: 0 },
   uRim: { value: new T.Color(0xffc98a) },
   uRimI: { value: 0.9 },
   uKeyView: { value: new T.Vector3(0, 0, 1) }
@@ -134,6 +138,35 @@ export var U = {
  * the upper part of a mesh, phased by where its instance stands. */
 function patchStd(mat, o) {
   mat.onBeforeCompile = function (sh) {
+    sh.uniforms.uHorizon = U.uHorizon;
+    sh.uniforms.uWet = U.uWet;
+    sh.uniforms.uRelief = U.uRelief;
+    // The same marks that tint a surface also give it relief. Skin coordinates
+    // travel with the animal, even while the spine mesh is being rebuilt.
+    if (o.grain || o.scales || o.masonry) {
+      sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>', `
+        vec2 slope = vec2(0.0);
+        float polish = 0.0;
+        #include <color_fragment>
+      `).replace('#include <normal_fragment_maps>', `
+        #include <normal_fragment_maps>
+        {
+          // Filter after differentiating each height field. Differentiating
+          // the footprint itself is undefined on some mobile GPUs.
+          vec3 dx = dFdx(-vViewPosition), dy = dFdy(-vViewPosition);
+          vec3 rx = cross(dy, normal), ry = cross(normal, dx);
+          float det = dot(dx, rx);
+          vec3 grad = (slope.x*rx + slope.y*ry) * sign(det) / max(1.e-8, abs(det));
+          normal = normalize(normal - grad * (uRelief * inversesqrt(1.0 + 6.0 * dot(grad,grad))));
+          roughnessFactor = clamp(roughnessFactor - polish * uRelief, .16, 1.0);
+          // Patina collects in the grain on the bronze fittings. Reuse the
+          // filtered relief, leaving stone, skin and enamel unchanged.
+          float oxide = smoothstep(.36,.55,metalnessFactor) * smoothstep(.005,.09,-polish);
+          metalnessFactor *= 1.0 - .58*oxide;
+          diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.065,.185,.14),.25*oxide);
+        }
+      `);
+    }
     sh.uniforms.uTime = U.uTime; sh.uniforms.uWind = U.uWind;
     sh.uniforms.uRim = U.uRim; sh.uniforms.uRimI = U.uRimI; sh.uniforms.uKeyView = U.uKeyView;
     sh.uniforms.uRimMul = { value: o.rim == null ? 1 : o.rim };
@@ -152,9 +185,12 @@ function patchStd(mat, o) {
       ].join('\n') + sh.fragmentShader.replace('#include <color_fragment>', [
         '#include <color_fragment>',
         '{',
-        '  vec3 gp = vGrainP * uGrainScale;',
+        '  vec3 gp = ' + (o.scales ? 'vec3(vSkin * vec2(uScU, uScV) * 1.7, 3.1)' : 'vGrainP * uGrainScale') + ';',
         '  float gn = gn3(gp) * 0.55 + gn3(gp * 2.7 + 5.1) * 0.3 + gn3(gp * 7.9 + 1.7) * 0.15;',
-        '  diffuseColor.rgb *= 1.0 + (gn - 0.5) * uGrainAmt * 2.0;',
+        '  float fine = 1.0 - smoothstep(0.17, 0.85, length(fwidth(gp)));',
+        '  diffuseColor.rgb *= 1.0 + (gn - 0.5) * uGrainAmt * (1.0 + fine);',
+        '  slope += vec2(dFdx(gn),dFdy(gn)) * fine * (0.029 + 0.044*uGrainAmt) / max(1.0, uGrainScale);',
+        '  polish += (gn - 0.5) * 0.28 * fine;',
         '}'
       ].join('\n'));
     }
@@ -167,14 +203,18 @@ function patchStd(mat, o) {
         '#include <color_fragment>',
         '{',
         '  vec2 q = vec2(vSkin.x * uScU, vSkin.y * uScV);',
+        '  float footprint = length(fwidth(q));',
         '  q.y += mod(floor(q.x), 2.0) * 0.5;',
         '  vec2 f = vec2(fract(q.x), fract(q.y) - 0.5);',
         '  float d = length(vec2(f.x * 0.95, f.y * 1.5));',
         '  float rim = smoothstep(0.62, 0.95, d);',
         '  float crown = 1.0 - smoothstep(0.0, 0.55, d);',
-        '  float fade = smoothstep(0.0, 0.04, vSkin.x) * smoothstep(1.0, 0.9, vSkin.x);',
-        '  float aa = 1.0 - smoothstep(0.3, 0.75, max(fwidth(q.x), fwidth(q.y)));',
+        '  float fade = smoothstep(0.0, 0.04, vSkin.x) * (1.0 - smoothstep(0.9, 1.0, vSkin.x));',
+        '  float aa = 1.0 - smoothstep(0.3, 0.75, footprint);',
         '  diffuseColor.rgb *= 1.0 + (crown * 0.22 - rim * 0.9) * uScAmt * fade * aa;',
+        '  float plate = .014*crown - .005*rim;',
+        '  slope += vec2(dFdx(plate),dFdy(plate)) * fade * aa;',
+        '  polish += (.12*crown - .09*rim) * fade * aa;',
         '}'
       ].join('\n'));
     }
@@ -194,6 +234,10 @@ function patchStd(mat, o) {
         '  float j = min(min(f.x, 1.0 - f.x) * uMasW, min(f.y, 1.0 - f.y) * uMasH);',
         '  float mortar = 1.0 - smoothstep(0.01, 0.028, j);',
         '  float tone = fract(sin(dot(vec2(row, col), vec2(12.9898, 78.233))) * 43758.5453);',
+        '  wall *= 1.0 - smoothstep(.18,.72,length(fwidth(vMasP))/uMasH);',
+        '  float bevel = smoothstep(.008,.052,j);',
+        '  slope += vec2(dFdx(bevel),dFdy(bevel)) * wall * min(.009, uMasH*.06);',
+        '  polish += wall * (tone*.11 - mortar*.16);',
         '  diffuseColor.rgb *= mix(1.0, (0.88 + tone * 0.22) * (1.0 - mortar * uMasAmt), wall);',
         '}'
       ].join('\n'));
@@ -215,7 +259,7 @@ function patchStd(mat, o) {
         '  vec3 q = vObj * uVeinScale;',
         '  float n = vn3(q) * 0.62 + vn3(q * 2.13 + 7.1) * 0.28 + vn3(q * 4.7 + 3.3) * 0.1;',
         '  float vein = pow(max(1.0 - abs(n * 2.0 - 1.0), 0.0), 22.0);',
-        '  float mask = smoothstep(uVeinTop, uVeinTop - 3.0, vObj.y);',
+        '  float mask = 1.0 - smoothstep(uVeinTop - 3.0, uVeinTop, vObj.y);',
         '  float pulse = 0.7 + 0.3 * sin(uTime * 1.3 + vObj.y * 0.35 + vObj.x * 0.2);',
         '  vec3 vc = mix(vec3(1.0, 0.68, 0.28), vec3(0.3, 1.0, 0.82), smoothstep(0.4, 0.6, vn3(vObj * 0.06 + 11.0)));',
         '  totalEmissiveRadiance += vc * vein * mask * uVeinI * pulse;',
@@ -234,14 +278,40 @@ function patchStd(mat, o) {
       '  #ifdef USE_INSTANCING',
       '  base = instanceMatrix[3].xyz;',
       '  #endif',
-      '  float ph = base.x * 0.31 + base.z * 0.27;',
+      '  float ph = base.x * 0.31 + base.z * 0.19;',
+      '  float gust = uWind * (0.73 + 0.27 * sin(uTime * 0.73 - ph));',
       '  float k = max(transformed.y, 0.0) * uSway;',
-      '  transformed.x += sin(uTime * 1.3 + ph) * k * 0.06 * uWind + sin(uTime * 3.1 + ph * 2.0) * k * 0.015;',
-      '  transformed.z += cos(uTime * 1.1 + ph) * k * 0.05 * uWind;',
+      '  transformed.x += (.04 + sin(uTime * 1.3 - ph) * .065 + sin(uTime * 3.1 - ph * 2.0) * .018) * k * gust;',
+      '  transformed.z += cos(uTime * 1.1 - ph) * k * .043 * gust;',
       '}'
     ].join('\n'));
     sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nif (!(dot(normal, normal) > 0.25)) normal = vec3(0.0, 0.0, 1.0);\nnonPerturbedNormal = normal;');
-    sh.fragmentShader = 'uniform vec3 uRim; uniform float uRimI; uniform float uRimMul; uniform vec3 uKeyView;\n' + sh.fragmentShader.replace('#include <emissivemap_fragment>', [
+    if (o.exposed || o.masonry) {
+      sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>', `
+        #include <emissivemap_fragment>
+        float waterFilm = uWet * smoothstep(-.35,.72,inverseTransformDirection(normal,viewMatrix).y);
+        diffuseColor.rgb *= 1.0 - .24 * waterFilm;
+        roughnessFactor = mix(roughnessFactor, .24, waterFilm * .78);
+      `);
+    }
+    // A strip of reflected horizon. Brushed metal returns its own colour,
+    // horn and enamel catch the sky at grazing angles.
+    sh.fragmentShader = `
+      uniform vec3 uHorizon, uRim, uKeyView;
+      uniform float uRelief, uWet, uRimI, uRimMul;
+    ` + sh.fragmentShader.replace('#include <lights_fragment_end>', `
+      #include <lights_fragment_end>
+      {
+        vec3 eye = normalize(vViewPosition);
+        vec3 ray = reflect(-eye, normal);
+        float h = inverseTransformDirection(ray,viewMatrix).y;
+        float band = 1.0 - smoothstep(.015,.13 + .46*roughnessFactor,abs(h-.08));
+        vec3 skyLight = mix(uRim*.24, uHorizon, band);
+        float fresnel = pow(1.0-clamp(dot(normal,eye),0.0,1.0),5.0);
+        vec3 tint = mix(material.specularColor, vec3(.58), fresnel);
+        reflectedLight.indirectSpecular += skyLight * tint * (1.0 - roughnessFactor) * .86;
+      }
+    `).replace('#include <emissivemap_fragment>', [
       '#include <emissivemap_fragment>',
       '{',
       '  vec3 nV = normal;',
@@ -253,7 +323,7 @@ function patchStd(mat, o) {
     ].join('\n'));
   };
   // rim and sway strengths are uniforms, so materials that differ only in them share one program
-  mat.customProgramCacheKey = function () { return 'wyrm' + (o.glow ? 'g' : '') + (o.veins ? 'v' : '') + (o.grain ? 'n' : '') + (o.masonry ? 'm' : '') + (o.scales ? 'k' : ''); };
+  mat.customProgramCacheKey = function () { return 'wyrm' + (o.glow ? 'g' : '') + (o.veins ? 'v' : '') + (o.grain ? 'n' : '') + (o.masonry ? 'm' : '') + (o.scales ? 'k' : '') + (o.exposed ? 'w' : ''); };
   return mat;
 }
 /* M(color, {r roughness, m metal, e emissive, ei, t transparent, o opacity, ds double, vc vertex
@@ -475,8 +545,44 @@ var SanitizeShader = {
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
   fragmentShader: [
     'uniform sampler2D tDiffuse; varying vec2 vUv;',
+    `#ifdef PORTRAIT
+      uniform sampler2D tDepth;
+      uniform vec4 lens; // near, far, far edge of the sharp plane, aperture
+      float eyeDistance(vec2 uv) {
+        float d=texture2D(tDepth,uv).r;
+        return lens.x*lens.y / (lens.y-d*(lens.y-lens.x));
+      }
+      // Gather only behind the plane of focus. Prevent a dark silhouette
+      // or a luminous eye from leaking out into the defocused sky.
+      vec3 portrait(vec3 colour) {
+        if (lens.w<=.0) return colour;
+        float radius=clamp(2.4*(1.-lens.z/eyeDistance(vUv)),0.,1.)*lens.w;
+        if (radius<.45) return colour;
+        float weight=1.;
+        vec2 axis=vec2(0.,1.);
+        vec2 size=radius / vec2(textureSize(tDiffuse,0));
+        for (int i=0;i<12;i++) {
+          axis=mat2(-.737369,.67549,-.67549,-.737369)*axis;
+          vec2 uv=vUv+axis*size*sqrt((float(i)+.5)/12.);
+          float k=smoothstep(lens.z,lens.z+.75,eyeDistance(uv));
+          colour+=texture2D(tDiffuse,uv).rgb*k;
+          weight+=k;
+        }
+        return colour/weight;
+      }
+    #endif`,
+    '#ifdef SUN_SHAFTS',
+    'uniform sampler2D tShafts; uniform vec3 uShaftTint; uniform float uShaftStrength;',
+    '#endif',
     'void main(){',
     '  vec4 c = texture2D(tDiffuse, vUv);',
+    '  #ifdef PORTRAIT',
+    '  c.rgb = portrait(c.rgb);',
+    '  #endif',
+    '  #ifdef SUN_SHAFTS',
+    '  if (uShaftStrength > 0.) c.rgb += uShaftTint * (uShaftStrength * texture2D(tShafts, vUv).r * mix(.18, 1., smoothstep(0., 1., c.a)));',
+    '  c.a = 1.;',
+    '  #endif',
     '  bool bad = any(isnan(c)) || any(isinf(c)) || !(abs(c.r) + abs(c.g) + abs(c.b) < 3.0e4);',
     '  gl_FragColor = bad ? vec4(0.0, 0.0, 0.0, 1.0) : vec4(max(c.rgb, vec3(0.0)), c.a);',
     '}'
@@ -506,30 +612,10 @@ var GradeShader = {
     '  c = mix(c, c * tint * 1.25, uSplit);',
     '  c = mix(vec3(l), c, uSat);',
     '  c = (c - 0.5) * uContrast + 0.5;',
-    '  float v = smoothstep(0.95, 0.25, length(d * vec2(1.0, 0.82)) * 1.25);',
+    '  float v = 1.0 - smoothstep(0.25, 0.95, length(d * vec2(1.0, 0.82)) * 1.25);',
     '  c *= mix(1.0 - uVig, 1.0, v);',
     '  c += (h(vUv * uRes + fract(uTime * 7.13)) - 0.5) * uGrain;',
     '  gl_FragColor = vec4(max(c, 0.0), 1.0);',
-    '}'
-  ].join('\n')
-};
-
-/* Light shafts: bright sky near the sun smeared toward it; whatever stands in front is dark and
- * so casts its own shadow through the rays. */
-var RaysShader = {
-  uniforms: { tDiffuse: { value: null }, uSun: { value: new T.Vector2(0.5, 0.5) }, uStrength: { value: 0 }, uDecay: { value: 0.955 }, uDensity: { value: 0.9 }, uThreshold: { value: 0.85 }, uAspect: { value: 1.6 } },
-  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-  fragmentShader: [
-    'uniform sampler2D tDiffuse; uniform vec2 uSun; uniform float uStrength; uniform float uDecay; uniform float uDensity; uniform float uThreshold; uniform float uAspect;',
-    'varying vec2 vUv;',
-    'void main(){',
-    '  vec4 base = texture2D(tDiffuse, vUv);',
-    '  if (uStrength < 0.002) { gl_FragColor = base; return; }',
-    '  vec2 delta = (vUv - uSun) * uDensity / 40.0;',
-    '  vec2 uv = vUv; float illum = 1.0; vec3 acc = vec3(0.0);',
-    '  for (int i = 0; i < 40; i++) { uv -= delta; vec3 sc = texture2D(tDiffuse, clamp(uv, 0.001, 0.999)).rgb; float l = max(dot(sc, vec3(0.299, 0.587, 0.114)) - uThreshold, 0.0); acc += sc * min(l, 2.0) * illum; illum *= uDecay; }',
-    '  float fall = smoothstep(1.3, 0.0, length((vUv - uSun) * vec2(uAspect, 1.0)));',
-    '  gl_FragColor = vec4(base.rgb + acc * uStrength * fall / 40.0, base.a);',
     '}'
   ].join('\n')
 };
@@ -601,6 +687,11 @@ export function Stage(canvas, o) {
   // Cap the actual number of pixels too: 2x Retina at desktop size can otherwise allocate
   // hundreds of megabytes of HDR targets before the first slow frame can ask for fewer.
   var light = lightTier();
+  // Drop optional passes before reducing resolution. Keep watching the frame
+  // time at the pixel floor, where an older handset needs the most help.
+  const ceiling = light ? 1 : 2;
+  let quality = ceiling;
+  function detail() { return quality; }
   var maxPR, minPR, pr = 0, pixelRatio = { value: 1 };
   var limit = renderer.capabilities.maxTextureSize;
   renderer.outputColorSpace = T.SRGBColorSpace;
@@ -625,10 +716,18 @@ export function Stage(canvas, o) {
   // The first pass reads the scene target directly. Its input must not be rebound to a composer buffer.
   var sanitize = new ShaderPass(SanitizeShader, 'unused');
   sanitize.uniforms.tDiffuse.value = rt.texture;
+  // Only the full-size Bestiary can request a depth resolve. All tactical
+  // cameras and the phone renderer keep the cheaper colour-only path.
+  const lens = o.portrait && !light ? new T.Vector4(camera.near,camera.far,1,0) : null;
+  if (lens) {
+    rt.depthTexture = new T.DepthTexture(rt.width, rt.height, T.UnsignedIntType);
+    rt.resolveDepthBuffer = true;
+    sanitize.material.defines.PORTRAIT = 1;
+    sanitize.uniforms.tDepth = { value:rt.depthTexture };
+    sanitize.uniforms.lens = { value:lens };
+  }
   composer.addPass(sanitize);
-  var rays = new ShaderPass(RaysShader);
-  rays.enabled = !!md.rays;
-  composer.addPass(rays);
+  const rays = sunShafts(md, sanitize);
   var bloom = new SkyBloom(new T.Vector2(256, 256), md.bloom, md.bloomR, md.bloomT);
   bloom.budget = light ? 450000 : 1500000;
   bloom.enabled = hdr;
@@ -670,26 +769,16 @@ export function Stage(canvas, o) {
   // the page paints a twilight veil behind the canvas; the scene fades in once its first frame is drawn
   canvas.classList.remove('awake');
   var keyDir = md.sunV.clone(), sampleTime = 0, sampleFrames = 0, headroom = 0;
-  var sunP = new T.Vector3(), camDir = new T.Vector3();
   function renderFrame() {
     // a stage that was let go never draws again. three's dispose forgets what it uploaded but keeps the GL
     // textures (cached by image source), so a late frame re-allocates them ("glTexStorage2D: Texture is
     // immutable"), on a context that may already belong to the next stage on this canvas
     if (!alive || lost) return;
     U.uKeyView.value.copy(keyDir).transformDirection(camera.matrixWorldInverse);
-    if (rays.enabled) {
-      camera.getWorldDirection(camDir);
-      var facing = camDir.dot(md.sunV);
-      sunP.copy(camera.position).addScaledVector(md.sunV, 1000).project(camera);
-      var off = Math.max(Math.abs(sunP.x), Math.abs(sunP.y));
-      rays.uniforms.uSun.value.set(sunP.x * 0.5 + 0.5, sunP.y * 0.5 + 0.5);
-      rays.uniforms.uStrength.value = md.rays * smooth(0.0, 0.35, facing) * smooth(2.2, 1.0, off);
-      rays.uniforms.uThreshold.value = md.raysT || 0.6;
-      rays.uniforms.uAspect.value = camera.aspect;
-    }
     var prev = renderer.getRenderTarget();
     renderer.setRenderTarget(rt);
     renderer.render(scene, camera);
+    rays?.render(renderer, camera, rt, detail());
     renderer.setRenderTarget(prev);
     composer.render();
     if (warm===2 && retired.length) clearRetired();
@@ -784,6 +873,7 @@ export function Stage(canvas, o) {
     drainLinks(Infinity);
     forgetStyles();
     releaseModel(scene);
+    rays?.dispose();
     composer.passes.forEach(pass=>pass.dispose());
     composer.dispose();
     rt.dispose();
@@ -852,6 +942,7 @@ export function Stage(canvas, o) {
     // still delivers combat results and input under reduced motion.
     if (!motion.matches) elapsed += dt;
     U.uTime.value = elapsed; grade.uniforms.uTime.value = elapsed;
+    U.uRelief.value = lerp(U.uRelief.value, quality === 2 ? 1 : quality === 1 ? .67 : .28, Math.min(1, dt*4));
     for (var i = 0; i < updaters.length; i++) updaters[i](elapsed, dt);
     renderFrame();
     if (!woke) { woke = true; requestAnimationFrame(function () { if (alive && !lost) canvas.classList.add('awake'); }); }
@@ -861,16 +952,26 @@ export function Stage(canvas, o) {
     if (sampleTime >= 1.25 && sampleFrames >= 6) {
       var mean = sampleTime / sampleFrames;
       headroom = mean < 0.018 ? headroom + 1 : 0;
-      if (mean > 0.026 && pr > minPR) size(W, H, Math.max(minPR, pr - 0.25));
-      else if (headroom >= 4 && pr < maxPR) { headroom = 0; size(W, H, Math.min(maxPR, pr + 0.25)); }
+      if (mean > 0.026) {
+        if (quality > 0) quality--;
+        if (pr > minPR && (quality === 0 || mean > .036)) size(W, H, Math.max(minPR, pr - 0.25));
+      } else if (headroom >= 4) {
+        headroom = 0;
+        if (pr < maxPR) size(W, H, Math.min(maxPR, pr + 0.25));
+        else if (quality < ceiling) quality++;
+      }
       sampleTime = sampleFrames = 0;
     }
   }
   resize();
   U.uRim.value.set(md.rim); U.uRimI.value = md.rimI;
+  U.uHorizon.value.set(md.horizon).lerp(new T.Color(md.fill), .36);
+  U.uWet.value = 0;
+  U.uWind.value = 1;
+  U.uRelief.value = light ? .67 : 1;
 
   var st = {
-    light: light, pixelRatio: pixelRatio, motion: motion,
+    light: light, detail, pixelRatio: pixelRatio, motion: motion,
     renderer: renderer, scene: scene, camera: camera, canvas: canvas, mood: md, composer: composer, bloom: bloom, grade: grade,
     wake: wake,
     add: function (fn) { updaters.push(fn); wake(); return fn; },
@@ -879,6 +980,11 @@ export function Stage(canvas, o) {
     ready: function () { return alive && !lost && warm === 2; },
     resizeTo: function (w, h, ratio) { size(w, h, ratio || pr); },
     setGrade: function (g) { setGrade(g); wake(); },
+    focus: function (depth, amount) {
+      if (!lens) return;
+      lens.z = Math.max(camera.near, depth);
+      lens.w = quality===2 ? amount * Math.min(6,rt.height*.0055) : 0;
+    },
     setKey: function (v) { keyDir.copy(v).normalize(); wake(); },
     dispose: function () {
       if (!alive) return;
@@ -961,13 +1067,13 @@ export function sky(stage, md) {
     side: T.BackSide, depthWrite: false, fog: false,
     uniforms: {
       zenith: { value: C(md.zenith) }, upper: { value: C(md.upper) }, lower: { value: C(md.lower) }, horizon: { value: C(md.horizon) }, below: { value: C(md.below) },
-      sunCol: { value: C(md.sun) }, sunDir: { value: md.sunV.clone() }, sunSize: { value: md.sunSize }, glow: { value: md.glow },
+      sunCol: { value: C(md.sun) }, sunDir: { value: md.sunV.clone() }, sunSize: { value: md.sunSize }, glow: { value: md.glow }, disc: { value: md.disc ?? 14 },
       cirrus: { value: md.cirrus }, nebula: { value: md.nebula || 0 }, time: U.uTime
     },
     vertexShader: 'varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
     fragmentShader: [
       'uniform vec3 zenith; uniform vec3 upper; uniform vec3 lower; uniform vec3 horizon; uniform vec3 below;',
-      'uniform vec3 sunCol; uniform vec3 sunDir; uniform float sunSize; uniform float glow; uniform float cirrus; uniform float nebula; uniform float time;',
+      'uniform vec3 sunCol; uniform vec3 sunDir; uniform float sunSize; uniform float glow; uniform float disc; uniform float cirrus; uniform float nebula; uniform float time;',
       'varying vec3 vP;',
       NOISE_GLSL,
       'void main(){',
@@ -982,12 +1088,12 @@ export function sky(stage, md) {
       // the horizon blushes toward the sun
       '  c += sunCol * exp(-abs(h - 0.02) * 9.0) * pow(az, 3.0) * 0.32 * glow;',
       '  c += sunCol * (pow(sd, 8.0) * 0.12 + pow(sd, 48.0) * 0.4 + pow(sd, 500.0) * 1.2) * glow;',
-      '  c += sunCol * smoothstep(sunSize - 0.00025, sunSize, sd) * 14.0;',
+      '  c += sunCol * smoothstep(sunSize - 0.00025, sunSize, sd) * disc;',
       // high cirrus, lit from the sun's side
       '  if (h > 0.0) {',
       '    vec2 cp = d.xz / (h + 0.18) * 1.6 + vec2(time * 0.006, 0.0);',
       '    float cc = fbm(cp * vec2(1.0, 3.2) + fbm(cp * 0.7) * 1.6);',
-      '    cc = smoothstep(0.52, 0.85, cc) * smoothstep(0.0, 0.08, h) * smoothstep(0.75, 0.25, h) * cirrus;',
+      '    cc = smoothstep(0.52, 0.85, cc) * smoothstep(0.0, 0.08, h) * (1.0 - smoothstep(0.25, 0.75, h)) * cirrus;',
       '    vec3 cl = mix(lower * 1.15, sunCol * 1.25, pow(az, 2.0) * 0.8 + pow(sd, 3.0) * 0.6);',
       '    c = mix(c, cl, cc * 0.6);',
       '  }',
@@ -997,7 +1103,8 @@ export function sky(stage, md) {
       '    float nb = fbm(d.xz * 3.0 / (abs(d.y) + 0.6) + vec2(3.0, 1.0)) * fbm(d.zy * 5.0 + 7.0);',
       '    c += (vec3(0.35, 0.18, 0.6) * nb * 1.1 + vec3(0.1, 0.32, 0.4) * smoothstep(0.25, 0.6, nb)) * band * nebula * smoothstep(-0.05, 0.3, h);',
       '  }',
-      '  gl_FragColor = vec4(c, 1.0);',
+      // The sky alone leaves the scene alpha clear for the light shaft mask.
+      md.rays ? '  gl_FragColor = vec4(c, 0.0);' : '  gl_FragColor = vec4(c, 1.0);',
       '  #include <tonemapping_fragment>',
       '  #include <colorspace_fragment>',
       '}'
@@ -1037,7 +1144,7 @@ export function sky(stage, md) {
       '  gl_Position = projectionMatrix * mv;',
       '}'
     ].join('\n'),
-    fragmentShader: 'varying float vA; varying vec3 vC; void main(){ float d = length(gl_PointCoord - 0.5); float a = smoothstep(0.5, 0.0, d); a *= a; gl_FragColor = vec4(vC * a * vA * 1.4, a * vA); }'
+    fragmentShader: 'varying float vA; varying vec3 vC; void main(){ float d = length(gl_PointCoord - 0.5); float a = 1.0 - smoothstep(0.0, 0.5, d); a *= a; gl_FragColor = vec4(vC * a * vA * 1.4, a * vA); }'
   });
   var stars = new T.Points(sg, smat); stars.renderOrder = -9; stars.frustumCulled = false;
   stage.scene.add(stars);
@@ -1057,8 +1164,8 @@ export function sky(stage, md) {
         '  float rays = fbm(vec2(vUv.x * 40.0 + time * 0.08, time * 0.05));',
         '  rays = pow(smoothstep(0.3, 0.8, rays), 1.5);',
         '  float fold = 0.5 + 0.5 * sin(vUv.x * 30.0 + sin(vUv.x * 7.0 + time * 0.4) * 3.0);',
-        '  float v = smoothstep(0.0, 0.15, vUv.y) * pow(1.0 - vUv.y, 1.6);',
-        '  float edge = smoothstep(0.0, 0.15, vUv.x) * smoothstep(1.0, 0.85, vUv.x);',
+        '  float v = smoothstep(0.0, 0.15, vUv.y) * pow(max(0.0, 1.0 - vUv.y), 1.6);',
+        '  float edge = smoothstep(0.0, 0.15, vUv.x) * (1.0 - smoothstep(0.85, 1.0, vUv.x));',
         '  vec3 col = mix(c1, c2, smoothstep(0.2, 0.9, vUv.y));',
         '  float a = v * edge * (0.25 + 0.75 * rays) * (0.6 + 0.4 * fold) * strength;',
         '  gl_FragColor = vec4(col * a * 1.3, a);',
@@ -1393,8 +1500,8 @@ export function motes(stage, o) {
   var mat = new T.ShaderMaterial({
     transparent: true, depthWrite: false, blending: T.AdditiveBlending,
     uniforms: { time: U.uTime, color: { value: new T.Color(o.color || 0xffe08a).multiplyScalar(o.i || 2.2) }, h: { value: o.h || 20 }, pr: stage.pixelRatio, size: { value: o.size || 6 } },
-    vertexShader: 'attribute float seed; uniform float time; uniform float h; uniform float pr; uniform float size; varying float vA; void main(){ vec3 p = position; p.y = position.y + mod(time * 0.45 + seed, h) - h * 0.5; p.x += sin(time * 0.5 + seed) * 0.9; p.z += cos(time * 0.4 + seed * 1.3) * 0.9; float life = mod(time * 0.45 + seed, h) / h; vA = (0.45 + 0.55 * sin(time * 2.6 + seed * 7.0)) * smoothstep(0.0, 0.15, life) * smoothstep(1.0, 0.7, life); vec4 mv = modelViewMatrix * vec4(p, 1.0); gl_PointSize = size * pr * (30.0 / -mv.z); gl_Position = projectionMatrix * mv; }',
-    fragmentShader: 'uniform vec3 color; varying float vA; void main(){ float d = length(gl_PointCoord - 0.5); float a = smoothstep(0.5, 0.0, d); a *= a * vA; gl_FragColor = vec4(color * a, a); }'
+    vertexShader: 'attribute float seed; uniform float time; uniform float h; uniform float pr; uniform float size; varying float vA; void main(){ vec3 p = position; p.y = position.y + mod(time * 0.45 + seed, h) - h * 0.5; p.x += sin(time * 0.5 + seed) * 0.9; p.z += cos(time * 0.4 + seed * 1.3) * 0.9; float life = mod(time * 0.45 + seed, h) / h; vA = (0.45 + 0.55 * sin(time * 2.6 + seed * 7.0)) * smoothstep(0.0, 0.15, life) * (1.0 - smoothstep(0.7, 1.0, life)); vec4 mv = modelViewMatrix * vec4(p, 1.0); gl_PointSize = size * pr * (30.0 / -mv.z); gl_Position = projectionMatrix * mv; }',
+    fragmentShader: 'uniform vec3 color; varying float vA; void main(){ float d = length(gl_PointCoord - 0.5); float a = 1.0 - smoothstep(0.0, 0.5, d); a *= a * vA; gl_FragColor = vec4(color * a, a); }'
   });
   var pts = new T.Points(g, mat);
   pts.frustumCulled = false;

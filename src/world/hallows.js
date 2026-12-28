@@ -9,8 +9,8 @@ const { sin, cos, PI, atan2, abs, min, max, sqrt, pow, exp } = Math;
 const gold = 0xefb862, gilt = 0xffdd88, bronze = 0xa15d32, copper = 0xd87f46;
 const ink = 0x171931, enamel = 0x303467, iron = 0x43465b, ice = 0x88deff;
 const stone = 0x766f89, ash = 0xb7acc1, oak = 0x82482f, teak = 0xb67542;
-const metal = { r:.34, m:.38, rim:.72, grain:{scale:24,amt:.12} };
-const rock = { r:.87, rim:.58, grain:{scale:7,amt:.4} };
+const metal = { r:.31, m:.56, rim:.72, grain:{scale:24,amt:.18}, exposed:true };
+const rock = { r:.88, rim:.58, grain:{scale:7,amt:.4}, exposed:true };
 const gem = { r:.19, m:.17, rim:.92 };
 // Thin inclusions run up each shard. A hard change in the environment
 // reflected by neighbouring faces keeps its cut legible in dim light.
@@ -1019,7 +1019,7 @@ function delver(g,ups,distant) {
   const load = scoop.mesh(g,metal); load.name = 'Delver · scoop';
   cliff.mesh(g,{...rock,veins:{top:2.21,scale:1.193,i:.527}}).name = 'Delver · mine';
   moss.mesh(g,{...rock,ds:true});
-  mill.mesh(g,{r:.719,grain:{scale:22,amt:.427}}).name = 'Delver · timber';
+  mill.mesh(g,{r:.74,grain:{scale:22,amt:.36},exposed:true}).name = 'Delver · timber';
   fittings.mesh(g,metal).name = 'Delver · fittings';
   ore.mesh(g,gem).name = 'Delver · ore';
   const glow = halo(g,v(0,1.207,cart),amber,1.69,.427);

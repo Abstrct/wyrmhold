@@ -4,10 +4,13 @@
  * post) lives in look.js, the land in land.js, the great beasts in beasts.js; this file holds
  * the bestiary index and the scenes. Every scene returns a small controller the page drives. */
 import * as T from 'three';
+import { holdWeather } from './weather.js';
+import { dawnRite } from './dawn.js';
 import { TAU, rng, hashStr, makeNoise, clamp, lerp, smooth, M, G, mesh, glowSprite, softDot, runeDisc, runeTexture, Stage, mood, sky, cloudSea, cloudscape, cloudBank, lights, motes, U, MOODS, seaShadow, shootingStars, nameplate, holdTextureHooks, lightTier, releaseModel } from './look.js';
 import { isle, dressIsle, crystal, keep, waterfall, prep, rgb, mixc, at, taperTube, hamlet, lanterns, footprint, flock as birdFlock } from './land.js';
 import { wyrm, SpineBody, onFrame, keys, BESTIARY } from './beasts.js';
 import { canopySight } from './sight.js';
+import { lightLake } from './water.js';
 import { clearings, spaceOrbits, laneAngle, flightClearance, inRealm } from './flight.js';
 import { unitTags } from './unit-labels.js';
 import { battlefield, muster, span, march, sealOffsets } from './formation.js';
@@ -76,12 +79,50 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
 
   /* ------------------------------------------------------------ particles */
   function Bursts(stage) {
-    var list = [];
+    // Most impacts need two simultaneous sprays. Keep up to four in the
+    // scene, hidden between uses, so stage disposal owns their GPU buffers.
+    const list = [], idle = [];
+    function spray(capacity) {
+      const pos = new Float32Array(capacity*3), sz = new Float32Array(capacity);
+      const g = new T.BufferGeometry();
+      g.setAttribute('position', new T.BufferAttribute(pos,3).setUsage(T.DynamicDrawUsage));
+      g.setAttribute('sz', new T.BufferAttribute(sz,1).setUsage(T.DynamicDrawUsage));
+      const mat = new T.ShaderMaterial({
+        transparent:true, depthWrite:false, blending:T.AdditiveBlending,
+        uniforms:{ color:{value:new T.Color()}, size:{value:1}, fade:{value:1}, pr:stage.pixelRatio },
+        vertexShader:`
+          attribute float sz;
+          uniform float size, pr;
+          void main() {
+            vec4 mv = modelViewMatrix * vec4(position, 1.0);
+            gl_PointSize = size * sz * pr * 10.0 / max(.5, -mv.z);
+            gl_Position = projectionMatrix * mv;
+          }`,
+        fragmentShader:`
+          uniform vec3 color;
+          uniform float fade;
+          void main() {
+            float a = 1.0 - smoothstep(0., .5, length(gl_PointCoord - .5));
+            a = a*a*fade;
+            gl_FragColor = vec4(color * a, a);
+          }`
+      });
+      const pts = new T.Points(g,mat);
+      pts.frustumCulled = false;
+      stage.scene.add(pts);
+      return {pts, pos, sz, vel:new Float32Array(capacity*3), o:new T.Vector3()};
+    }
     stage.add(function (t, dt) {
       for (var i = list.length - 1; i >= 0; i--) {
         var b = list[i]; b.age = stage.motion.matches ? b.life : b.age + dt;
         var k = b.age / b.life;
-        if (k >= 1) { stage.scene.remove(b.pts); b.pts.geometry.dispose(); b.pts.material.dispose(); list.splice(i, 1); continue; }
+        if (k >= 1) {
+          list.splice(i,1);
+          b.pts.visible = false;
+          if (idle.length < 4 && b.sz.length <= 320) idle.push(b);
+          else { stage.scene.remove(b.pts); releaseModel(b.pts); }
+          continue;
+        }
         var p = b.pos, drag = Math.exp(-dt * (b.drag || 0.6));
         if (b.swirl) { var c = Math.cos(dt * b.swirl), s = Math.sin(dt * b.swirl); }
         for (var j = 0; j < b.n; j++) {
@@ -97,7 +138,9 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
     return function burst(origin, o) {
       if (stage.motion.matches) return;
       o = o || {};
-      var n = o.count || 80, pos = new Float32Array(n * 3), vel = new Float32Array(n * 3), sz = new Float32Array(n), sp = o.speed || 6;
+      const n = Math.ceil((o.count || 80) * (.5 + .25*stage.detail()));
+      const group = n<=320 && idle.length ? idle.pop() : spray(Math.max(320,n));
+      const {pts,pos,vel,sz} = group, sp = o.speed || 6;
       for (var i = 0; i < n; i++) {
         var a = Math.random() * TAU, u = o.up ? Math.random() * 0.4 + 0.6 : Math.random() * 2 - 1, r = Math.sqrt(1 - u * u);
         var rad = o.ring ? (o.ring * (0.8 + Math.random() * 0.4)) : 0;
@@ -106,17 +149,16 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
         vel[i * 3] = Math.cos(a) * r * s * (o.spread == null ? 1 : o.spread); vel[i * 3 + 1] = u * s; vel[i * 3 + 2] = Math.sin(a) * r * s * (o.spread == null ? 1 : o.spread);
         sz[i] = 0.5 + Math.random();
       }
-      var g = new T.BufferGeometry(); g.setAttribute('position', new T.BufferAttribute(pos, 3)); g.setAttribute('sz', new T.BufferAttribute(sz, 1));
-      var mat = new T.ShaderMaterial({
-        transparent: true, depthWrite: false, blending: T.AdditiveBlending,
-        uniforms: { color: { value: new T.Color(o.color || 0xffe08a).multiplyScalar(o.i || 2.6) }, size: { value: (o.size || 0.6) * 40 }, fade: { value: 1 }, pr: stage.pixelRatio },
-        vertexShader: 'attribute float sz; uniform float size; uniform float pr; void main(){ vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_PointSize = size * sz * pr / -mv.z * 10.0; gl_Position = projectionMatrix * mv; }',
-        fragmentShader: 'uniform vec3 color; uniform float fade; void main(){ float d = length(gl_PointCoord - 0.5); float a = smoothstep(0.5, 0.0, d); a = a * a * fade; gl_FragColor = vec4(color * a, a); }'
-      });
-      var pts = new T.Points(g, mat);
-      pts.frustumCulled = false;
-      stage.scene.add(pts);
-      list.push({ pts: pts, pos: pos, vel: vel, n: n, age: 0, life: o.life || 1.6, grav: o.grav == null ? -4 : o.grav, swirl: o.swirl || 0, drag: o.drag, o: origin.clone() });
+      pts.visible = true;
+      pts.geometry.setDrawRange(0,n);
+      pts.geometry.attributes.position.needsUpdate = pts.geometry.attributes.sz.needsUpdate = true;
+      const uniforms = pts.material.uniforms;
+      uniforms.color.value.set(o.color || 0xffe08a).multiplyScalar(o.i || 2.6);
+      uniforms.size.value = (o.size || .6)*40;
+      uniforms.fade.value = 1;
+      group.o.copy(origin);
+      Object.assign(group,{n, age:0, life:o.life || 1.6, grav:o.grav ?? -4, swirl:o.swirl || 0, drag:o.drag});
+      list.push(group);
     };
   }
   K.Bursts = Bursts;
@@ -413,7 +455,7 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
       transparent: true, depthWrite: false, blending: T.AdditiveBlending,
       uniforms: { color: { value: new T.Color(0xffd98a).multiplyScalar(3.4) }, level: { value: 0 }, pr: st.pixelRatio },
       vertexShader: 'attribute float vel; uniform float pr; void main(){ vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_PointSize = clamp((7.0 + vel * 0.5) * pr * (60.0 / -mv.z), 2.0, 64.0); gl_Position = projectionMatrix * mv; }',
-      fragmentShader: 'uniform vec3 color; uniform float level; void main(){ vec2 p = gl_PointCoord - 0.5; float core = smoothstep(0.5, 0.0, length(p * vec2(4.0, 0.62))); float head = smoothstep(0.22, 0.0, length((p - vec2(0.0, 0.32)) * vec2(2.2, 1.6))); float a = (core * 0.7 + head) * level; gl_FragColor = vec4(mix(color, vec3(3.0, 2.8, 2.4), head * 0.5) * a, a); }'
+      fragmentShader: 'uniform vec3 color; uniform float level; void main(){ vec2 p = gl_PointCoord - 0.5; float core = 1.0 - smoothstep(0.0, 0.5, length(p * vec2(4.0, 0.62))); float head = 1.0 - smoothstep(0.0, 0.22, length((p - vec2(0.0, 0.32)) * vec2(2.2, 1.6))); float a = (core * 0.7 + head) * level; gl_FragColor = vec4(mix(color, vec3(3.0, 2.8, 2.4), head * 0.5) * a, a); }'
     });
     var rain = new T.Points(rgeo, rmat); rain.frustumCulled = false; st.scene.add(rain);
     var on = 0, lvl = 0;
@@ -441,6 +483,7 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
     ] });
     var paths = [[[-1.2, -1.0], [0.8, 1.2], [2.2, 2.7]], [[-1.0, -2.0], [2.0, -3.8], [4.7, -5.3]], [[-2.4, 0.9], [-5.8, 3.4], [-8.8, 5.8]]];
     var I = isle({ radius: 17, seed: 7, lake: true, lakeAngle: 0.9, paths: paths });
+    lightLake(st, I.water);
     var kx = -4.5, kz = -3.5;
     var homes = [{ x: -6.6, z: 1.9, ry: 0.5 }, { x: -9.4, z: 3.9, ry: -0.7 }, { x: -4.6, z: 4.6, ry: 1.3 }, { x: -10.6, z: 7.6, ry: 2.4 }, { x: -7.4, z: 7.2, ry: -0.2, s: 0.9 }];
     dressIsle(I, { trees: 66, seed: 4, avoid: [{ x: kx, z: kz, r: 6.6 }, { x: 6, z: -6, r: 2.5 }].concat(homes.map(function (h) { return { x: h.x, z: h.z, r: 1.7 }; })) });
@@ -467,18 +510,22 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
     function pm(e) { var r = canvas.getBoundingClientRect(); px = ((e.clientX - r.left) / r.width - 0.5); py = ((e.clientY - r.top) / r.height - 0.5); }
     window.addEventListener('pointermove', pm);
     var look = new T.Vector3(0, 3, 0), aim = new T.Vector3(), right = new T.Vector3(), dir = new T.Vector3(), prevW = new T.Vector3();
-    var rain = alphaRain(st), lookY = -2;
+    var rain = alphaRain(st);
+    kp.userData.beacon.scale.setScalar(3.6);
     // on first sight the camera glides in from high and far, settling into its slow orbit
-    var intro0 = -1, still = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    var intro0 = -1;
     st.add(function (t, dt) {
       if (intro0 < 0) intro0 = t;
-      var ik = still ? 1 : Math.min(1, (t - intro0) / 4.5), ie = 1 - Math.pow(1 - ik, 3), far = 74 + (1 - ie) * 46;
-      var a = 0.42 + Math.sin(t * 0.035) * 0.5 - (1 - ie) * 0.35;
+      var ik = st.motion.matches ? 1 : Math.min(1, (t - intro0) / 4.5), ie = 1 - Math.pow(1 - ik, 3);
+      // Leave the beacon clear of the letterbox and room for the wings on a phone.
+      const wide = smooth(.5, 1.45, st.camera.aspect);
+      const far = 91 - 22 * wide + (1 - ie) * 46;
+      var a = .4 + Math.sin(t * .035) * .26 - (1 - ie) * .24;
       var lift = rain.level();
-      st.camera.position.set(Math.sin(a) * far + px * 5, 12 + (1 - ie) * 18 - py * 4 + lift * 6, Math.cos(a) * far);
-      look.y = lookY + lift * 9;
+      st.camera.position.set(Math.sin(a) * far + px * 5, 7 + (1 - ie) * 22 - py * 4 + lift * 3, Math.cos(a) * far);
+      look.y = 2.5 + lift * 4;
       right.set(Math.cos(a), 0, -Math.sin(a));
-      aim.copy(look).addScaledVector(right, -12 * (canvas.clientWidth > 900 ? 1 : 0.2));
+      aim.copy(look).addScaledVector(right, -1.8 - 10 * wide);
       st.camera.lookAt(aim);
       wy.update(t);
       var wa = -t * 0.16;
@@ -515,7 +562,8 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
     var md = mood('hold');
     var st = Stage(canvas, { mood: md, fov: 38 });
     sky(st, md); cloudSea(st, md);
-    var fill = lights(st, md, { span: 40 }).fill;
+    const daylightRig = lights(st, md, { span: 40 });
+    var fill = daylightRig.fill;
     var restingFill = fill.position.clone(), fillColor = fill.color.clone(), closeColor = new T.Color(0xffe0c4);
     var eye = new T.Vector3(), keyBlend = 0;
     cloudscape(st, { seed: 19, mid: 16, midR0: 90, midR1: 420, midY: 2, midYR: 30, extra: [
@@ -570,7 +618,7 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
     st.scene.add(I.group); st.add(I.update);
     I.group.add(lanterns(I, plots.filter(function (_, k) { return k % 2 === 0; }).map(function (p) { return { x: p.x * 0.86 + 1.2, z: p.z * 0.86 }; })));
     seaShadow(st, 0, 0, 52);
-    var holdBirds = birdFlock(12, { radius: 34, y: 24, size: 0.5, seed: 21 }); st.scene.add(holdBirds); st.add(holdBirds.userData.update);
+    var holdBirds = birdFlock(12, { radius: 34, y: 24, size: 0.5, seed: 21 }); st.scene.add(holdBirds);
     // worn circles where hallows may rise: a paving of flagstones with grass in the joints, a rune
     // stone at the heart, and a few leaning menhirs around the rim
     var ringParts = [], rr = rng(77);
@@ -595,7 +643,7 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
         ringParts.push(prep(men, function (yy) { var t = clamp((yy - I.heightAt(mx, mz)) / sh, 0, 1); return mixc([0.2, 0.27, 0.18], [0.42, 0.4, 0.39], smooth(0.05, 0.5, t)); }));
       }
     });
-    var rings = new T.Mesh(mergeGeo(ringParts), M(null, { vc: true, r: 0.95, grain: { scale: 5.0, amt: 0.14 } })); rings.receiveShadow = true; rings.castShadow = true; st.scene.add(rings);
+    var rings = new T.Mesh(mergeGeo(ringParts), M(null, { vc: true, r: 0.95, exposed:true, grain: { scale: 5.0, amt: 0.14 } })); rings.receiveShadow = true; rings.castShadow = true; st.scene.add(rings);
     motes(st, { count: 260, box: 54, h: 24, y: -2 });
     const horizon=farIsles(st, [{ r: 4, x: -80, y: 4, z: -70 }, { r: 3, x: 70, y: 16, z: -90 }, { r: 5.5, x: 95, y: -6, z: 40 }, { r: 3.2, x: -60, y: 20, z: 80 }]);
     var dome = wardDome(R * 1.35); dome.obj.position.y = -2; st.scene.add(dome.obj);
@@ -658,6 +706,7 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
     let portrait=0;
     // The Whole isle button returns to the wide view while the selected beast's card stays open.
     var selected = null, closeUp = false, quest = null;
+    holdWeather(st, I, o.seed || 17, daylightRig, () => closeUp);
     let realmView=null, realmAngle=null;
     // Vertical FOV is fixed. Back up on a tall display until the island fits across
     // its narrow edge, keeping a tighter framing for an individual creature.
@@ -836,8 +885,10 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
     hoverWater.visible=false;
     hoverWater.renderOrder=3;
     st.scene.add(hoverWater);
+    lightLake(st, I.water, [dome.obj, selRing, hoverRing, swimRing, hoverWater]);
     var hovered = null;
     var unhover = hoverable(st, pick, function (id) { hovered = id; if (o.onHover) o.onHover(id); });
+    const dawn=dawnRite(st,I,burst);
     let sceneTime=0;
     function move(u,t,dt) {
       const id=u.u.id;
@@ -908,6 +959,7 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
         u.b.update(t);
         move(u,t,dt);
       }
+      holdBirds.userData.update(t, dt, units);
       const flash = dome.mat.uniforms.flash;
       flash.value *= Math.pow(0.95, dt * 60);
       if (flash.value > .001) st.wake();
@@ -926,6 +978,11 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
       const alignment=md.sunV.dot(fill.position)/fill.position.length();
       const daylight=clamp((alignment+.22)/1.13,0,1);
       fill.intensity = lerp(md.fillI,2.55,keyBlend)*(1-.68*daylight*daylight*portrait);
+      dawn.frame(dt,fill);
+      for (const id in units) {
+        const u=units[id];
+        if (u.b.attend && !u.orbit && u.holder.visible) dawn.watch(u,units,t,dt);
+      }
       st.bloom.threshold=md.bloomT+.46*portrait;
       st.bloom.strength=md.bloom*(1-.44*portrait);
       const highlighted = selected || quest;
@@ -1152,7 +1209,8 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
           disc.visible=info.holder.visible;
           var k = done ? 1 : (performance.now() - t0) / 1600;
           disc.rotation.z = 4.8 * k; disc.scale.setScalar(1 + k * 0.6); disc.material.opacity = 1 - k;
-          info.spawn=clamp(k*1.5,.01,1);
+          // The seal writes itself before the beast rises into its lane.
+          info.spawn=.01+.99*smooth(.055,.61,k);
           if (k >= 1) { st.scene.remove(disc); releaseModel(disc); st.remove(f); }
         });
         return u.id;
@@ -1167,7 +1225,7 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
       rite: function (kind) {
         var find = function (type) { for (var id in units) if (units[id].type === type) return worldPos(units[id]); return new T.Vector3(0, 2, 0); };
         if (kind === 'delve') { var p = find(14); burst(p.add(new T.Vector3(0, 1, 0)), { color: 0xffc85a, count: 140, speed: 6, up: true, grav: -6 }); }
-        else if (kind === 'brew') { p = find(15); burst(p.add(new T.Vector3(0, 2.5, 0)), { color: 0x7dffb0, count: 160, speed: 3, up: true, grav: 3, swirl: 3, ring: 0.8, life: 2.4 }); }
+        else if (kind === 'brew') dawn.start(find(15));
         else if (kind === 'tithe') { burst(new T.Vector3(0, 4, 0), { color: 0xe8c872, count: 260, speed: 10, up: true, grav: 6, spread: 0.15, life: 2.6, size: 0.8 }); }
         else if (kind === 'ward') { dome.mat.uniforms.flash.value = 1.2; st.wake(); }
         else if (kind === 'seek') { burst(new T.Vector3(0, 6, 0), { color: 0xc9a0ff, count: 220, speed: 12, grav: 0, life: 2 }); }
@@ -1184,7 +1242,7 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
   K.circle = function (canvas, o) {
     o = o || {};
     var md = mood('circle');
-    var st = Stage(canvas, { mood: md, fov: 38 });
+    var st = Stage(canvas, { mood: md, fov: 38, portrait:true });
     sky(st, md); cloudSea(st, md, { near: 120, far: 900 });
     var lighting = lights(st, md, { span: 20 });
     // A soft warm light travels with the viewer. The beast stays legible against the
@@ -1192,7 +1250,7 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
     lighting.fill.color.set(0xffddbb); lighting.fill.intensity = 2.84;
     lighting.hemi.intensity = 1.38;
     cloudscape(st, { seed: 23, mid: 10, midR0: 70, midR1: 260, midY: 4, midYR: 18, midS: 26, midSR: 40 });
-    const { disc, inner } = summoningCircle(st);
+    const { disc, inner, lanterns } = summoningCircle(st);
     var I = isle({ radius: 10, seed: 3, rings: 16, segs: 48, under: 12, hills: 0.4, depth: 13 }); I.group.position.y = -1.6;
     dressIsle(I, { trees: 0, bushes: 10, grass: 160, rocks: 4, flowers: 60, glowcaps: 6, seed: 9, avoid: [{ x: 0, z: 0, r: 8.4 }] });
     st.scene.add(I.group); st.add(I.update);
@@ -1202,7 +1260,20 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
     // a tall phone screen sees less across: stand further back so the whole beast fits
     var tallC = canvas.clientWidth / Math.max(1, canvas.clientHeight) < 0.9;
     const az = .9;
-    var orbit = Orbit(st, { dist: 31, el: 0.29, az, target: new T.Vector3(0, 3.6, 0), min: 10, max: 70, maxFit: 3, onMoved: o.onView });
+    let gaze=false, approach=0, focus=0, fitFace=1, head=null, adjusting=0;
+    const centre=new T.Vector3(), eyeAim=new T.Vector3(), pupil=new T.Vector3();
+    const poseCamera=new T.Camera();
+    function meet(on, immediate=false) {
+      gaze = !!(on && head);
+      if (immediate || still.matches) approach=+gaze;
+      o.onGaze?.(gaze);
+      st.wake();
+    }
+    function steerCamera() {
+      adjusting=.24;
+      if (gaze) meet(false);
+    }
+    var orbit = Orbit(st, { dist: 31, el: 0.29, az, target: new T.Vector3(0, 3.6, 0), min: 10, max: 70, maxFit: 3, onMoved: o.onView, onControl: steerCamera });
     orbit.fit(tallC ? 44 / 31 : 1);
     var lens = Lens(st);
     var cur = null, currentType, modelScale, reveal = 1, holder = new T.Group(); st.scene.add(holder);
@@ -1212,8 +1283,12 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
       transparent: true, depthWrite: false, blending: T.AdditiveBlending, side: T.DoubleSide,
       uniforms: { level: { value: 0 }, time: U.uTime },
       vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-      fragmentShader: 'uniform float level; uniform float time; varying vec2 vUv; void main(){ float streak = 0.55 + 0.45 * sin(vUv.x * 60.0 + time * 4.0) * sin(vUv.x * 23.0 - time * 3.0); float fade = pow(1.0 - vUv.y, 1.6) * smoothstep(0.0, 0.04, vUv.y); float a = level * fade * streak * 0.55; gl_FragColor = vec4(vec3(1.6, 1.25, 0.6) * a, a); }'
-    })); pillar.position.y = 20; st.scene.add(pillar);
+      fragmentShader: 'uniform float level; uniform float time; varying vec2 vUv; void main(){ float streak = 0.55 + 0.45 * sin(vUv.x * 60.0 + time * 4.0) * sin(vUv.x * 23.0 - time * 3.0); float fade = pow(max(0.,1.0 - vUv.y), 1.6) * smoothstep(0.0, 0.04, vUv.y); float a = level * fade * streak * 0.55; gl_FragColor = vec4(vec3(1.6, 1.25, 0.6) * a, a); }'
+    }));
+    // The far cloud bank draws at 2. The column is only metres away.
+    pillar.renderOrder = 3;
+    pillar.position.y = 20;
+    st.scene.add(pillar);
     var wave = new T.Mesh(new T.RingGeometry(0.92, 1.0, 96), new T.MeshBasicMaterial({ color: new T.Color(1.8, 1.4, 0.7), transparent: true, opacity: 0, blending: T.AdditiveBlending, depthWrite: false, side: T.DoubleSide }));
     wave.rotation.x = -Math.PI / 2; wave.position.y = 0.52; st.scene.add(wave);
     var waveK = 1;
@@ -1261,6 +1336,10 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
       var next = beast(type, flight && { phase: flight.phase });
       if (cur) { holder.remove(cur.obj); st.retire(cur.obj); }
       cur = next; currentType = +type; reveal = 1;
+      head = cur.obj.getObjectByName('Wyrm · head');
+      meet(false,true);
+      pillar.visible=wave.visible=false;
+      waveK=1; flash=0;
       const [scale, base, turn, width] = pose[currentType] || [1, .45, 0, 5];
       modelScale=scale;
       shade.scale.set(width, width, 1);
@@ -1283,37 +1362,77 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
       // the clock is paused for reduced motion.
       const age = flight ? t - (opened ??= t) : t;
       if (cur) cur.update(age);
-      var eye = st.camera.position;
-      lighting.fill.position.set(eye.x - eye.z * 0.55, eye.y + 14, eye.z + eye.x * 0.55);
+      adjusting=Math.max(0,adjusting-dt);
       if (reveal < 1) {
         reveal = still.matches ? 1 : Math.min(1, reveal + dt / 1.2);
-        cur.obj.scale.setScalar(modelScale * (1 - 0.98 * Math.pow(1 - reveal, 3)));
+        // A beat for the circle to kindle, then a quick rise and settle.
+        // Leave the camera under the player's control throughout.
+        const rise=smooth(.075,.64,reveal);
+        const settle=smooth(.56,1,reveal);
+        cur.obj.scale.setScalar(modelScale * (.02 + rise*1.015 - settle*.035));
       }
       // Keep the portrait in a small arc while idle. Once the player turns the camera,
       // hold the pose so they can inspect a detail without chasing a spinning model.
       if (!still.matches && !orbit.strayed()) holder.rotation.y = yaw + (flight?.drift ?? .091) * Math.sin(age * .38);
+      // The orbit provides the wide pose every frame. Blend toward a
+      // second pose in the animated skull's coordinates, without accumulating
+      // motion or changing the player's saved orbit.
+      const cam=st.camera;
+      approach = still.matches ? +gaze : clamp(approach + (gaze ? dt/1.04 : -dt/.42),0,1);
+      const close=smooth(0,1,approach);
+      if (head && close>0) {
+        head.updateWorldMatrix(true,false);
+        centre.set(0,.15,.29).applyMatrix4(head.matrixWorld);
+        eyeAim.set(3.52,.85,3.95).applyMatrix4(head.matrixWorld);
+        poseCamera.position.lerpVectors(centre,eyeAim,fitFace*.61);
+        poseCamera.lookAt(centre);
+        cam.position.lerp(poseCamera.position,close);
+        cam.quaternion.slerp(poseCamera.quaternion,close);
+      }
+      cam.updateMatrixWorld();
+      if (head) {
+        pupil.set(.467,.151,.536);
+        head.localToWorld(pupil);
+      } else pupil.copy(cur.obj.position);
+      const distance=-pupil.applyMatrix4(cam.matrixWorldInverse).z;
+      const steady=!adjusting && orbit.settled() && reveal>=1 && !still.matches;
+      focus=lerp(focus,steady ? .44+.56*close : 0,1-Math.exp(-dt*8));
+      st.focus(distance+lerp(4.4,1.18,close),still.matches ? 0 : focus);
+      const eye=cam.position;
+      lighting.fill.position.set(eye.x - eye.z * .55, eye.y + 14, eye.z + eye.x * .55);
+      lighting.fill.color.set(0xffddbb).lerp(lighting.hemi.color,close*.36);
+      lighting.fill.intensity=2.84+.54*close;
       disc.rotation.z = t * 0.1; inner.rotation.z = -t * 0.25;
       flash = Math.max(0, flash - dt * 0.6);
+      lanterns(t,close,flash);
       pillar.visible = flash > 0;
       pillar.material.uniforms.level.value = flash;
       disc.material.opacity = .34 + flash * .66;
       waveK = still.matches ? 1 : Math.min(1, waveK + dt * 0.9);
       if (flash > 0) st.wake();
       wave.visible = waveK < 1;
-      wave.scale.setScalar(1 + waveK * 9); wave.material.opacity = (1 - waveK) * 0.9;
+      const crest=smooth(.08,1,waveK);
+      wave.scale.setScalar(1 + crest * 9);
+      wave.material.opacity = (1 - crest) * .84;
     });
     return {
       show: show,
       /** Centre the dais in the open sky between the panels, standing back by `fit` when that sky is narrow. */
-      frame: function (dx, dy, fit) {
+      frame: function (dx, dy, fit, face) {
+        fitFace=face || Math.max(1,1.65/st.camera.aspect);
         lens.set(dx, dy || 0);
         var aspect = canvas.clientWidth / Math.max(1, canvas.clientHeight);
         // Start the approach outside the full wingspan, including after
         // the player turns the phone or opens a shorter trial window.
         orbit.fit(Math.max(fit || 1, 0.66 / aspect), !!flight);
       },
-      home: function () { orbit.home(); },
+      home: function () { meet(false); orbit.home(); },
+      gaze: function (on) {
+        if (on) { reveal=1; cur.obj.scale.setScalar(modelScale); flash=0; waveK=1; }
+        meet(on);
+      },
       summon: function (type) {
+        meet(false,true);
         if (type) show(type);
         flash = 1.0; waveK = 0; st.wake();
         if (still.matches) { waveK = 1; flash = 0.25; return; }
@@ -1452,7 +1571,7 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
           // A nominal zero size may be clamped to a bright single pixel.
           gl_Position = sz>0. ? projectionMatrix * mv : vec4(2.,2.,2.,1.);
         }`,
-      fragmentShader: 'uniform float amount; varying vec3 vC; void main(){ float d = length(gl_PointCoord - 0.5); float halo = exp(-d * d * 16.0) * 0.42 * smoothstep(0.5, 0.3, d); float core = exp(-d * d * 170.0) * 1.9; vec3 c = vC * halo * 1.6 + mix(vC, vec3(1.0, 0.96, 0.86), 0.5) * core * 2.0; gl_FragColor = vec4(c, (halo + core)*amount); }'
+      fragmentShader: 'uniform float amount; varying vec3 vC; void main(){ float d = length(gl_PointCoord - 0.5); float halo = exp(-d * d * 16.0) * 0.42 * (1.0 - smoothstep(0.3, 0.5, d)); float core = exp(-d * d * 170.0) * 1.9; vec3 c = vC * halo * 1.6 + mix(vC, vec3(1.0, 0.96, 0.86), 0.5) * core * 2.0; gl_FragColor = vec4(c, (halo + core)*amount); }'
     });
     var beacons = new T.Points(bgeo, bmat); beacons.frustumCulled = false; st.scene.add(beacons);
     var lg = new T.BufferGeometry();
@@ -1646,7 +1765,7 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
       const p=marker.copy(position).project(st.camera);
       return p.z>=-1 && p.z<=1 && Math.abs(p.x*w-2*mapDx)<(gapW||w) && Math.abs(p.y*h+2*mapDy)<(gapH||h);
     }
-    let approach=0;
+    let approach=0, arrival=1;
     function select(i) {
       approach=0;
       stopRide();
@@ -1660,6 +1779,9 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
       if (prior>=0) place(isles[prior]);
       focused=null;
       sel.visible=beam.visible=selected>=0;
+      // Leave searches and live refreshes quiet. A deliberate visit lights
+      // the destination once, using its existing seal below the island.
+      arrival=!preview && prior!==selected && canvas.classList.contains('awake') ? 0 : 1;
       if (selected>=0) {
         const s=isles[selected];
         place(s); inspectIsland(s,prior!==selected); aim();
@@ -1708,6 +1830,9 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
     }
     st.add(function (t,dt) {
       approach=0;
+      arrival=st.motion.matches ? 1 : Math.min(1,arrival+dt/1.85);
+      const salute=smooth(.15,.39,arrival)*(1-smooth(.42,1,arrival));
+      sel.material.opacity=.36;
       const chosen=isles[selected];
       const distance=chosen ? st.camera.position.distanceTo(chosen.p)/(chosen.s*lastFit) : Infinity;
       const desired=ride || !chosen ? 1 : smooth(13,28,distance);
@@ -1756,8 +1881,9 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
         sel.visible=!focused && !ride;
         beam.visible=!focused && !ride && amount>.5;
         sel.position.set(site.p.x,site.y-.9*site.s,site.p.z);
-        sel.scale.setScalar(.70*site.s);
-        sel.rotation.z=t*.23;
+        sel.scale.setScalar((.7+salute*.235)*site.s);
+        sel.material.opacity+=salute*.25;
+        sel.rotation.z=t*.23+smooth(.1,1,arrival)*TAU/7;
         beam.position.set(site.p.x,site.y+66+3*site.s,site.p.z);
       }
       pins.begin(mapDx,mapDy,gapW,gapH);
@@ -1904,7 +2030,10 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
           wy.obj.scale.setScalar(.9-.63*smooth(.84,1,k));
           wy.update(elapsed*.001-.6);
           if (k >= 1) {
-            if (!st.motion.matches) burst(b, { color: 0xe8c872, count: 120, speed: 4 });
+            if (!st.motion.matches) {
+              arrival=.16;
+              burst(b, { color: 0xe8c872, count: 120, speed: 4 });
+            }
             stopRide(); aim();
           }
         };
@@ -1999,10 +2128,27 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
     var lens = Lens(st);
     // a heavy blow shakes the eye a little (never under reduced motion)
     var quake = 0, still = st.motion;
+    // Match the Atlas arrival seal. Keep the crown below the winning
+    // island so even a full front rank remains legible.
+    const crown = runeDisc(18.5, '#e8c872', 0, 1.86);
+    crown.visible = false;
+    crown.position.set(-sep,-1.25,0);
+    st.scene.add(crown);
+    let laurels = 0;
     st.add(function (t, dt) {
+      if (laurels > 0) {
+        laurels = still.matches ? 0 : Math.max(0,laurels-dt/2.5);
+        const age = 1-laurels;
+        crown.visible = laurels > 0;
+        crown.scale.setScalar(.59+.41*smooth(0,.27,age)+.08*age);
+        crown.rotation.z = .52*smooth(0,1,age);
+        crown.material.opacity = .7*smooth(0,.18,age)*(1-smooth(.42,1,age));
+      }
       if (quake <= 0) return;
-      var a = quake * 0.55;
-      st.camera.position.x += (Math.random() - 0.5) * a; st.camera.position.y += (Math.random() - 0.5) * a;
+      if (still.matches) { quake=0; return; }
+      const a = quake*quake * (st.light ? .093 : .17);
+      st.camera.position.x += Math.sin(t*48)*a;
+      st.camera.position.y += Math.cos(t*35)*a*.66;
       quake = Math.max(0, quake - dt * 2.4);
     });
     const seals = sealOffsets(st.camera);
@@ -2167,12 +2313,15 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
         } else {
           u.size = spot.size; u.bobK = Number(spot.float);
         }
-        const shake = !still.matches && u.hit > 0 ? (Math.random()-.5)*u.hit : 0;
+        const recoil=still.matches ? 0 : Math.min(1.6,u.hit)**2;
+        const shake=Math.sin(t*34+u.ph)*recoil*.17;
+        const push=recoil*(u.side==='ours' ? -.18 : .18);
         const wave = Math.sin(t*1.1+u.ph) * (u.place===u.lead ? .32 : .15)*u.bobK;
         u.hit = Math.max(0,u.hit-dt*1.5);
-        u.holder.position.set(u.base.x + shake,u.base.y + wave,u.base.z + shake);
+        u.holder.position.set(u.base.x + shake + push,u.base.y + wave,u.base.z - shake*.35);
         u.depth = seals.apply(u);
-        u.holder.scale.setScalar(u.size*u.depth);
+        const squeeze=1-.052*recoil, scale=u.size*u.depth;
+        u.holder.scale.set(scale*squeeze,scale/Math.sqrt(squeeze),scale/Math.sqrt(squeeze));
       }
       for (var k in marks) {
         var m = marks[k];
@@ -2194,8 +2343,9 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
         var e = Math.min(1, b.k);
         var p0 = b.a, p1 = b.c, p2 = b.b;
         if (!b.miss && units[b.to]) anchor(units[b.to],p2);
-        var q = new T.Vector3().copy(p0).multiplyScalar((1 - e) * (1 - e)).add(p1.clone().multiplyScalar(2 * e * (1 - e))).add(p2.clone().multiplyScalar(e * e));
-        b.s.position.copy(q); b.core.position.copy(q);
+        const q = b.s.position.copy(p0).multiplyScalar((1-e)*(1-e))
+          .addScaledVector(p1,2*e*(1-e)).addScaledVector(p2,e*e);
+        b.core.position.copy(q);
         for (var j = b.trail.length - 1; j > 0; j--) b.trail[j].copy(b.trail[j - 1]);
         b.trail[0].copy(q);
         var arr = b.tg.attributes.position.array;
@@ -2326,6 +2476,16 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
         burst(centerOf(id), { color: 0xff5a3a, count: 220, speed: 10, life: 2 });
         st.wake();
         return !still.matches;
+      },
+      // The plunder receipt is the only victory signal. Keep the battlefield
+      // readable while the home standard catches the returning light.
+      victory: function () {
+        if (still.matches) return;
+        laurels=1;
+        const at=sides.ours.isle.group.position.clone();
+        burst(at,{color:0xffdf89, count:190, speed:7, up:true, ring:13, grav:1.8, life:2.2, size:1.02});
+        burst(at,{color:0x71ffd4, count:65, speed:4, up:true, ring:11, grav:1.4, life:1.8, size:.76});
+        st.wake();
       },
       /** Words over a beast: kind is hit, miss, guard, back, fell or heal. */
       pop: function (id, text, kind) { pop(id, text, kind); },

@@ -16,6 +16,24 @@ export default async function (t, ctx) {
     expect.ok(r.items.some((i) => /yours ×\d/.test(i)), 'what you hold is marked', r.items.slice(0, 5));
     expect.ok(!r.items.some((i) => /#\d|\b\d+-\d+\b/.test(i)), 'no ids in the index');
   });
+  await t.test('the Elder’s gaze can be inspected and the orbit restored', 'S1', async (c) => {
+    const pressed = `document.querySelector('.folio-gaze').getAttribute('aria-pressed')`;
+    const distance = `(() => {
+      const st=window.__wyrmStage, head=st.studio.getObjectByName('Wyrm · head');
+      return head.getWorldPosition(st.camera.position.clone()).distanceTo(st.camera.position);
+    })()`;
+    // The opening camera advances about a quarter of the way on its own.
+    const whole = await page.eval(distance);
+    await page.clickSel('.folio-gaze');
+    await page.waitFor(pressed + " === 'true'", { what: 'watching the Elder' });
+    await page.waitFor(distance + ' < ' + whole*.5, { what: 'the head fills the frame' });
+    expect.ok((await stage(page)).finite, 'portrait lens remains finite');
+    await page.screenshot(c.evidencePath('elder-gaze.png'));
+    await page.clickSel('.folio-gaze');
+    await page.waitFor(pressed + " === 'false'", { what: 'whole Wyrm' });
+    await page.waitFor(distance + ' > ' + whole*.68, { what: 'normal orbit restored' });
+    expect.noErrors(page.errors(ALLOW),'portrait');
+  });
   await t.test('every rune shows its beast: sheet named, numbers from the catalogue, sky lit, camera finite', 'S0', async (c) => {
     const dark = [], wrong = [];
     for (const ty of TYPES) {

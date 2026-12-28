@@ -60,6 +60,17 @@ export default async function(t,ctx) {
       await p.screenshot(c.evidencePath('unwound.png'));
       await p.clickSel('.hg-pause');
       await phase('paused');
+      // Some phones retarget a release and its click to the fresh menu
+      // when the game replaces a held key. A keyboard activation still works.
+      const phases=await p.eval(`const resume=document.querySelector('.hg-menu>.gold');
+        const table=document.querySelector('.hg-table');
+        resume.dispatchEvent(new MouseEvent('click',{bubbles:true,detail:1}));
+        const afterRelease=table.dataset.phase;
+        resume.click();
+        return [afterRelease,table.dataset.phase].join('/');`);
+      expect.eq(phases,'paused/playing','only a fresh activation resumes the game');
+      await p.clickSel('.hg-pause');
+      await phase('paused');
       await check();
     });
     await t.test('every board and key stays reachable in both orientations','S1',async()=>{

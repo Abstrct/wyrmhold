@@ -195,7 +195,7 @@ export function isle(o) {
   topGeo.setAttribute('position', new T.Float32BufferAttribute(tp, 3));
   topGeo.setAttribute('color', new T.Float32BufferAttribute(tc, 3));
   topGeo.setIndex(ti); topGeo.computeVertexNormals();
-  var top = new T.Mesh(topGeo, M(null, { vc: true, flat: false, r: 0.95, rim: 0.6, grain: { scale: 0.55, amt: 0.2 } }));
+  var top = new T.Mesh(topGeo, M(null, { vc: true, flat: false, r: 0.95, rim: 0.6, exposed:true, grain: { scale: 0.55, amt: 0.2 } }));
   top.castShadow = true; top.receiveShadow = true;
 
   // Sample the triangle that actually reaches the screen. On a hillside
@@ -283,7 +283,7 @@ export function isle(o) {
   rockGeo.setAttribute('color', new T.Float32BufferAttribute(rc, 3));
   rockGeo.setIndex(ri);
   rockGeo = rockGeo.toNonIndexed(); rockGeo.computeVertexNormals();
-  var stone = new T.Mesh(rockGeo, M(null, { vc: true, r: 0.9, rim: 1.1, veins: { i: 1.25, top: -0.75 - depth * 0.2, scale: 3.2 / Math.max(6, R) }, grain: { scale: 1.1, amt: 0.22 } }));
+  var stone = new T.Mesh(rockGeo, M(null, { vc: true, r: 0.9, rim: 1.1, exposed:true, veins: { i: 1.25, top: -0.75 - depth * 0.2, scale: 3.2 / Math.max(6, R) }, grain: { scale: 1.1, amt: 0.22 } }));
   stone.castShadow = true; stone.receiveShadow = true;
 
   var group = new T.Group(), land = new T.Group();
@@ -298,7 +298,7 @@ export function isle(o) {
     group.add(water); out.water = water;
     // the stream to the lip, and the fall over it
     var sl = Math.hypot(stream.bx - stream.ax, stream.bz - stream.az);
-    var ribbon = flowStrip(sl, stream.w * 1.25, o.bend);
+    var ribbon = flowStrip(sl, stream.w * 1.25, o.bend, water);
     ribbon.renderOrder = -1; // behind the semi-transparent river mouth at every camera angle
     ribbon.position.set((stream.ax + stream.bx) / 2, -0.66, (stream.az + stream.bz) / 2);
     ribbon.rotation.y = -stream.ang;
@@ -432,9 +432,33 @@ function lakeWater(radius, tint, wakes, shore, outlet) {
     fragmentShader: [
       'uniform vec3 deep; uniform vec3 shallow; uniform vec3 foam; uniform vec3 skyC; uniform float uTime;',
       'uniform vec2 mouth;',
+      '#ifdef LAKE_SUN',
+      'uniform vec3 lakeSun; uniform vec3 sunlight;',
+      '#endif',
+      '#ifdef MIRROR_LAKE',
+      'uniform sampler2D lakeImage; uniform mat4 lakeView; uniform float reflection;',
+      '#endif',
       'varying vec2 vUv; varying vec2 localXZ; varying vec3 vW;',
       '#include <fog_pars_fragment>',
       NOISE_GLSL,
+      // Stagger each impact in time and space. Its two crests die away
+      // inside the cell, so no neighbour lookups are needed.
+      wakes ? `
+        uniform float uShower;
+        vec3 raindrop(vec2 p, float width) {
+          vec2 cell = floor(p);
+          float t = uTime*(.83+.42*h21(cell+4.1)) + h21(cell);
+          float age = fract(t);
+          vec2 seed = cell + floor(t)*vec2(.71,3.8);
+          vec2 offset = fract(p)-.5 + (vec2(h21(seed),h21(seed+17.))-.5)*.44;
+          float r = length(offset);
+          float d = r - (.19+.06*h21(seed-8.))*age*(1.37-.37*age);
+          float crest = 1.-smoothstep(0.,width,abs(d));
+          crest += .38*(1.-smoothstep(0.,width,abs(d+.061)));
+          crest *= smoothstep(0.,.1,age)*(1.-smoothstep(.2,.96,age));
+          return vec3(offset/max(.02,r),1.)*crest;
+        }
+      ` : '',
       'void main(){',
       '  vec2 p = vUv - 0.5; float d = length(p) * 2.0;',
       '  vec2 q = localXZ * 0.68;',
@@ -443,15 +467,58 @@ function lakeWater(radius, tint, wakes, shore, outlet) {
       // overexposed clouds into much smaller reflections.
       '  vec2 wave = sin(vec2(dot(localXZ,vec2(4.,19.)),dot(localXZ,vec2(12.,-8.))) + vec2(w1,w2)*18. + vec2(1.75,1.23)*uTime);',
       '  vec3 n = normalize(vec3((w1-.44)*.54+.041*wave.x, 1., (w2-.44)*.63+.075*wave.y));',
+      wakes ? `
+        float wet = 0.;
+        if (uShower > .001) {
+          float width = clamp(length(fwidth(localXZ))*.42,.012,.044);
+          vec3 drops = raindrop(localXZ*.84+vec2(w1,w2)*.12,width);
+          drops *= uShower*(.013/width);
+          n = normalize(n + vec3(drops.x,0.,drops.y)*.34);
+          wave += 1.7*drops.xy;
+          wet = .8*drops.z + .23*drops.x - .4*drops.y;
+        }
+      ` : '',
       '  vec3 V = normalize(cameraPosition - vW);',
-      '  float fres = pow(1.0 - max(dot(n, V), 0.0), 4.0);',
+      '  float fres = pow(1.0 - clamp(dot(n, V), 0.0, 1.0), 4.0);',
       '  vec3 c = mix(deep, shallow, smoothstep(0.15, 1.0, d) * 0.85);',
       '  c = mix(c, skyC * 0.9, fres * 0.55);',
+      '#ifdef LAKE_SUN',
+      '  float sun = dot(reflect(-V,n),lakeSun);',
+      '  float spec = (.08+.32*fres)*smoothstep(.72,1.,sun)+.68*smoothstep(.992,1.,sun);',
+      wakes ? '  spec *= (1.-.55*dawn.w)*(1.-.3*uShower);' : '',
+      '  c += sunlight * spec;',
+      '#endif',
+      // The reflection thins out where the stream spills over the rim.
+      '  float bank = abs(dot(localXZ,vec2(-mouth.y,mouth.x)));',
+      '  float flow = smoothstep(.51,.88,dot(localXZ,mouth))*(1.-smoothstep(.10,.24,bank));',
+      '#ifdef MIRROR_LAKE',
+      // Keep the deep water colour at steep angles. Only the surface
+      // reflects, so the foam, wakes and outlet still break up its image.
+      '  if (reflection > 0.) {',
+      '    vec4 clip = lakeView * vec4(vW,1.);',
+      '    vec2 uvR = clip.xy / clip.w * .5 + .5;',
+      '    vec2 ripple = (vec2(w1,w2)-.44)*vec2(.018,.061) + wave*vec2(.0013,.006);',
+      '    vec3 lake = texture2D(lakeImage, uvR+ripple).rgb;',
+      // Roll off HDR sun glints without dimming the reflected cottages.
+      '    float peak = max(max(lake.r,lake.g),lake.b);',
+      '    lake /= 1.+max(0.,peak-1.25)*(.19+.57*dawn.w+.12*uShower);',
+      '    float glance = 1. - smoothstep(.06,.88,V.y);',
+      '    vec3 shade = mix(vec3(.78,.86,.92),vec3(.26,.39,.57),glance);',
+      '    vec3 surface = mix(c*shade,lake*vec3(.85,.92,.96),.18+.36*glance+.24*fres);',
+      '    c = mix(c,surface,reflection*(1.-flow));',
+      '  }',
+      '#endif',
       '  float light = w1*w2*3.2 + dot(wave,vec2(.085,.045));',
       '  float flash = smoothstep(1.03,1.38,light) * smoothstep(.62,1.,wave.x);',
       '  float lace = min(abs(w1-.46+.035*wave.x),abs(w2-.49+.017*wave.y));',
       '  c += vec3(.09,.27,.23) * (1.-smoothstep(0.,.037,lace)) * smoothstep(.28,.94,d) * .42;',
       '  c += vec3(.12,.22,.24)*smoothstep(.57,1.3,light)+vec3(.91,.89,.81)*flash;',
+      wakes ? `
+        c += vec3(.16,.39,.5)*wet;
+        if (dawn.w>0.) {
+          float edge=length(vW.xz-dawn.xy)-dawn.z+(w1-.5)*.54;
+          c += vec3(1.3,.72,.24)*dawn.w*exp(-edge*edge*2.)*(.5+.5*cos(edge*9.));
+        }` : '',
       '  float opacity = 1.;',
       wakes ? [
         '  for (int i = 0; i < 6; ++i) {',
@@ -472,8 +539,6 @@ function lakeWater(radius, tint, wakes, shore, outlet) {
       '  float shore = smoothstep(0.81, 0.97, d + (w1 - 0.5) * 0.19);',
       // Leave a break in the shoreline. Let the moving stream show
       // through the channel before the lake surface ends.
-      '  float bank = abs(dot(localXZ,vec2(-mouth.y,mouth.x)));',
-      '  float flow = smoothstep(.51,.88,dot(localXZ,mouth))*(1.-smoothstep(.10,.24,bank));',
       '  c = mix(c, foam, shore * (1.-flow) * (.15+.57*w2+.068*wave.x));',
       '  float a = (1.0-smoothstep(0.95, 1.0, d))*(1.-flow*smoothstep(.69,.99,d));',
       '  gl_FragColor = vec4(c, a*mix(opacity,1.,smoothstep(.54,.79,d)));',
@@ -485,7 +550,9 @@ function lakeWater(radius, tint, wakes, shore, outlet) {
   });
   mat.uniforms.uTime = U.uTime;
   if (wakes) {
-    mat.fragmentShader='uniform vec3 wakeAt[6]; uniform int wakeCount;\n'+mat.fragmentShader;
+    mat.uniforms.uShower = { value: 0 };
+    mat.uniforms.dawn={value:new T.Vector4(0,0,0,0)};
+    mat.fragmentShader='uniform vec4 dawn; uniform vec3 wakeAt[6]; uniform int wakeCount;\n'+mat.fragmentShader;
     mat.uniforms.wakeAt={value:Array.from({length:6},()=>new T.Vector3())};
     mat.uniforms.wakeCount={value:0};
   }
@@ -501,19 +568,30 @@ function lakeWater(radius, tint, wakes, shore, outlet) {
   return m;
 }
 /* A flat run of moving water (a stream bed), length along x. */
-function flowStrip(len, w, curve) {
+function flowStrip(len, w, curve, lake) {
   var mat = new T.ShaderMaterial({
     transparent: true, depthWrite: false, fog: true,
     uniforms: T.UniformsUtils.merge([T.UniformsLib.fog, { c: { value: new T.Color(0x3fc6d0) }, foam: { value: new T.Color(0xeafcff) } }]),
     vertexShader: 'varying vec2 vUv;\n#include <fog_pars_vertex>\nvoid main(){ vUv = uv; vec4 mvPosition = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * mvPosition;\n#include <fog_vertex>\n}',
     fragmentShader: [
-      'uniform vec3 c; uniform vec3 foam; uniform float uTime; varying vec2 vUv;',
+      'uniform vec3 c, deep, shallow, foam; uniform vec2 run; uniform float spill, uTime, uWet; varying vec2 vUv;',
       '#include <fog_pars_fragment>',
       NOISE_GLSL,
       'void main(){',
-      '  float f = fbm3(vec2(vUv.x * 6.0 - uTime * 1.4, vUv.y * 3.0));',
-      '  vec3 col = mix(c * mix(.54,.76,vUv.x), foam, smoothstep(0.53, 0.84, f)*smoothstep(.25,.91,vUv.x));',
-      '  float a = smoothstep(0.0, 0.25, vUv.y) * (1.0-smoothstep(0.75, 1.0, vUv.y)) * smoothstep(0.0, 0.08, vUv.x) * 0.92;',
+      // Keep the lake's wave phase through the outlet. The current takes
+      // over as the bed shallows, narrowing into streaks at the lip.
+      '  float reach = smoothstep(spill*.8,1.,vUv.x);',
+      '  vec2 q = run*vUv.x + vec2(-run.y,run.x)*(vUv.y-.5)*.4*spill;',
+      '  float eddy = fbm3(q*.68 + vec2(.12,.07)*uTime);',
+      '  vec2 flow = vec2(vUv.x*8.-uTime*1.6,vUv.y*6.);',
+      '  float f = mix(eddy,fbm3(flow),smoothstep(0.,.72,reach));',
+      '  float rush = vn(flow*vec2(1.1,2.5)-vec2(uTime*1.5,0.));',
+      '  vec3 bed = mix(deep,shallow,.32+.4*f);',
+      '  vec3 col = mix(bed,c*.67,reach)*(.77+.57*f);',
+      '  float foamLine = f + reach*(.24+.13*uWet)*rush;',
+      '  col = mix(col,foam,smoothstep(.54,.85,foamLine)*(.12+.85*reach));',
+      '  float bank = min(vUv.y,1.-vUv.y) + (eddy-.45)*.23;',
+      '  float a = smoothstep(.0,.17,bank) * smoothstep(.0,.08,vUv.x) * .95;',
       '  gl_FragColor = vec4(col, a);',
       '  #include <tonemapping_fragment>',
       '  #include <colorspace_fragment>',
@@ -522,6 +600,12 @@ function flowStrip(len, w, curve) {
     ].join('\n')
   });
   mat.uniforms.uTime = U.uTime;
+  mat.uniforms.uWet = U.uWet;
+  const {deep, shallow, mouth} = lake.material.uniforms;
+  mat.uniforms.deep = deep;
+  mat.uniforms.shallow = shallow;
+  mat.uniforms.run = {value:mouth.value.clone().setLength(len)};
+  mat.uniforms.spill = {value:Math.min(.86,1/(len*mouth.value.length()))};
   var g = new T.PlaneGeometry(len, w, curve ? 24 : 1); g.rotateX(-Math.PI / 2);
   if (curve) {
     const p=g.attributes.position;
@@ -584,7 +668,7 @@ export function waterfall(h, w) {
     transparent: true, depthWrite: false, fog: false,
     uniforms: { time: U.uTime, h: { value: h } },
     vertexShader: 'attribute float seed; uniform float time; uniform float h; varying float vA; void main(){ vec3 p = position; float k = fract(time * 0.12 + seed * 0.1); p.y = -k*k*h*.9; p.x *= 0.39+k*.91; p.z = (p.z+2.2)*k; vA = smoothstep(0.0, 0.2, k) * (1.0-smoothstep(.5,1.0,k)); vec4 mv = modelViewMatrix * vec4(p, 1.0); gl_PointSize = (26.0+k*99.0)*length(modelMatrix[0].xyz)*(23.0 / -mv.z); gl_Position = projectionMatrix * mv; }',
-    fragmentShader: 'varying float vA; void main(){ float d = length(gl_PointCoord - 0.5); float a = smoothstep(0.5, 0.0, d); a = a * a * vA * 0.116; gl_FragColor = vec4(vec3(0.45, 0.76, 0.88), a); }'
+    fragmentShader: 'varying float vA; void main(){ float d = length(gl_PointCoord - 0.5); float a = 1.0 - smoothstep(0.0, 0.5, d); a = a * a * vA * 0.116; gl_FragColor = vec4(vec3(0.45, 0.76, 0.88), a); }'
   });
   var mist = new T.Points(pg, pm); mist.frustumCulled = false; grp.add(mist);
   var spray = glowSprite(0xb5f4ff, w * 1.76, 0.28, 1.04); spray.position.set(0, -0.2, 0.6); grp.add(spray);
@@ -626,7 +710,7 @@ export function crystal(color, s, seed) {
   point(2.24,.33,0,.065,0);
   for (let i = 0; i < 6; i++) point(.82 + r() * 1.13, .136 + r() * .112, i * TAU / 6, .29 + r() * .45, .205);
   for (let i = 0; i < 7; i++) point(.33 + r() * .43, .105 + r() * .097, i * TAU / 7 + .42, .5 + r() * .7, .34);
-  const mat = M(null, {vc:true, e:color, ei:.18, m:.29, r:.17, rim:1.16});
+  const mat = M(null, {vc:true, e:color, ei:.16, m:.12, r:.19, rim:1.12});
   const grp = new T.Group(), mesh = new T.Mesh(mergeGeometries(pieces), mat);
   const glint = glowSprite(color, 2.68, .33, 1.18);
   glint.position.y = 1.18;
@@ -852,7 +936,8 @@ export function dressIsle(I, o) {
     // Short, trodden grass under feet and foundations. Keep the random
     // sequence identical so thinning it never rearranges the whole meadow.
     const tuft={ x, y:I.groundAt(x,z)-.03, z, s:.7+r()*.9, ry:r()*TAU, c:.75+r()*.5 };
-    let trim=1;
+    // Leave reeds along the banks without sprouting through the stream.
+    let trim=I.stream ? smooth(.56,1.14,I.streamDist(x,z)/I.stream.w) : 1;
     for (const p of avoid) {
       const radius=Math.min(2.5,p.r||2.5);
       const dist2=(x-p.x)**2+(z-p.z)**2;
@@ -867,6 +952,21 @@ export function dressIsle(I, o) {
     a = r() * TAU; d = Math.sqrt(r()) * R * 0.92; x = Math.cos(a) * d; z = Math.sin(a) * d;
     if (!free(x, z, 0)) continue;
     stones.push({ x: x, y: I.groundAt(x, z) - 0.1, z: z, s: 0.5 + r() * 1.3, ry: r() * TAU, rx: (r() - 0.5) * 0.3, c: 0.85 + r() * 0.25 }); i++;
+  }
+  // Small outcrops break the two straight banks below the Hold's lake.
+  // Use the existing stone batch and keep every other plant in place.
+  if (I.water?.material.uniforms.wakeAt) {
+    const {ax,az,bx,bz,w,ang}=I.stream;
+    const pebbles=rng((o.seed || 11)+801);
+    for (const sign of [-1,1]) {
+      for (let j=0; j<6; j++) {
+        const t=.5+(j+pebbles())*.073;
+        const edge=sign*w*(.53+pebbles()*.26);
+        const x=lerp(ax,bx,t)-Math.sin(ang)*edge, z=lerp(az,bz,t)+Math.cos(ang)*edge;
+        const s=.26+pebbles()*.56;
+        stones.push({x,z,y:I.groundAt(x,z)-s*.07,s,sy:s*.79,ry:pebbles()*TAU,c:.85});
+      }
+    }
   }
   var nMush = o.glowcaps == null ? 10 : o.glowcaps;
   for (i = 0, t2 = 0; i < nMush && t2 < nMush * 30; t2++) {
@@ -1038,7 +1138,7 @@ export function keep(o) {
 
   var stoneM = new T.Mesh(mergeGeometries(parts), M(null, { vc: true, r: 0.88, rim: 1.0, grain: { scale: 2.6, amt: 0.16 }, masonry: { h: 0.27, w: 0.52, amt: 0.45 } }));
   var roofM = new T.Mesh(mergeGeometries(roofs), M(null, { vc: true, r: 0.55, m: 0.25, rim: 1.2, ds: true, grain: { scale: 3.5, amt: 0.14 }, masonry: { h: 0.16, w: 0.24, amt: 0.5 } }));
-  var goldM = new T.Mesh(mergeGeometries(gold), M(null, { vc: true, r: 0.3, m: 0.85, e: 0x5a4010, ei: 0.4 }));
+  var goldM = new T.Mesh(mergeGeometries(gold), M(null, { vc: true, r: 0.31, m: 0.85, grain:{scale:18, amt:.1}, e: 0x5a4010, ei: 0.4 }));
   [stoneM, roofM, goldM].forEach(function (m) { m.castShadow = true; m.receiveShadow = true; g.add(m); });
   var winM = new T.Mesh(mergeGeometries(windows), G(0xffb860, { i: 3.2, ds: true }));
   g.add(winM);
@@ -1046,10 +1146,11 @@ export function keep(o) {
   var bmat = new T.ShaderMaterial({
     side: T.DoubleSide, fog: true,
     uniforms: T.UniformsUtils.merge([T.UniformsLib.fog, { c: { value: new T.Color(0x8a2238) }, trim: { value: new T.Color(0xe8c872) } }]),
-    vertexShader: 'uniform float uTime; varying vec2 vUv;\n#include <fog_pars_vertex>\nvoid main(){ vUv = uv; vec3 p = position; float k = uv.x; p.z += sin(uTime * 3.0 + k * 5.0 + position.y) * 0.25 * k; p.y += sin(uTime * 2.0 + k * 4.0) * 0.06 * k; vec4 mvPosition = modelViewMatrix * vec4(p, 1.0); gl_Position = projectionMatrix * mvPosition;\n#include <fog_vertex>\n}',
-    fragmentShader: 'uniform vec3 c; uniform vec3 trim; varying vec2 vUv;\n#include <fog_pars_fragment>\nvoid main(){ vec3 col = c * (0.75 + 0.25 * vUv.y); if (vUv.y < 0.1 || vUv.y > 0.9) col = trim; float sig = smoothstep(0.12, 0.1, length(vUv - vec2(0.45, 0.5)) ); col = mix(col, trim * 1.2, sig); if (vUv.x > 0.85 && abs(vUv.y - 0.5) < (vUv.x - 0.85) * 3.3) discard; gl_FragColor = vec4(col, 1.0);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n#include <fog_fragment>\n}'
+    vertexShader: 'uniform float uTime, breeze; varying vec2 vUv;\n#include <fog_pars_vertex>\nvoid main(){ vUv = uv; vec3 p = position; float k = uv.x; p.z += sin(uTime * 3.0 + k * 5.0 + position.y) * 0.25 * k * breeze; p.y += sin(uTime * 2.0 + k * 4.0) * 0.06 * k * breeze; vec4 mvPosition = modelViewMatrix * vec4(p, 1.0); gl_Position = projectionMatrix * mvPosition;\n#include <fog_vertex>\n}',
+    fragmentShader: 'uniform vec3 c; uniform vec3 trim; varying vec2 vUv;\n#include <fog_pars_fragment>\nvoid main(){ vec3 col = c * (0.75 + 0.25 * vUv.y); if (vUv.y < 0.1 || vUv.y > 0.9) col = trim; float sig = 1.0 - smoothstep(0.1, 0.12, length(vUv - vec2(0.45, 0.5)) ); col = mix(col, trim * 1.2, sig); if (vUv.x > 0.85 && abs(vUv.y - 0.5) < (vUv.x - 0.85) * 3.3) discard; gl_FragColor = vec4(col, 1.0);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n#include <fog_fragment>\n}'
   });
   bmat.uniforms.uTime = U.uTime;
+  bmat.uniforms.breeze = U.uWind;
   [[main.x, main.z, main.top + 0.2, 1.9], [1.9, 1.2, 5.6 + 0.35 + 2.6 + 0.2, 1.2], [-0.4, -1.9, 6.4 + 0.35 + 2.5 + 0.2, 1.2]].forEach(function (b, i) {
     var pole = new T.Mesh(new T.CylinderGeometry(0.03, 0.03, 1.4, 4), M(0xe8c872, { m: 0.8, r: 0.3 })); pole.position.set(b[0], b[2] + 0.3, b[1]); g.add(pole);
     var fl = new T.Mesh(new T.PlaneGeometry(b[3], b[3] * 0.45, 12, 3).translate(b[3] / 2, 0, 0), bmat); fl.position.set(b[0], b[2] + 0.7, b[1]); fl.rotation.y = 0.6 + i; g.add(fl);
@@ -1071,6 +1172,10 @@ export function hamlet(I, spots, o) {
     var w = 1.4 + r() * 0.6, d = 1.1 + r() * 0.4, h = 0.9 + r() * 0.4, s = p.s || 1, roofC = roofs[Math.floor(r() * roofs.length)];
     const turn=p.ry ?? r()*TAU, cos=Math.cos(turn), sin=Math.sin(turn);
     const ground=(x,z)=>I.groundAt(p.x+s*(x*cos+z*sin),p.z+s*(z*cos-x*sin));
+    (I.thresholds ||= []).push({
+      x:p.x+s*((d*.5+.34)*sin-w*.215*cos),
+      z:p.z+s*((d*.5+.34)*cos+w*.215*sin)
+    });
     // A level sill over a retaining wall. Measure the low side as well
     // as the high side, including the front step and the four corners.
     let low=ground(0,0), high=low;
@@ -1165,7 +1270,7 @@ export function hamlet(I, spots, o) {
     }
   });
   var g = new T.Group();
-  var houses = new T.Mesh(mergeGeometries(parts), M(null, { vc: true, r: 0.85, rim: 1.0, grain: { scale: 3.0, amt: 0.16 } })); houses.castShadow = true; houses.receiveShadow = true; g.add(houses);
+  var houses = new T.Mesh(mergeGeometries(parts), M(null, { vc: true, r: 0.85, rim: 1.0, exposed:true, grain: { scale: 3.0, amt: 0.16 } })); houses.castShadow = true; houses.receiveShadow = true; g.add(houses);
   // roofs laid in rows of shingles
   var tiledRoofs = new T.Mesh(mergeGeometries(roofParts), M(null, { vc: true, r: 0.8, rim: 1.0, grain: { scale: 4.0, amt: 0.14 }, masonry: { h: 0.1, w: 0.2, amt: 0.55, all: true } })); tiledRoofs.castShadow = true; tiledRoofs.receiveShadow = true; g.add(tiledRoofs);
   wins.forEach(function (w) { w.deleteAttribute('uv'); });
@@ -1176,9 +1281,9 @@ export function hamlet(I, spots, o) {
   var sg = new T.BufferGeometry(); sg.setAttribute('position', new T.BufferAttribute(pos, 3)); sg.setAttribute('seed', new T.BufferAttribute(seed, 1));
   var sm = new T.ShaderMaterial({
     transparent: true, depthWrite: false,
-    uniforms: { time: U.uTime, pr: { value: Math.min(window.devicePixelRatio || 1, 2) }, col: { value: new T.Color(o.smoke || 0xb8aec8) } },
-    vertexShader: 'attribute float seed; uniform float time; uniform float pr; varying float vA; void main(){ float k = fract(time * 0.12 + seed); vec3 p = position + vec3(sin(time * 0.6 + seed * 9.0) * 0.4 * k + k * 1.2, k * 4.0, cos(time * 0.5 + seed * 7.0) * 0.3 * k); vA = smoothstep(0.0, 0.1, k) * (1.0 - k); vec4 mv = modelViewMatrix * vec4(p, 1.0); gl_PointSize = (14.0 + k * 60.0) * pr * (10.0 / -mv.z); gl_Position = projectionMatrix * mv; }',
-    fragmentShader: 'uniform vec3 col; varying float vA; void main(){ float d = length(gl_PointCoord - 0.5); float a = smoothstep(0.5, 0.1, d) * vA * 0.35; gl_FragColor = vec4(col, a); }'
+    uniforms: { time: U.uTime, breeze:U.uWind, pr: { value: Math.min(window.devicePixelRatio || 1, 2) }, col: { value: new T.Color(o.smoke || 0xb8aec8) } },
+    vertexShader: 'attribute float seed; uniform float time, breeze; uniform float pr; varying float vA; void main(){ float k = fract(time * 0.12 + seed); vec3 p = position + vec3(sin(time * 0.6 + seed * 9.0) * 0.4 * k + k * 1.2 * breeze, k * 4.0, cos(time * 0.5 + seed * 7.0) * 0.3 * k); vA = smoothstep(0.0, 0.1, k) * (1.0 - k); vec4 mv = modelViewMatrix * vec4(p, 1.0); gl_PointSize = (14.0 + k * 60.0) * pr * (10.0 / -mv.z); gl_Position = projectionMatrix * mv; }',
+    fragmentShader: 'uniform vec3 col; varying float vA; void main(){ float d = length(gl_PointCoord - 0.5); float a = (1.0 - smoothstep(0.1, 0.5, d)) * vA * 0.35; gl_FragColor = vec4(col, a); }'
   });
   var smoke = new T.Points(sg, sm); smoke.frustumCulled = false; g.add(smoke);
   if (o.clearView) {
@@ -1209,8 +1314,54 @@ export function hamlet(I, spots, o) {
   return g;
 }
 
+// Bake doorway and lantern pools into the meadow once. The whole village
+// shares a single interpolated attribute, without one dynamic light per post.
+function lamplight(I, posts) {
+  const {geometry,material} = I.top;
+  const points = [...(I.thresholds || []), ...posts.map(p=>({x:p.x+.47,z:p.z}))];
+  for (const p of points) p.y=I.groundAt(p.x,p.z);
+  const pos = geometry.attributes.position, power = new Float32Array(pos.count);
+  for (let i=0;i<pos.count;i++) {
+    const x=pos.getX(i), z=pos.getZ(i);
+    for (const p of points) {
+      const d2=(p.x-x)**2+(p.z-z)**2+(p.y-pos.getY(i))**2;
+      power[i]+=Math.max(0,1-d2/3.8)**3;
+    }
+  }
+  geometry.setAttribute('lamplight',new T.BufferAttribute(power,1));
+  const patch=material.onBeforeCompile, key=material.customProgramCacheKey();
+  material.customProgramCacheKey=()=>key+'-lamplit';
+  material.onBeforeCompile=function(sh) {
+    patch.call(this,sh);
+    sh.uniforms.dawn=I.dawn;
+    sh.uniforms.clock=U.uTime;
+    sh.vertexShader='attribute float lamplight; varying float lightPool;\n'+sh.vertexShader.replace(
+      '#include <begin_vertex>','#include <begin_vertex>\nlightPool=lamplight;');
+    sh.fragmentShader='uniform vec4 dawn; uniform float clock; varying float lightPool;\n'+sh.fragmentShader.replace(
+      '#include <emissivemap_fragment>',`
+      #include <emissivemap_fragment>
+      float pool = lightPool * (.93+.07*sin(clock*3.4+vGrainP.z*1.6));
+      pool*=smoothstep(.52,.91,inverseTransformDirection(normal,viewMatrix).y);
+      totalEmissiveRadiance += vec3(.68,.265,.055)*pool;
+      if (dawn.w>0.) {
+        float r=length(vGrainP.xz-dawn.xy)-dawn.z;
+        totalEmissiveRadiance += vec3(1.15,.54,.10)*dawn.w*exp(-r*r*.94);
+      }
+      // Shallow puddles linger in the hollows after a shower.
+      if (uWet>.02) {
+        float low=1.-smoothstep(.73,1.45,vGrainP.y);
+        float puddle=low*smoothstep(.61,.72,gn3(vGrainP*1.48))*uWet;
+        roughnessFactor=mix(roughnessFactor,.16,puddle);
+        diffuseColor.rgb=mix(diffuseColor.rgb,uHorizon*.42,.35*puddle);
+      }
+    `);
+  };
+}
+
 /* Lantern posts along a path. */
 export function lanterns(I, pts, o) {
+  I.dawn=I.water?.material.uniforms.dawn || {value:new T.Vector4(0,0,0,0)};
+  lamplight(I,pts);
   o = o || {};
   var parts = [], g = new T.Group();
   pts.forEach(function (p) {
@@ -1238,7 +1389,7 @@ export function lanterns(I, pts, o) {
     var gl=glowSprite(o.color || 0xffad3d,.94,.53,1.75);
     gl.position.set(p.x+lx,y0+1.19,p.z); g.add(gl);
   });
-  var m = new T.Mesh(mergeGeometries(parts), M(null, { vc: true, glow: true, r: 0.48, m: 0.43 })); m.castShadow = true; g.add(m);
+  var m = new T.Mesh(mergeGeometries(parts), M(null, { vc: true, glow: true, r: 0.40, m: 0.62, grain:{scale:20, amt:.13} })); m.castShadow = true; g.add(m);
   return g;
 }
 
@@ -1297,11 +1448,24 @@ export function flock(n, o = {}) {
     birds.push({a:r()*TAU,rad:2+r()*5,h:(r()-.5)*3,sp:.6+r()*.5});
   }
   geo.setAttribute('phase',new T.InstancedBufferAttribute(new Float32Array(phase),1));
-  group.userData.update = function (t) {
+  let scatter=0;
+  group.userData.update = function (t, dt, units) {
     const R=o.radius||40, x=Math.cos(t*.05)*R, y=(o.y||16)+Math.sin(t*.13)*4, z=Math.sin(t*.07)*R*.7;
+    // The flock fans out as a large flyer passes, then regroups slowly.
+    if (units) {
+      let threat=0;
+      for (const id in units) {
+        const u=units[id];
+        if (!u.orbit || !u.holder.visible || u.rad<2) continue;
+        const p=u.holder.position;
+        const d2=(p.x-x)**2 + (p.z-z)**2 + (p.y-y)**2;
+        threat=Math.max(threat,1-smooth(64,484,d2));
+      }
+      scatter=lerp(scatter,threat,1-Math.exp(-dt*(threat>scatter ? 5 : .65)));
+    }
     for(let i=0;i<n;i++) {
-      const b=birds[i], a=b.a+t*b.sp;
-      bird.position.set(x+Math.cos(a)*b.rad, y+b.h+Math.sin(t*.8+b.a)*.6, z+Math.sin(a)*b.rad);
+      const b=birds[i], a=b.a+t*b.sp, spread=b.rad*(1+scatter*.83);
+      bird.position.set(x+Math.cos(a)*spread, y+b.h+Math.sin(t*.8+b.a)*.6+scatter*(4+b.h), z+Math.sin(a)*spread);
       const vx=-Math.sin(a)*b.rad*b.sp-.05*R*Math.sin(t*.05);
       const vz= Math.cos(a)*b.rad*b.sp+.049*R*Math.cos(t*.07);
       bird.rotation.set(-.1*Math.cos(t*.8+b.a),Math.atan2(vx,vz),-.35*b.sp+.2*Math.sin(a),'YXZ');

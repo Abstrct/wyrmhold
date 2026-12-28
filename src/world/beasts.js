@@ -192,7 +192,7 @@ export function wyrm(o) {
     if (s > 0.6 && Math.sin(k * 35 + 1) > 0.2 && k > 0.45) c = mixc(c, stripe, 0.4);
     if (s < -0.6) { var plate = .78 + .22 * Math.cos(k * 176); c = [c[0] * plate, c[1] * plate, c[2] * plate]; }
     return [c[0] * band, c[1] * band, c[2] * band];
-  }, M(null, { vc: true, flat: false, r: 0.42, m: 0.3, rim: 0.8, grain: { scale: 7, amt: 0.12 }, scales: { u: 54, v: 18, amt: 0.63 } }));
+  }, M(null, { vc: true, flat: false, r: 0.43, m: 0.095, rim: 0.8, grain: { scale: 7, amt: 0.12 }, scales: { u: 54, v: 18, amt: 0.63 } }));
   body.add(spineBody.mesh);
 
   /* The muzzle and jaw use a series of sections along the nose. Keep the lips together
@@ -236,17 +236,42 @@ export function wyrm(o) {
     var A = new T.Vector3().fromArray(a), B = new T.Vector3().fromArray(b);
     var dir = B.clone().sub(A).normalize();
     var side = new T.Vector3().fromArray(normal).cross(dir).normalize();
-    var up = dir.clone().cross(side), C = A.clone().lerp(B, 0.34);
-    var geo = prep(new T.OctahedronGeometry(1), back);
-    var pos = geo.attributes.position, colors = geo.attributes.color;
-    for (var i = 0; i < pos.count; i++) {
-      var x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
-      var v = z < 0 ? A : z > 0 ? B : C.clone().addScaledVector(side, x * width).addScaledVector(up, y * height);
-      pos.setXYZ(i, v.x, v.y, v.z);
-      var c = z > 0 ? edge : y > 0 ? ridge : x ? back : ink;
-      colors.setXYZ(i, c[0], c[1], c[2]);
+    // Bow the plates along their length and round the bevels. In the eye
+    // portrait a single flat triangular facet can cover hundreds of pixels.
+    const up=dir.clone().cross(side), p=A.clone();
+    const positions=[], colors=[], index=[];
+    const steps=o.distant ? 4 : 8;
+    const rings=o.distant ? [[.34,1]] : [[.2,.79],[.36,1],[.69,.57]];
+    positions.push(A.x,A.y,A.z);
+    colors.push(...back);
+    let last=0;
+    for (const [t,r] of rings) {
+      const start=positions.length/3;
+      for (let j=0; j<steps; j++) {
+        const x=Math.cos(j*TAU/steps), y=Math.sin(j*TAU/steps);
+        const bevel=1/(.74+.26*(Math.abs(x)+Math.abs(y)));
+        p.lerpVectors(A,B,t).addScaledVector(side,r*width*x*bevel)
+          .addScaledVector(up,height*(r*y*bevel+.11*Math.sin(t*Math.PI)));
+        positions.push(p.x,p.y,p.z);
+        const tint=mixc(back,y>=0 ? ridge : ink,Math.abs(y));
+        colors.push(...mixc(tint,edge,smooth(.37,1,t)*(.65+.35*y)));
+        const k=(j+1)%steps;
+        if (last) index.push(last+j,last+k,start+j, start+j,last+k,start+k);
+        else index.push(0,start+k,start+j);
+      }
+      last=start;
     }
-    geo.computeVertexNormals(); hParts.push(geo);
+    const tip=positions.length/3;
+    positions.push(B.x,B.y,B.z);
+    colors.push(...edge);
+    for (let j=0;j<steps;j++) index.push(last+j,last+(j+1)%steps,tip);
+    const geo=new T.BufferGeometry();
+    geo.setAttribute('position',new T.Float32BufferAttribute(positions,3));
+    geo.setAttribute('color',new T.Float32BufferAttribute(colors,3));
+    geo.setAttribute('aGlow',new T.Float32BufferAttribute(new Float32Array(positions.length),3));
+    geo.setIndex(index);
+    geo.computeVertexNormals();
+    hParts.push(geo.toNonIndexed());
   }
   for (var i = 0; i < 4; i++) {
     var z = 1.34 - i * 0.325, y = 0.15 + i * 0.076;
@@ -294,12 +319,15 @@ export function wyrm(o) {
     }
     const ochre = rgb(0xb97437), teeth = rgb(0xffdfac);
     ridgeLine([V(.203, -.079, .40), V(.287, -.039, .59), V(.25, -.043, .94), V(.184, -.046, 1.23), V(.061, -.085, 1.43)], .045, .031, back);
-    ridgeLine([V(.19, -.133, .4), V(.262, -.173, .63), V(.196, -.202, .99), V(.148, -.227, 1.26), V(.04, -.199, 1.4)], .05, .018, mixc(back,bronze,.52));
+    ridgeLine([V(.19, -.133, .4), V(.262, -.192, .63), V(.213, -.19, .99), V(.148, -.198, 1.26), V(.04, -.199, 1.4)], .046, .021, mixc(back,bronze,.35));
     for (let j = 0; j < 9; j++) {
       const z = .633 + j * .086, x = .325 - .0155 * j - .024 * Math.max(0, j - 6);
       const r = .059 - j * .0019;
       detail(hParts, j % 3 ? back : mixc(back, blueSteel, .19), x - .022, -.026, z, .057, r, .064, .05, .23);
-      detail(hParts, mixc(back, bronze, .45), x - .05, -.217, z, .043, .04, .057, -.14, .22);
+      // A continuous margin with small overlapping scutes along the jaw.
+      const jaw=x-.059;
+      blade([jaw*s,-.19,z+.06], [(jaw+.022)*s,-.253,z-.104], [s,-.57,0],
+        .045,.027,back,mixc(blueSteel,bronze,.32));
       const len = [ .092,.125,.103,.079,.115,.089,.084,.164,.09 ][j];
       const jx = x - .003;
       ridgeLine([V(jx, -.035, z), V(jx + .001, -.063 - len * .35, z), V(jx - .008, -.065 - len, z - .023)], j === 7 ? .034 : .025, .001, teeth, 4);
@@ -335,7 +363,7 @@ export function wyrm(o) {
 
   });
   head.scale.setScalar(1.45);
-  var headMesh = new T.Mesh(mergeGeometries(hParts), M(null, { vc: true, flat: false, r: 0.43, m: 0.30, rim: 0.74, grain: { scale: 40, amt: .13 } }));
+  var headMesh = new T.Mesh(mergeGeometries(hParts), M(null, { vc: true, flat: false, r: 0.54, m: 0.08, rim: 0.74, grain: { scale: 32, amt: .165 } }));
   headMesh.castShadow = true; head.add(headMesh);
   const iris = new T.Mesh(mergeGeometries(eyes).translate(0, -.15, 0), G(0xffffff, { vc: true }));
   iris.position.y = .15; head.add(iris);
@@ -343,7 +371,7 @@ export function wyrm(o) {
 
   // Overlapping keratin at the crest and the flanks. One matrix per segment follows
   // the body's existing reference frame, with the last feathers swept into a tail fan.
-  const spineM = M(null, { vc: true, flat: false, r: .41, m: .35, rim: .83 });
+  const spineM = M(null, { vc: true, flat: false, r: .37, m: .21, rim: .83, grain: { scale: 22, amt: .11 } });
   const ridge = [];
   function spur(parts, path, r0, color, xScale = 1) {
     const c = new T.CatmullRomCurve3(path.map(p => new T.Vector3(...p)));
@@ -385,7 +413,7 @@ export function wyrm(o) {
 
   // A narrow wrist beyond a full shoulder, a folded hock behind the haunch.
   // In flight the toes curl around the palm. A perched wyrm spreads them to bear weight.
-  const legM = M(null, { vc: true, flat: false, r: .5, m: .23, rim: .74 });
+  const legM = M(null, { vc: true, flat: false, r: .52, m: .105, rim: .74, grain: { scale: 14, amt: .14 } });
   const perched = o.pose === 'perch';
   function leg(front, s) {
     const parts = [], V = (x, y, z) => new T.Vector3(s * x, y, z);
@@ -407,8 +435,10 @@ export function wyrm(o) {
     const e = front ? joint : heel;
     muscle(e, e.clone().add(V(.1, .06, -.19)), e.clone().add(V(.18, .25, -.44)), .126, .006, bronze);
     for (let j = 0; j < 3; j++) {
-      const y = (front ? .228 : .129) - .162 * j;
-      muscle(V(.33, y, .21), V(.51, y + .05, -.01), V(.61 - .03*j, y + .105, (front ? -.564 : -.481) + j * .12), .16 - .014*j, .009,
+      // The tucked hip pitches up on the downstroke. Sweep its armour
+      // back along the haunch to clear the trailing edge of the wing.
+      const y = (front ? .228 : .105) - .162 * j;
+      muscle(V(.33, y, .21), V(.51, y + .05, -.01), V(.61 - .03*j, y + (front ? .105 : .015), (front ? -.564 : -.481) + j * .12), .16 - .014*j, .009,
         (y, x, z, ny) => mixc(mixc(back, steel, .38 + .36 * ny), horn, smooth(-.24, -.49, z)));
     }
     for (let j = 0; j < 4; j++) {
@@ -435,8 +465,11 @@ export function wyrm(o) {
 
 
   /* wings */
-  var memM = M(null, { vc: true, ds: true, r: .59, e: o.wing || 0x4c215b, ei: .14, rim: .48, flat: false });
+  var memM = M(null, { vc: true, ds: true, r: .53, e: o.wing || 0x4c215b, ei: .14, rim: .48, flat: false });
   memM.map = wingSkin();
+  // The membrane thins toward the edges. Use the authored veins for
+  // roughness too, so the reflected sheen folds with the fingers.
+  memM.roughnessMap = memM.map;
   var wingOpts = { distant: o.distant, span: o.span || 5.2, bone: o.bone, boneMat: M(null, { vc: true, r: .4, m: .32, flat: false }), memMat: memM, memIn: o.wingIn || 0x1b1642, memOut: o.wing || 0x8751ab };
   var wl = batWing(wingOpts, 1), wr = batWing(wingOpts, -1);
   body.add(wl.root); body.add(wr.root);
@@ -493,7 +526,13 @@ export function wyrm(o) {
     breath.material.opacity = 0.13 + 0.11 * (0.5 + 0.5 * Math.sin(t * 2.3));
   }
   update(0);
-  return { obj: g, update: update, flying: pose !== 'perch' };
+  // The spine resets this pose on every frame.
+  function attend(yaw,lift) {
+    head.rotateY(yaw);
+    head.rotateX(-lift);
+    breath.material.opacity+=lift*.44;
+  }
+  return { obj:g, update, attend, flying:pose!=='perch' };
 }
 
 /* ============================================================ the bestiary */

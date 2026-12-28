@@ -186,7 +186,15 @@ const simmer: Game = {
           const lit=selected===i && !last;
           const ready=lit && full();
           c.save();c.translate(x,0);
+          c.save();
+          // Give the iron pot a little weight when the draught lands.
+          if(!h.reduced&&b.served&&b.burst<=38&&b.burst>23){
+            const f=(38-b.burst)/15;
+            const dip=Math.sin(f*tau)*.12*(1-f);
+            c.translate(0,223);c.scale(1+dip,1-dip);c.translate(0,-223);
+          }
           kettle(c,b,lit,ready,time+i*41);
+          c.restore();
           recipe(c,b,lit,blend);
           if(lit) {
             const yy=253+Math.sin(time*.09)*4;
@@ -219,9 +227,17 @@ const simmer: Game = {
         label(c,rest?answer:full()?'Pour!':blend.length?'Tap to empty':'Your blend',300,y+60,24,full()?'#a5ffda':'#fff3db',321);
         const px=h.reduced?90:hover[0], py=h.reduced?347:hover[1]+Math.cos(time*.08)*6;
         pip(c,px,py,time,last>0);
-        if(poured>=0&&slots()[poured].burst>38){
+        if(blend.length&&flash>8&&!blunder&&!h.reduced){
+          const f=(17-flash)/9, source=station(pick);
+          const dest=300+(blend.length-1-(1+day)*.5)*58;
+          for(let n=0;n<4;n++){
+            const p=Math.max(0,f-n*.09);
+            glint(c,source+(dest-source)*p,453-113*p-23*Math.sin(p*Math.PI),14-n*3,dyes[pick]);
+          }
+        }
+        if(!h.reduced&&poured>=0&&slots()[poured].burst>38){
           const f=1-(slots()[poured].burst-38)/flight;
-          const x=300+(station(poured)-300)*f,y=328-160*f-104*Math.sin(f*Math.PI);
+          const x=300+(station(poured)-300)*f,y=328-203*f-104*Math.sin(f*Math.PI);
           glow(c,x,y,45,'#ffba49');circle(c,x,y,14,'#fff091','#b0743a',2);glint(c,x,y,11);
         }
         shelf(c,503,89);

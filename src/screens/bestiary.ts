@@ -105,7 +105,17 @@ export function bestiary(ctx: Ctx): Screen {
     h('div', { class: 'hud' }, bar.el, windowOnSky, h('div', { class: 'cols through beast-cols' }, index, still, sheet)));
   const gesture = h('span', {class:'folio-gesture', 'aria-hidden':'true'}, '↔  Drag to turn');
   canvas.after(gesture);
-  const scene = mountScene(canvas, (c) => K.circle(c, {type: trial.hidden ? type : showing, onView: (m:boolean) => {
+  const gazeLabel=h('span',null,'Meet the Elder’s gaze');
+  const gaze=h('button', {type:'button', class:'btn folio-gaze', hidden:type!==1, 'aria-pressed':'false', onclick:()=>{
+    showDais();
+    scene.get()?.gaze(gaze.getAttribute('aria-pressed')!=='true');
+  }}, glyph('bestiary',18), gazeLabel);
+  function onGaze(on:boolean) {
+    gaze.setAttribute('aria-pressed',String(on));
+    gazeLabel.textContent=on?'See the whole Wyrm':'Meet the Elder’s gaze';
+    if (on) gesture.remove();
+  }
+  const scene = mountScene(canvas, (c) => K.circle(c, {type: trial.hidden ? type : showing, onGaze, onView: (m:boolean) => {
     if (m) gesture.remove();
     world.moved(m);
   }}), () => framer.soon());
@@ -129,7 +139,8 @@ export function bestiary(ctx: Ctx): Screen {
     // The mine, cauldron and vault sit low and have broad, projecting bases.
     const bias = highWing ? .09 : [14, 15, 18].includes(subject) ? -.035 : .035;
     const headroom = portrait ? Math.min(portrait, g.h) * bias : 0;
-    ctl.frame(g.dx, g.dy + headroom, Math.min(highWing ? 3 : 2, fit));
+    const face = Math.max(1, .94*g.ch/Math.max(1,g.h), 1.62*g.ch/Math.max(1,g.w));
+    ctl.frame(g.dx, g.dy + headroom, Math.min(highWing ? 3 : 2, fit),face);
     gesture.style.left=(g.cw/2+g.dx)+'px';
     gesture.style.top=(g.ch/2+g.dy+g.h/2-23)+'px';
   }
@@ -169,6 +180,8 @@ export function bestiary(ctx: Ctx): Screen {
   }
   // Keep the painted plate current in case the 3D context drops mid-trial.
   function show(id: number) {
+    gaze.hidden=id!==1;
+    if (gaze.getAttribute('aria-pressed')==='true') scene.get()?.gaze(false);
     plate.replaceChildren(portrait(id, 160));
     caption.textContent = lore(id).name;
     scene.get()?.show(id);
@@ -201,7 +214,7 @@ export function bestiary(ctx: Ctx): Screen {
   const facts = h('dl', { class: 'folio-facts' });
   const ranges = h('div', { class: 'folio-ranges' });
   const destination = h('div', { class: 'folio-destination' });
-  const guide = h('div', { class: 'folio-guide' }, pager, title, h('div', { class: 'folio-actions' }, summon, play), tale, facts, ranges, destination);
+  const guide = h('div', { class: 'folio-guide' }, pager, title, h('div', { class: 'folio-actions' }, summon, play), gaze, tale, facts, ranges, destination);
   const trial = h('div', { class: 'folio-challenge', hidden: true });
   sheet.append(guide, trial);
 
@@ -308,6 +321,7 @@ export function bestiary(ctx: Ctx): Screen {
    * intact, even when a live update arrives in the middle of a question. */
   let showing = type;
   function startTrial(retry?: Round[]) {
+    if (gaze.getAttribute('aria-pressed')==='true') scene.get()?.gaze(false);
     // Keep the same mark, realm, goal and choices on a retry. Shuffle only their positions.
     const rounds: Round[] = retry?.map(q => ({ ...q, answers: shuffle([...q.answers]) })) ?? [];
     if (!retry) for (const id of [type, ...shuffle(ids.filter((n) => n !== type && typeOf(n).category === 'fleet'))]) {
@@ -351,7 +365,8 @@ export function bestiary(ctx: Ctx): Screen {
         trial.append(complete, h('p', { class: 'trial-result' }, `${score} of ${rounds.length} correct`));
         const retryMisses = missed.length ? h('button', { class: 'btn trial-retry', type: 'button', onclick: () => startTrial(missed) },
           'Retry ' + (missed.length === 1 ? 'missed mark' : missed.length + ' missed marks')) : null;
-        trial.append(h('a', { class: 'btn trial-fight', href: '/brood' }, glyph('skirmish', 20), 'Borrow a warband · Free battle'), entry,
+        trial.append(h('a', { class: 'btn trial-fight', href: '/brood' }, glyph('skirmish', 20),
+          h('span', null, 'Borrow a warband ', h('span', { class: 'trial-battle' }, 'Free battle'))), entry,
           h('div', { class: 'trial-replay' }, retryMisses,
           h('button', { class: 'btn', type: 'button', onclick: () => startTrial() }, 'Play again')),
           h('h2', { class: 'eyebrow trial-recap-title' }, 'Review your marks'),
@@ -427,6 +442,11 @@ export function bestiary(ctx: Ctx): Screen {
         document.querySelector('.veil, .tour, [role="dialog"]') || (e.target instanceof Element && e.target.closest('select, input, textarea, .topbar, .path'))) return;
     if (!trial.hidden) {
       if (e.key === 'Escape') trial.querySelector<HTMLButtonElement>('.trial-exit')?.click();
+      return;
+    }
+    if (e.key==='Escape' && gaze.getAttribute('aria-pressed')==='true') {
+      e.preventDefault();
+      scene.get()?.gaze(false);
       return;
     }
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;

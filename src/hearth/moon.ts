@@ -157,7 +157,7 @@ const moon: Game = {
         const nest=delay?0:clamp(1-error()/.44,0,1);
         if(!done&&!delay)flower(c,aim,left,early(),ready(),t,nest);
         crescent(c,angle,t,!!(rest&&!delay),nest);
-        if(pulse){
+        if(pulse&&!h.reduced){
           const f=1-pulse/30;
           c.save();c.globalAlpha=(1-f)*.9;
           for(let i=0;i<3;i++){
@@ -168,9 +168,16 @@ const moon: Game = {
           c.restore();
         }
         if(caught&&delay){
-          const f=1-delay/46;
-          if(f<.72)thorn(c,aim+Math.PI,rim+165*f,true);
-          spray(c,px(aim),py(aim),f,impact==='perfect'?'#ffdc78':'#c3faff');
+          // Hold a perfect catch for three frames, then turn the thorn to gold.
+          // The next bloom still opens on the original beat.
+          const gold=impact==='perfect', tint=gold?'#ffdc78':'#c3faff';
+          const age=46-delay, rebound=age-(gold?3:0);
+          if(h.reduced)glint(c,px(aim),py(aim),30,tint);
+          else{
+            if(rebound<0)thorn(c,aim,rim+12);
+            else if(rebound<30)thorn(c,aim,rim+47+rebound*(2+.18*rebound),true,gold);
+            spray(c,px(aim),py(aim),age/46,tint);
+          }
         }
         // Keep the spell's cue away from the fingers steering the crescent.
         const text=done?light+' lanterns at dawn':verdict||(rest?'Gathering moonlight…':
@@ -262,11 +269,11 @@ function crescent(c:Ink,angle:number,t:number,cooling:boolean,nest:number){
   glint(c,-31,2,7,'#fff');
   c.restore();
 }
-function thorn(c:Ink,angle:number,r:number,bounced=false){
-  c.save();c.translate(px(bounced?angle-Math.PI:angle,r),py(bounced?angle-Math.PI:angle,r));c.rotate(angle);
-  glow(c,0,0,36,'#ff433dde');
-  paint(c,'M-12 0L17 -13 10 -3 39 -3 50 -11 68 -9 56 0 68 9 50 11 39 3 10 3 17 13Z','#802436','#ffd6a0',2.5);
-  paint(c,'M-12 0L17 -13 9 0Z M37 0L52 -9 62 -8 54 0Z M39 0L52 9 62 8 54 0Z','#ff6045');
+function thorn(c:Ink,angle:number,r:number,bounced=false,gold=false){
+  c.save();c.translate(px(angle,r),py(angle,r));c.rotate(bounced?angle+Math.PI:angle);
+  glow(c,0,0,36,gold?'#ffc041':'#ff433dde');
+  paint(c,'M-12 0L17 -13 10 -3 39 -3 50 -11 68 -9 56 0 68 9 50 11 39 3 10 3 17 13Z',gold?'#f1a335':'#802436',gold?'#fffacc':'#ffd6a0',2.5);
+  paint(c,'M-12 0L17 -13 9 0Z M37 0L52 -9 62 -8 54 0Z M39 0L52 9 62 8 54 0Z',gold?'#fffde5':'#ff6045');
   c.restore();
 }
 function spray(c:Ink,x:number,y:number,f:number,col:string){

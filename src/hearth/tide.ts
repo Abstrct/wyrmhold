@@ -173,7 +173,9 @@ const tide:Game={
           label(c,bonus?'Gilded! +1':result==='perfect'?'Perfect':result==='late'?'Saved!':'Try '+voices[reply()],thread,265,34,result==='miss'?'#ffb48d':gold,291);
         }
         if(rest&&!done)label(c,verse<3?'Verse '+(verse+2):verse===3&&change>=0&&reprise.line.length?'Practice':count(),thread,348,29);
-        strand(c,pearls,current().line.length,note,elapsed/length());
+        const flight=result==='late'?duration/(34-grace):duration/34;
+        strand(c,pearls,current().line.length,note,elapsed/length(),
+          matched&&!h.reduced&&!practice()&&!rest?flight:1);
       },
     };
   },
@@ -308,7 +310,7 @@ function ripple(c:Ink,age:number,reduced:boolean){
   }
   c.restore();
 }
-function strand(c:Ink,pearls:Response[],length:number,note:number,fraction:number){
+function strand(c:Ink,pearls:Response[],length:number,note:number,fraction:number,flight:number){
   // A short string of shells marks the current verse. The longer string
   // below holds every pearl actually caught on this run.
   const start=thread-21*(length-1);
@@ -326,7 +328,25 @@ function strand(c:Ink,pearls:Response[],length:number,note:number,fraction:numbe
   c.beginPath();c.moveTo(133,553);c.quadraticCurveTo(361,604,595,551);c.strokeStyle='#e4b576';c.lineWidth=2;c.stroke();
   for(let i=0;i<22;i++){
     const x=143+21*i,y=578-Math.pow(i-10.5,2)*.21;
-    if(pearls[i]&&pearls[i]!=='miss')pearl(c,x,y,9,pearls[i]==='perfect'?'#ffcf70':'#a7e2fa');
+    if(pearls[i]&&pearls[i]!=='miss'){
+      const color=pearls[i]==='perfect'?'#ffcf70':'#a7e2fa';
+      if(i===pearls.length-1&&flight<1){
+        // String the pearl during the breath between notes.
+        if(flight<.75){
+          const f=clamp((flight-.15)/.6,0,1);
+          circle(c,x,y,7,'#193344','#c6aa79',1.8);
+          for(let n=2;n>=0;n--){
+            const u=Math.max(0,f-.08*n);
+            const px=thread+(x-thread)*u, py=water+(y-water)*u*u;
+            if(n)glint(c,px,py,10-n*3,color);
+            else{glow(c,px,py,31,color);pearl(c,px,py,15-6*f,color);}
+          }
+          continue;
+        }
+        glow(c,x,y,24,color);glint(c,x,y,8+(1-flight)*72,color);
+      }
+      pearl(c,x,y,9,color);
+    }
     else circle(c,x,y,7,pearls[i]==='miss'?'#9d4147':'#193344','#c6aa79',1.8);
   }
 }

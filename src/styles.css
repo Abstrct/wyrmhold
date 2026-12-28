@@ -288,9 +288,15 @@ table.t td.code { font: 500 13px var(--mono); color: var(--verdigris); white-spa
 .pro-center { max-width: 880px; text-align: center; }
 .pro-line { margin: 0; font-family: var(--serif); font-size: clamp(28px, 4.4vw, 54px); line-height: 1.2; color: var(--gold-hi); text-shadow: 0 0 40px rgba(232,200,114,.35), 0 2px 18px rgba(0,0,0,.8); }
 .pro-small { margin: 18px 0 0; min-height: 1.4em; font-family: var(--serif); font-style: italic; font-size: clamp(18px, 2vw, 24px); color: var(--ink-2); text-shadow: 0 2px 14px rgba(0,0,0,.8); }
-.beat-in .pro-line { animation: proIn 1.6s cubic-bezier(.2,.7,.2,1) both; }
-.beat-in .pro-small { animation: proIn 1.6s .9s cubic-bezier(.2,.7,.2,1) both; }
-@keyframes proIn { from { opacity: 0; transform: translateY(14px); filter: blur(6px) } to { opacity: 1; transform: none; filter: none } }
+@media (prefers-reduced-motion: no-preference) {
+  .beat-in .pro-line { animation: proIn 1.6s cubic-bezier(.2,.7,.2,1) both; }
+  .beat-in .pro-small { animation: proIn 1.6s .9s cubic-bezier(.2,.7,.2,1) both; }
+}
+/* Keep the shadow behind the gold letters after the reveal settles. */
+@keyframes proIn {
+  from { opacity: 0; transform: translateY(14px); filter: blur(6px) var(--tale-shadow,) }
+  to { opacity: 1; transform: none; filter: blur(0) var(--tale-shadow,) }
+}
 .pro-choice { display: flex; flex-wrap: wrap; justify-content: center; gap: 14px; margin-top: 30px; }
 .pro-choice:empty { display: none; }
 .pro-dots { position: absolute; bottom: 34px; left: 50%; transform: translateX(-50%); display: flex; gap: 8px; }
@@ -422,7 +428,15 @@ h2.display { letter-spacing: .02em; }
 .prologue { background: radial-gradient(ellipse at 50% 55%, rgba(6, 6, 18, .18), rgba(6, 6, 18, .78) 75%); }
 .prologue::before, .prologue::after { content: ''; position: absolute; left: 0; right: 0; height: 9vh; background: #050510; pointer-events: none; }
 .prologue::before { top: 0; } .prologue::after { bottom: 0; }
-.pro-line { background: linear-gradient(180deg, #fff6da, #e8c872); -webkit-background-clip: text; background-clip: text; color: transparent; text-shadow: none; filter: drop-shadow(0 2px 16px rgba(0, 0, 0, .8)) drop-shadow(0 0 30px rgba(232, 200, 114, .3)); }
+.pro-line {
+  --tale-shadow: drop-shadow(0 2px 2px #090811) drop-shadow(0 1px 10px rgba(6, 5, 18, .94));
+  background: linear-gradient(180deg, #fff6da, #e8c872);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  text-shadow: none;
+  filter: var(--tale-shadow);
+}
 @media (prefers-reduced-motion: reduce) { .boot svg path { stroke-dashoffset: 0; fill-opacity: 1; } }
 .pro-dots, .pro-skip, .pro-hint { z-index: 2; }
 .pro-center { position: relative; z-index: 1; }
@@ -517,7 +531,11 @@ button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
   @keyframes reveal-markers { from { opacity: 0; } to { opacity: 1; } }
 }
 .stage::after { content: 'Waking the isle…'; position: absolute; left: 50%; top: 46%; transform: translate(-50%, -50%); font: italic 400 20px var(--serif); letter-spacing: .03em; color: rgba(243, 235, 221, .8); text-shadow: 0 2px 18px rgba(0, 0, 0, .5); pointer-events: none; transition: opacity .6s ease; animation: wake-pulse 2.4s ease-in-out infinite; }
-.stage:has(canvas.awake)::after { opacity: 0; animation: none; }
+/* Once the sky is visible, retire the loading text for screen readers too. */
+.stage:has(canvas.awake)::after {
+  opacity: 0; visibility: hidden; animation: none;
+  transition: opacity .6s ease, visibility 0s .6s;
+}
 @keyframes wake-pulse { 0%, 100% { opacity: .82; } 50% { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .stage canvas { transition: none; } .stage::after { animation: none; } }
 

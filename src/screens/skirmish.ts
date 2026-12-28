@@ -120,7 +120,14 @@ export function skirmish(ctx: Ctx): Screen {
   let targetPid: string | null = ctx.param || null;
   /** A raid won here this visit: the war bar ends on Plunder ✓ instead of starting over. */
   let won: { pid: string; seized: number; home?: boolean } | null = null;
-  const offWon = onPlunder((d) => { const f = foe(); if (f && d.planetId === f.planetId) { won = { pid: f.playerId, seized: d.seized }; paint(); } });
+  const offWon = onPlunder((d) => {
+    const f = foe();
+    if (!f || d.planetId !== f.planetId) return;
+    const first = won?.pid !== f.playerId;
+    won = { pid: f.playerId, seized: d.seized };
+    paint();
+    if (first) scene?.get()?.victory();
+  });
   /** The striker and the mark, and whether the warden chose them (else the wisest blow is kept chosen). */
   let atk: string | null = null, mark: string | null = null, chose = false;
   let sceneKey = '';

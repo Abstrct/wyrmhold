@@ -158,10 +158,6 @@ const carry:Game={
           c.rotate(-3*f);c.globalAlpha=1-f;sheaf(c);c.restore();
         }
         if(pause||done){
-          if(x>=finish&&!h.reduced)for(let i=0;i<23;i++){
-            const p=(90-pause)/90, a=i*2.43;
-            glint(c,x+Math.cos(a)*p*(90+i*4),floor-83+p*Math.sin(a)*153-62*p,12*(1-p));
-          }
           label(c,verdict,300,112,43,x>=finish?'#f8f9b8':'#ffbd95');
           label(c,trip===3?'The day’s last crossing':'Next crossing soon',300,168,29);
         }else if(!riding){
@@ -384,6 +380,7 @@ function dust(c:Ink,x:number,t:number,braking:boolean){
     const f=(i*11+t)%29/29;
     const px=x-(braking?103:12)-f*28;
     circle(c,px,floor-2-f*(25+Math.cos(i)*13),2+f*6,braking?'#ffe89285':'#f7dec15e');
+    if(braking&&i%2===0)glint(c,x-12-40*f,floor-4-18*Math.sin(f*Math.PI),8*(1-f),'#ffdc76');
   }
 }
 
@@ -401,7 +398,18 @@ function deliver(c:Ink,load:number,t:number,elapsed:number){
     c.translate(x+4+(566-x)*f,floor-66-left*21*(1-f)-Math.sin(Math.PI*f)*91);
     c.rotate(f*2.03);c.scale(.67-.42*f,.89-.62*f);sheaf(c);c.restore();
   }
-  if(passed>=21)glow(c,570,floor-75,58,'#ffe975ab');
+  // The splash belongs to each sheaf landing, after the cart has backed away.
+  for(let i=1;i<=load;i++){
+    const f=(passed-i*21)/Math.min(22,72-i*21);
+    if(f<0||f>=1)continue;
+    glow(c,570,floor-75,99-48*f,'#ffe975cb');
+    for(let k=0;k<11;k++){
+      const x=570+(k-6)*9*f;
+      const y=floor-71-(38+(k*29)%55)*4*f*(1-f);
+      glint(c,x,y,(1-f)*12,'#fff3a7');
+    }
+  }
+  if(passed>=21*load)glow(c,570,floor-75,58,'#ffe975ab');
 }
 
 function fire(c:Ink,{x,burn}:Scar,f:number,t:number){

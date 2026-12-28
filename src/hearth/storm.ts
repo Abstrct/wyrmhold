@@ -176,7 +176,7 @@ const storm:Game={
       },
       draw(c){
         const t=h.reduced?0:tick;
-        ridge(c,t,cool);
+        ridge(c,t,cool,active);
         for(const b of active){
           const y=yOf(b),fade=b.x>ward-119;
           c.save();c.translate(b.x,y);
@@ -191,13 +191,27 @@ const storm:Game={
           }
           c.globalAlpha=1;
           c.save();
-          if(b.flinch&&!h.reduced)c.translate(Math.sin(b.flinch)*b.flinch*.35,0);
+          if(b.flinch&&!h.reduced){
+            const f=b.flinch/16;
+            c.translate(-9*f*f,0);c.rotate(-.13*f*f);
+          }
           beast(c,b.lane,h.reduced?0:t-b.born,accent);
           c.restore();
           if(b.lane===2)for(let i=-1;i<=1;i++)circle(c,i*20,45,7,i+1<b.hp?'#ffe08a':'#45314b','#251c28',3);
           c.restore();
         }
         for(const f of flashes)impact(c,f,h.reduced);
+        // A quick tap is still armed after the finger lifts. Follow the
+        // marked beast until recharge finishes, even on a moving target.
+        if(pending&&cool){
+          const marked=target(pending);
+          const {x,y}=marked?centre(marked):pending;
+          const d=marked?56+(h.reduced?0:cool*.45):0;
+          c.save();c.translate(clamp(x+d,18,582),clamp(y,26,574));
+          glow(c,0,0,39,'#fefaa1');
+          cut(c,'M7 -22L-14 3H-3L-7 22L14 -5H3Z','#ffffb2',rim,3);
+          c.restore();
+        }
         if(holding&&holding.lane===undefined){
           const {x,y}=holding;
           glow(c,x,y,26,'#94f5ff');glint(c,x,y,13);
@@ -222,7 +236,7 @@ function cut(c:Ink,s:string,fill:string,line?:string,w=2.4){
 }
 const none='transparent',rim='#110e24';
 
-function ridge(c:Ink,t:number,cool:number){
+function ridge(c:Ink,t:number,cool:number,active:Raider[]){
   c.save();
   const sky=c.createLinearGradient(0,0,0,600);
   sky.addColorStop(0,'#24173b78');sky.addColorStop(.45,'#121b3538');
@@ -248,7 +262,6 @@ function ridge(c:Ink,t:number,cool:number){
     cut(c,'M -14 0 L -5 -16 L -11 -14 L -4 -24 L -8 -22 L 0 -38 L 8 -22 L 4 -24 L 11 -14 L 5 -16 L 14 0Z','#090f21a8');
     c.restore();
   }
-  for(let i=0;i<4;i++)label(c,realms[i],84,perch(i)-67,25,colours[i]);
   for(let i=0;i<4;i++){
     const y=552+i*16;
     c.beginPath();c.moveTo(0,y);
@@ -260,6 +273,15 @@ function ridge(c:Ink,t:number,cool:number){
   c.fillStyle='#ffd785';c.fillRect(ward,0,3,600);
   for(let i=0;i<4;i++) {
     c.save();c.translate(ward+1,perch(i));
+    // Pin the name to the ward at the exact strike height. Yield that
+    // space when a raider is about to cross the lettering.
+    let approach=0;
+    for(const b of active) if(b.lane===i) approach=Math.max(approach,b.x);
+    c.save();
+    c.globalAlpha=clamp((ward-approach-152)/65,0,1);
+    cut(c,'M -8 -15 L -114 -15 L -99 0 L -114 15 L -8 15 L -18 0Z','#110e249e',colours[i]+'82',1.5);
+    label(c,realms[i],-60,1,25,colours[i],80);
+    c.restore();
     cut(c,'M -10 0 L 0 -17 L 10 0 L 0 17Z','#442039','#ffc76a');
     glint(c,0,0,8,colours[i]);
     c.restore();

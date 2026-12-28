@@ -115,18 +115,33 @@ const weave:Game={
           }
         }
         const visible=Math.min(next,row.length-1);
-        if (!won) {
-          c.beginPath(); c.moveTo(wisp.x,wisp.y);c.lineTo(row[visible].x,row[visible].y);
+        // A torn end springs to its anchor during the existing recovery.
+        const anchor=row[next-1];
+        const pull=stun&&!h.reduced?1-(stun/24)**3:0;
+        const x=wisp.x+(anchor.x-wisp.x)*pull, y=wisp.y+(anchor.y-wisp.y)*pull;
+        if (!won&&!stun) {
+          c.beginPath(); c.moveTo(x,y);c.lineTo(row[visible].x,row[visible].y);
           c.strokeStyle=col+'9c'; c.lineWidth=3; c.setLineDash([2,11]);c.lineCap='round';c.stroke();c.setLineDash([]);
         }
+        // Send a bead of light back along the exact curves of the mended silk.
+        const pulse=won&&flash&&!h.reduced?(flash-20)/48*visible:-1;
+        let bead:Point|undefined;
         c.beginPath(); c.moveTo(row[0].x,row[0].y);
-        for(let j=1;j<=next;j++){
-          const a=row[j-1], b=j===next?wisp:row[j];
-          c.quadraticCurveTo((a.x+b.x)*.5,(a.y+b.y)*.5+Math.min(distance(a,b)/6,10+Math.sin(time*.08+j)*5),b.x,b.y);
+        for(let j=1;j<=visible;j++){
+          const a=row[j-1], b=j===next?{x,y}:row[j];
+          const sag=Math.min(distance(a,b)/6,10+Math.sin(time*.08+j)*5);
+          c.quadraticCurveTo((a.x+b.x)*.5,(a.y+b.y)*.5+sag,b.x,b.y);
+          if(pulse>j-1&&pulse<=j){
+            const f=pulse-j+1;
+            bead={x:a.x+(b.x-a.x)*f, y:a.y+(b.y-a.y)*f+2*f*(1-f)*sag};
+          }
         }
         c.lineJoin='round';
         for(const [width,tint] of [[20,col+'32'],[8,stun?'#fe776a':col],[2,'#fffde5']] as const) {
           c.lineWidth=width; c.strokeStyle=tint; c.stroke();
+        }
+        if(bead){
+          glow(c,bead.x,bead.y,48,col);glint(c,bead.x,bead.y,24,'#fffad5');
         }
         for (let i=0;i<row.length;i++){
           const {x,y}=row[i], active=i===next && !flash;
@@ -142,7 +157,6 @@ const weave:Game={
           rune(c,round,size*.72,i<next?'#421d49':active?'#fff1a5':col);
           c.restore();
         }
-        const {x,y}=wisp;
         if(stun)glow(c,x,y,85,'#ff543ccf');
         else if(!won){
           glow(c,x,y,54,col);glint(c,x,y,26,'white');circle(c,x,y,10,'#fff');
@@ -151,7 +165,8 @@ const weave:Game={
             c.beginPath();c.ellipse(15,-10,14,5,-.7,0,tau);c.fillStyle=col;c.fill();c.restore();
           }
         }
-        label(c,names[round]+' silk',300,33,28,col);
+        const message=stun?'Torn silk':flash?(won?'The line holds':'Frostbound'):names[round]+' silk';
+        label(c,message,300,33,28,stun?'#ffae95':col);
         for(let i=0;i<5;i++){
           const x=228+i*36;
           circle(c,x,558,9,history[i]?hues[i]:'#170c23',round===i?'#fff9c5':'#ac926a',round===i?4:2);
@@ -159,7 +174,6 @@ const weave:Game={
         }
         c.fillStyle='#361e42';c.fillRect(55,579,490,5);
         c.fillStyle=elapsed>duration*.75?'#ff8f81':col;c.fillRect(55,579,490*(1-elapsed/duration),5);
-        if (stun||flash)label(c,stun?'Torn silk':won?'The line holds':'Frostbound',300,501,30);
       },
     };
   },

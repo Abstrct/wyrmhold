@@ -142,11 +142,13 @@ const amber: Game = {
             c.restore();
           }
         });
-        // The acorn catches the last of the day's light.
-        glow(c,300,539,ok?140:64,ok?'#ffce54':'#ffc050b5');
-        c.save();c.translate(300,539);
+        // Only open the acorn when the end of the beam actually reaches it.
+        const open=ok&&level===1;
+        const bloom=open?(h.reduced?1:1-Math.max(0,(flash-42)/20)**3):0;
+        glow(c,300,531,64+76*bloom,open?'#ffce54':'#ffc050b5');
+        c.save();c.translate(300,531);
         for(let i=0;i<8;i++){
-          c.rotate(tau/8);leaf(c,15,0,-.24,ok?54:29,ok?'#fff6a1':'#df994a','#623326');
+          c.rotate(tau/8);leaf(c,12,0,-.24-.5*(1-bloom),29+11*bloom,open?'#fff6a1':'#df994a','#623326');
         }
         circle(c,0,0,23,'#652a1d','#ffdb74',3);
         const gem=c.createLinearGradient(-14,-15,15,16);
@@ -154,17 +156,19 @@ const amber: Game = {
         c.beginPath();c.moveTo(0,-22);c.lineTo(16,-5);c.lineTo(11,12);c.lineTo(0,21);c.lineTo(-12,11);c.lineTo(-16,-5);c.closePath();
         c.fillStyle=gem;c.fill();glint(c,-5,-6,12);c.restore();
         if(flash){
-          const stop=hit?y(scorch):537, fy=55+level*(stop-55);
+          const stop=hit?y(scorch):531, fy=55+level*(stop-55);
           c.fillStyle='#ffb42977';c.fillRect(286,52,28,fy-52);c.fillStyle='#fff5ba';c.fillRect(294,52,12,fy-52);
           glow(c,300,fy,74,hit?'#ff692f':'#ffe35b');glint(c,300,fy,30);
           if(level===1){
             const f=1-flash/62;
-            for(let n=0;n<23;n++){
+            if(!h.reduced)for(let n=0;n<23;n++){
               const a=n*7.91, d=(31+n*6)*f;
               glint(c,300+Math.cos(a)*d,fy+Math.sin(a)*d-f*45,(1-f)*9,hit?'#ff8a52':'#fff38e');
             }
             if(hit)circle(c,300,fy,12,'#3e1515','#ff8851',3);
-            label(c,hit?'Caught at root '+(scorch+1):'The amber wakes',300,hit?531:462,31);
+            const color=hit?'#ffb591':'#fff5b6';
+            label(c,hit?'Root '+(scorch+1):'Amber lit',134,539,32,color);
+            label(c,hit?'Snagged':lit+' of '+rounds,466,539,32,color);
           }
         }
         c.save();c.translate(300,45);

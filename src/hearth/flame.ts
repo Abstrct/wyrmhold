@@ -177,7 +177,14 @@ const flame:Game={
           const out=!review&&(dark.has(i)||right);
           const accent=wrong?'#ff9384':right?'#bcffe3':'#ffebad';
           if(chosen||right||wrong)focus(c,accent);
+          c.save();
+          if(!h.reduced&&!review&&(wrong||right)){
+            // Let the glass swing about the hook, leaving the seal legible.
+            const f=1-wait/(wrong?24:reveal);
+            c.translate(0,-112);c.rotate((wrong?-.12:.08)*Math.sin(f*tau)*(1-f));c.translate(0,112);
+          }
           lamp(c,i===liar&&(review||!finish||!lights)?stage:-1,time,out);
+          c.restore();
           if(right||wrong){
             c.save();
             if(review){c.translate(-57,-73);c.scale(.8,.8);}
@@ -185,6 +192,15 @@ const flame:Game={
           }
           if(!review&&!h.reduced&&(right||phase==='washed')){
             const p=1-wait/reveal;
+            if(right){
+              // The last wisp of the liar's flame escapes through the crown.
+              c.save();c.globalAlpha=Math.sin(p*Math.PI);
+              c.beginPath();c.moveTo(0,-23-68*p);
+              c.bezierCurveTo(-46,-59-49*p,32,-79-42*p,8,-85-40*p);
+              c.lineCap='round';c.lineWidth=12;c.strokeStyle='#aaffde64';c.stroke();
+              c.lineWidth=3;c.strokeStyle='#e5fff4';c.stroke();
+              glint(c,8,-85-40*p,10,'#e5fff4');c.restore();
+            }
             for(let k=0;k<12;k++){
               const a=tau*k/12,r=20+78*p;
               glint(c,Math.cos(a)*r,Math.sin(a)*r-p*24,10-9*p,'#dffff2');

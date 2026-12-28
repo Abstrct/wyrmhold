@@ -123,6 +123,9 @@ const heralds = new Map<string, Herald>();
  * receipt on route changes. Warnings, attacks and retries stay available. */
 export function dismissReceipts() {
   for (const note of heralds.values()) if (note.el.classList.contains('receipt')) note.hide();
+  // Expiry releases the slot immediately, but its element can still be
+  // fading for 360ms. Don't carry that last frame onto the next screen.
+  document.querySelectorAll('#heralds .receipt[inert]').forEach(el => el.remove());
 }
 
 export function toast(text: string, kind: Kind = '', ms = 3600, action?: { label: string; run: () => void }) {

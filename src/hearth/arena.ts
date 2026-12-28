@@ -11,8 +11,20 @@ import { dawn, recall, record, save, session, type Tape } from './play';
 
 const hz = { pluck:548, good:748, great:1024, miss:147, warn:260, step:380 };
 const keys: Record<string,string> = {Space:'Space',ArrowUp:'↑',ArrowDown:'↓',ArrowLeft:'←',ArrowRight:'→',Enter:'↵'};
-const button = (label:string, act:()=>void, style='hg-sub') =>
-  h('button',{class:style,type:'button',onclick:act},label);
+function button(label:string, act:()=>void, style='hg-sub') {
+  // If the menu replaces a held key, a phone may send the release AND
+  // its click to a new button under the thumb. Keyboard clicks have no count.
+  let pressed=false;
+  return h('button',{class:style,type:'button',
+    onpointerdown:()=>{ pressed=true; },
+    onpointercancel:()=>{ pressed=false; },
+    onclick:(e:MouseEvent)=>{
+      if (e.detail && !pressed) return;
+      pressed=false;
+      act();
+    },
+  },label);
+}
 const update = (el:HTMLElement,value:string) => { if (el.textContent!==value) el.textContent=value; };
 
 function portraits(redraw:()=>void): Hearth['portrait'] {

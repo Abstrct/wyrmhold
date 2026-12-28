@@ -63,6 +63,23 @@ export default async function (t, ctx) {
     const dup = await page.eval(`[...document.querySelectorAll('#heralds .herald')].filter((h) => /Same word/.test(h.textContent)).length`);
     expect.eq(dup, 1, 'the same word twice is one herald with a count');
   });
+  await t.test('changing screens clears a receipt even mid-fade and keeps raid warnings', 'S1', async () => {
+    const result = await page.eval(`
+      const { toast, dismissReceipts } = await import('/src/core/dom.ts');
+      toast('Riders on the horizon', 'warn', 4000);
+      toast('Tithed 1 alpha.', 'receipt', 0);
+      const fading = document.querySelector('#heralds .receipt');
+      // Yield once to the expiry timer, before the removal timer runs.
+      await new Promise(resolve => setTimeout(resolve, 0));
+      const duringFade = fading.inert && fading.isConnected;
+      dismissReceipts();
+      const tray = document.querySelector('#heralds');
+      const answer = [duringFade, !tray.querySelector('.receipt'), tray.textContent.includes('Riders on the horizon')];
+      for (const b of tray.querySelectorAll('.herald-close')) b.click();
+      return answer.every(Boolean);
+    `);
+    expect.ok(result, 'only the warning stays through navigation');
+  });
   await t.test('a focused message waits, survives a rush of news, then releases its action once', 'S2', async () => {
     await page.eval(`const { toast } = await import('/src/core/dom.ts');
       window.replies = 0;
@@ -131,6 +148,16 @@ export default async function (t, ctx) {
   // A blind playtester (2026-10-13) could never press "Raid this hold": the Atlas and the Leyweave rebuilt
   // everything on every ledger change, throwing focus off the control and snapping "Ledger marks" shut.
   const countChanges = () => page.eval(`const { empire } = await import('/src/game/empire.ts'); window.__qaOff = empire.onChange(() => window.__qaN++); window.__qaN = 0; return true`);
+  // A slow browser can coalesce several pending reads. Send each update
+  // as soon as the last one lands, checking focus throughout the burst.
+  async function refreshFourTimes(events) {
+    for (let i = 0; i < 4; i++) {
+      const before = await page.eval('window.__qaN');
+      ctx.ledger.emitTx(events);
+      await page.waitFor(`window.__qaN > ${before}`, { what: `ledger update ${i + 1}`, timeout: 20000 });
+      expect.ok(await page.eval('document.activeElement === window.__qaKeep.a'), `focus survives update ${i + 1}`);
+    }
+  }
   await t.test('keyboard: on the Atlas, focus on Raid this hold and an open "Ledger marks" survive the ledger moving; Enter rides to war', 'S1', async () => {
     const { me, foe } = ctx.sky, wyrm = foe.beasts[0], hp = wyrm.structAttributes.health;
     await openGame(page, ctx.app.url, '#/atlas', { sworn: true, playerId: me.pid });
@@ -139,11 +166,13 @@ export default async function (t, ctx) {
     await page.waitFor(`!!(${theirs})`, { what: 'Grimwald in the warden list', timeout: 25000 });
     await page.eval(`${theirs}.click()`);
     await page.waitFor(`/Their Elder Wyrm/.test(document.querySelector('[aria-label="Scouting"]') ? document.querySelector('[aria-label="Scouting"]').innerText : '')`, { what: 'the scouting block', timeout: 20000 });
-    // Open the optional ledger details, then walk back through each
-    // secondary action to the main route into battle by keyboard.
+    // Grimwald belongs to a coven. His Watch link follows the optional
+    // Rookery links, which only appear when a relay is configured.
+    const letters = await page.eval(`(await import('/src/guild/rookery.ts')).relayEnabled`)
+      ? ['Isle Whispers', 'Write a letter'] : [];
     await page.eval(`document.querySelector('[aria-label="Chosen isle"] summary').focus()`);
     await page.key('Enter');
-    for (const action of ['Send warband','Scry their isle']) {
+    for (const action of ['Lantern Watch', ...letters, 'Send warband', 'Scry their isle']) {
       await page.key('Tab',{modifiers:8});
       expect.includes(await page.eval("document.activeElement.innerText"),action,'reverse tab order');
     }
@@ -155,10 +184,11 @@ export default async function (t, ctx) {
     try {
       // the ledger moves: their Wyrm is struck, and both wardens are read again and again
       wyrm.structAttributes.health = '1';
-      for (let i = 0; i < 4; i++) {
-        ctx.ledger.emitTx([{ type: 'EventStruct', key: 'structure', data: { id: wyrm.Struct.id, owner: foe.pid, locationId: foe.fleetId } }, { type: 'EventPlayer', key: 'player', data: { id: foe.pid } }, { type: 'EventPlayer', key: 'player', data: { id: me.pid } }]);
-        await sleep(1500);
-      }
+      await refreshFourTimes([
+        { type: 'EventStruct', key: 'structure', data: { id: wyrm.Struct.id, owner: foe.pid, locationId: foe.fleetId } },
+        { type: 'EventPlayer', key: 'player', data: { id: foe.pid } },
+        { type: 'EventPlayer', key: 'player', data: { id: me.pid } },
+      ]);
       await page.waitFor(`/^vigor 1 of/.test(document.querySelector('[aria-label="Scouting"] .hearts').getAttribute('aria-label'))`, { what: 'the scouting to tell the struck Wyrm', timeout: 20000 });
       const r = await page.eval(`(() => { const k = window.__qaKeep, a = document.activeElement; window.__qaOff(); return { n: window.__qaN, same: a === k.a, focus: (a.textContent || a.tagName).trim().slice(0, 40), card: k.card.isConnected, open: k.marks.isConnected && k.marks.open }; })()`);
       expect.gte(r.n, 4, 'ledger updates while waiting');
@@ -183,7 +213,7 @@ export default async function (t, ctx) {
     try {
       // the ledger moves: your beasts drink more, and your warden is read again and again
       g.load = String(Number(load) + Math.max(1000, Math.floor(Number(g.capacity) / 10)));
-      for (let i = 0; i < 4; i++) { ctx.ledger.emitTx([{ type: 'EventPlayer', key: 'player', data: { id: me.pid } }]); await sleep(1500); }
+      await refreshFourTimes([{ type: 'EventPlayer', key: 'player', data: { id: me.pid } }]);
       await page.waitFor(`document.querySelector('.ley-main h3').textContent !== window.__qaKeep.flow`, { what: 'the mana flow to change', timeout: 20000 });
       const r = await page.eval(`(() => { const k = window.__qaKeep, a = document.activeElement; window.__qaOff(); return { n: window.__qaN, same: a === k.a, focus: (a.getAttribute('aria-label') || a.textContent || a.tagName).trim().slice(0, 40), well: k.well.isConnected }; })()`);
       expect.gte(r.n, 4, 'ledger updates while waiting');
