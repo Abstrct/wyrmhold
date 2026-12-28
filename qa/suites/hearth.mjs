@@ -20,12 +20,18 @@ export default async function(t,ctx) {
       await openGame(p,ctx.app.url,'#/hearth/storm',{viewport:{width:390,height:844,mobile:true}});
       await wait('.hg-cover');
       expect.eq(await p.eval('location.search'),'?game=storm','portable daily address');
-      await p.setViewport(568,320,{mobile:true});
-      await p.waitFor("innerWidth===568 && innerHeight===320",{what:'sideways phone'});
-      expect.ok(await p.eval(`[...document.querySelectorAll('.hg-cover a,.hg-cover button')].every(e=>{
-        const r=e.getBoundingClientRect();
-        return r.top>=0 && r.bottom<=innerHeight && e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
-      })`),'the sealed game shows its choices and exits without scrolling');
+      await p.eval('await document.fonts.ready');
+      for(const [w,h] of [[568,320],[375,547],[320,480]]) {
+        await p.setViewport(w,h,{mobile:true});
+        await p.waitFor(`innerWidth===${w} && innerHeight===${h}`,{what:'compact phone'});
+        expect.ok(await p.eval(`const panel=document.querySelector('.hg');
+          const links=[...panel.querySelectorAll('.hg-cover a,.hg-cover button')];
+          return panel.scrollHeight<=panel.clientHeight && links.length===4 && links.every(e=>{
+            const r=e.getBoundingClientRect();
+            return r.top>=0 && r.bottom<=innerHeight && r.left>=0 && r.right<=innerWidth &&
+              e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+          })`),'all four sealed game controls fit without scrolling at '+w+' × '+h);
+      }
       await p.setViewport(390,844,{mobile:true});
       await swear(p,me.pid);
       await wait('.hg-cover a.gold');
